@@ -6,11 +6,23 @@
 #include "world/block_palette.hpp"
 #include "world/chunk_world.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace ss {
+
+inline uint32_t pack_yaw_cs_snorm(float yaw_rad) {
+    if (yaw_rad == 0.0f) return 0x00007FFFu;
+    const float c = std::clamp(std::cos(yaw_rad), -1.0f, 1.0f);
+    const float s = std::clamp(std::sin(yaw_rad), -1.0f, 1.0f);
+    const int16_t ic = static_cast<int16_t>(std::lround(c * 32767.0f));
+    const int16_t is = static_cast<int16_t>(std::lround(s * 32767.0f));
+    return static_cast<uint32_t>(static_cast<uint16_t>(ic)) |
+           (static_cast<uint32_t>(static_cast<uint16_t>(is)) << 16u);
+}
 
 struct EntityLightParams {
     Vec3 sun_dir{0.35777088f, 0.89442719f, 0.26832816f};
