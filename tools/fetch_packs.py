@@ -13,6 +13,7 @@ OUT_DIR = "assets/packs"
 
 # (local_stem, modrinth_slug, preferred_substring)
 PACKS = [
+    ("faithful_64", "faithful-64x", "Release"),
     ("rotrblocks_128", "rotrblocks", "128x"),
     ("modernarch_128", "modernarch", "128x"),
     ("lbpr_reload_128", "lb-photo-realism-reload", "1.21.8"),

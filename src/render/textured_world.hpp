@@ -32,7 +32,7 @@ enum QuadBucketKind : uint8_t {
 };
 
 struct TexturedMeshData {
-    std::vector<TexturedQuad> op_face[6];
+    std::vector<TexturedQuad> op_face[7];  // 0..5 axis faces (CPU backface-culled), 6 = diagonal log bevels
     std::vector<TexturedQuad> cutout;
     std::vector<TexturedQuad> flora;
     std::vector<TexturedQuad> translucent;
@@ -41,13 +41,25 @@ struct TexturedMeshData {
 struct TexturedSectionMesh {
     SectionKey key{};
     int32_t ox = 0, oy = 0, oz = 0;
-    uint32_t op_first[6]{};
-    uint32_t op_count[6]{};
+    uint32_t op_first[7]{};
+    uint32_t op_count[7]{};
     uint32_t cu_first = 0, cu_count = 0;
     uint32_t fl_first = 0, fl_count = 0;
     uint32_t tr_first = 0, tr_count = 0;
     float bx = 0, by = 0, bz = 0;
     float ex = 8, ey = 8, ez = 8;
+};
+
+struct WorldLightingState {
+    Vec3 sun_dir{0.35777088f, 0.89442719f, 0.26832816f};
+    Vec3 sun_col{2.35f, 2.20f, 1.95f};
+    Vec3 sky_zen{0.05f, 0.20f, 0.72f};
+    Vec3 sky_hor{0.42f, 0.62f, 0.88f};
+    Vec3 ground_col{0.14f, 0.13f, 0.10f};
+    float fog_inv = 1.0f / 100.0f;
+    float fog_bias = -0.62f / 0.78f;
+    float torch_flicker = 1.0f;
+    float day_factor = 1.0f;
 };
 
 struct Ss2PackMeta {
@@ -114,11 +126,13 @@ public:
                              uint32_t target_fbo = 0);
 
     const Frustum& last_frustum() const { return last_frustum_; }
+    const WorldLightingState& last_lighting() const { return last_light_; }
 
 private:
     bool create_shaders();
     bool create_hdr_fbo();
     void destroy_hdr_fbo();
+    void create_procedural_textures();
     bool upload_pack_textures(const std::string& tex_compress);
 
     uint32_t op_prog_ = 0;
@@ -137,6 +151,8 @@ private:
     uint32_t albedo_arr_ = 0;
     uint32_t normal_arr_ = 0;
     uint32_t spec_arr_ = 0;
+    uint32_t cloud_tex_ = 0;
+    uint32_t wave_tex_ = 0;
     Ss2PackMeta pack_meta_{};
     std::string tex_format_name_ = "none";
 
@@ -152,6 +168,7 @@ private:
     uint32_t frame_idx_ = 0;
 
     Frustum last_frustum_{};
+    WorldLightingState last_light_{};
     std::vector<TexturedSectionMesh> sections_;
     std::vector<uint32_t> vis_secs_;
 

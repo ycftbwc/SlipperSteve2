@@ -224,7 +224,13 @@ void draw_key_box(ss::HudRenderer& hud, float x, float y, float w, float h, bool
 int run_showcase_mode(ss::WaylandWindow& window, const ss::Config& cfg, uint64_t t_launch_start) {
     std::string pack_path = cfg.pack_path;
     if (pack_path.empty()) {
-        pack_path = ss::cache_dir_path() + "/packs/pbr_jg_128.ss2pack";
+        const std::string f64 = ss::cache_dir_path() + "/packs/faithful_64.ss2pack";
+        if (FILE* probe = std::fopen(f64.c_str(), "rb")) {
+            std::fclose(probe);
+            pack_path = f64;
+        } else {
+            pack_path = ss::cache_dir_path() + "/packs/pbr_jg_128.ss2pack";
+        }
     }
 
     ss::BlockPalette pal;
@@ -302,8 +308,10 @@ int run_showcase_mode(ss::WaylandWindow& window, const ss::Config& cfg, uint64_t
     {
         ss::TexturedRenderStats st = tworld.begin_hdr_pass(fp);
         if (cfg.combat_stress) {
+            const auto& wl = tworld.last_lighting();
+            const ss::EntityLightParams elp{wl.sun_dir, wl.sun_col, wl.sky_zen, wl.sky_hor, wl.ground_col, wl.fog_inv, wl.fog_bias};
             entity_renderer.render(fp.view_proj, tworld.last_frustum(), fp.eye,
-                                   combat_em, 0.0, false, -1, 0, nullptr, nullptr, false, 8);
+                                   combat_em, 0.0, false, -1, 0, nullptr, nullptr, false, 8, &elp, 0.0f);
         }
         tworld.end_hdr_and_resolve(fp, st, window.target_fbo());
     }
@@ -376,8 +384,11 @@ int run_showcase_mode(ss::WaylandWindow& window, const ss::Config& cfg, uint64_t
 
         ss::TexturedRenderStats st = tworld.begin_hdr_pass(fp);
         if (cfg.combat_stress) {
+            const auto& wl = tworld.last_lighting();
+            const ss::EntityLightParams elp{wl.sun_dir, wl.sun_col, wl.sky_zen, wl.sky_hor, wl.ground_col, wl.fog_inv, wl.fog_bias};
             entity_renderer.render(fp.view_proj, tworld.last_frustum(), fp.eye,
-                                   combat_em, 0.0, false, -1, slot % 3u, nullptr, nullptr, false, 8);
+                                   combat_em, 0.0, false, -1, slot % 3u, nullptr, nullptr, false, 8,
+                                   &elp, static_cast<float>(t_sec));
             ++st.draw_calls;
         }
         tworld.end_hdr_and_resolve(fp, st, window.target_fbo());

@@ -590,8 +590,8 @@ CameraPreset get_showcase_preset(const std::string& name) {
         return {{24.0f, 66.8f, 20.0f}, 118.0f, 8.0f, {0.0f, 67.0f, 6.0f}, 24.0f, 9.0f};
     }
     if (name == "combat") {
-        // Village courtyard surrounded by 24 fighting entities
-        return {{12.0f, 67.8f, -16.0f}, 36.0f, 8.0f, {0.0f, 65.5f, -10.0f}, 16.0f, 6.0f};
+        // Closer courtyard hero shot showcasing skinned players, armor, swinging swords & 4 mob types
+        return {{6.2f, 67.3f, -20.5f}, 24.0f, 5.5f, {0.2f, 66.2f, -12.5f}, 11.5f, 4.2f};
     }
     // Default "overview": sweeping golden-angle shot capturing cottage, farm, trees, river, pier, waterfall & cliff
     return {{26.5f, 77.5f, -27.5f}, 44.0f, 16.5f, {-1.0f, 67.0f, 2.0f}, 32.0f, 15.0f};
@@ -599,28 +599,59 @@ CameraPreset get_showcase_preset(const std::string& name) {
 
 void populate_combat_stress_entities(EntityManager& em, float time_sec) {
     em.clear();
-    static constexpr uint32_t kTeamColors[4] = {0xFFE84040u, 0xFF3E8CFFu, 0xFF44D862u, 0xFFF2C838u};
+    static constexpr uint8_t kMobTypes[4] = {54, 51, 50, 120};  // Zombie, Skeleton, Creeper, Villager
+    static constexpr int16_t kHelms[4] = {310, 306, 314, -1};  // Diamond, Iron, Gold, None (show hair/face!)
+    static constexpr int16_t kChests[4] = {311, 307, 315, -1};
+    static constexpr int16_t kLegs[4] = {312, 308, 316, -1};
+    static constexpr int16_t kBoots[4] = {313, 309, 317, -1};
+
+    // 24 varied animated fighters: 16 diverse Faithful players + 8 Zombie/Skeleton/Creeper/Villager mobs
+    // Placed on a clean two-ring courtyard arc facing toward the hero camera so faces & skins read crisply.
     for (int i = 0; i < 24; ++i) {
-        const float ang = static_cast<float>(i) * (6.2831853f / 24.0f) + time_sec * (0.4f + (i & 3) * 0.15f);
-        const float rad = 3.5f + static_cast<float>(i % 4) * 2.2f;
-        const float x = 0.0f + std::cos(ang) * rad;
-        const float z = -13.0f + std::sin(ang) * rad;
-        const float y = 65.0f + std::fabs(std::sin(time_sec * 4.5f + i)) * 0.85f;
+        const bool is_mob = (i >= 16);
+        const float ring = is_mob ? 5.6f : (2.6f + static_cast<float>(i % 2) * 2.1f);
+        const float base_ang = is_mob
+            ? (static_cast<float>(i - 16) * (6.2831853f / 8.0f) + 0.35f)
+            : (static_cast<float>(i) * (6.2831853f / 16.0f));
+        const float ang = base_ang + time_sec * (is_mob ? 0.14f : 0.22f);
+        const float x = 0.2f + std::cos(ang) * ring;
+        const float z = -13.0f + std::sin(ang) * ring;
+        const float bob = std::fabs(std::sin(time_sec * 3.8f + i * 0.9f)) * (is_mob ? 0.08f : 0.22f);
+        const float y = 65.0f + bob;
+
         Entity e{};
         e.id = 1000 + i;
-        e.kind = (i % 3 == 0) ? Entity::Kind::MOB : Entity::Kind::PLAYER;
+        e.kind = is_mob ? Entity::Kind::MOB : Entity::Kind::PLAYER;
+        e.mob_type = is_mob ? kMobTypes[i & 3] : 0;
         e.half_width = 0.3f;
-        e.height = 1.8f;
+        e.height = (e.mob_type == 50) ? 1.7f : 1.8f;
         e.pos_x = e.prev_x = e.target_x = x;
         e.pos_y = e.prev_y = e.target_y = y;
         e.pos_z = e.prev_z = e.target_z = z;
-        e.yaw = e.prev_yaw = e.head_yaw = (-ang * 57.29578f) + 90.0f;
-        e.pitch = 0.0f;
-        e.team_rgba = kTeamColors[i & 3];
-        e.hurt_ticks = ((static_cast<int>(time_sec * 6.0f) + i) % 9 == 0) ? 8 : 0;
-        e.equipment_id[0] = (i & 1) ? 276 : 261;  // diamond sword / bow
-        e.equipment_id[3] = 311;                  // diamond chestplate
-        e.equipment_id[4] = 310;                  // diamond helmet
+
+        // Orient front fighters roughly toward the hero camera at (6.2, -20.5) so faces are clearly showcased
+        const float look_dx = 6.2f - x;
+        const float look_dz = -20.5f - z;
+        const float face_cam_yaw = std::atan2(look_dx, look_dz) * 57.29578f;
+        const float fight_yaw = (-ang * 57.29578f) + 90.0f;
+        const float yaw = (i < 8) ? face_cam_yaw : (is_mob ? face_cam_yaw : fight_yaw);
+        e.yaw = e.prev_yaw = yaw;
+        e.head_yaw = e.prev_head_yaw = face_cam_yaw;
+        e.pitch = std::sin(time_sec * 1.4f + i) * 6.0f;
+        e.swing_ticks = (!is_mob && (i % 3 == 0)) ? ((static_cast<int>(time_sec * 10.0f) + i) % 7) : 0;
+        e.hurt_ticks = (i == 5 || i == 17) ? ((static_cast<int>(time_sec * 6.0f) % 8 == 0) ? 6 : 0) : 0;
+
+        if (!is_mob) {
+            const int tier = i & 3;
+            e.equipment_id[0] = (i % 5 == 0) ? 261 : ((tier == 1) ? 267 : ((tier == 2) ? 283 : 276));
+            // Half wear armor sets (diamond/iron/gold); half show bare iconic Steve/Alex/Ari/Kai skins!
+            if (i % 2 == 1) {
+                e.equipment_id[1] = kBoots[tier];
+                e.equipment_id[2] = kLegs[tier];
+                e.equipment_id[3] = kChests[tier];
+                e.equipment_id[4] = (i % 4 == 1) ? -1 : kHelms[tier];  // show faces/hair!
+            }
+        }
         em.entities[e.id] = e;
     }
 }

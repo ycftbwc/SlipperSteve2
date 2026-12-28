@@ -50,11 +50,30 @@ uniform mat4 uViewProj;
 layout(location = 0) out vec3 vPos;
 layout(location = 1) out vec3 vUVLayer;
 layout(location = 2) out vec3 vLightAO;
-layout(location = 3) flat out uint vFaceFlags;
+layout(location = 3) flat out uint vFlags;
 layout(location = 4) flat out vec3 vTintLin;
+layout(location = 5) flat out vec3 vN;
+layout(location = 6) flat out vec3 vT;
+
+const float kD = 0.70710678;
+const vec3 kDirN[10] = vec3[10](
+    vec3( 1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0),
+    vec3( 0.0, 1.0, 0.0), vec3( 0.0,-1.0, 0.0),
+    vec3( 0.0, 0.0, 1.0), vec3( 0.0, 0.0,-1.0),
+    vec3( kD, 0.0, kD),   vec3(-kD, 0.0, kD),
+    vec3(-kD, 0.0,-kD),   vec3( kD, 0.0,-kD));
+const vec3 kDirT[10] = vec3[10](
+    vec3( 0.0, 0.0,-1.0), vec3( 0.0, 0.0, 1.0),
+    vec3( 1.0, 0.0, 0.0), vec3( 1.0, 0.0, 0.0),
+    vec3( 1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0),
+    vec3( kD, 0.0,-kD),   vec3( kD, 0.0, kD),
+    vec3(-kD, 0.0, kD),   vec3(-kD, 0.0,-kD));
 
 void main() {
     uint aoFlip = (aLayerFlags >> 27u) & 1u;
+    uint isBevel = (aLayerFlags >> 30u) & 1u;
+    uint dirIdx = (isBevel != 0u) ? (6u + ((aLayerFlags >> 24u) & 3u))
+                                  : min((aLayerFlags >> 24u) & 7u, 5u);
 
     uint vid = uint(gl_VertexID);
     vec2 c;
@@ -82,12 +101,14 @@ void main() {
     vPos = pos;
     vUVLayer = vec3(aUV0 + aUVSize * c, float(aLayerFlags & 0xFFFFu));
     vLightAO = vec3(skyN * (0.45 + 0.55 * skyN), blkN * blkN, mix(0.48, 1.0, ao));
-    vFaceFlags = (aLayerFlags >> 16u) & 0x7FFu;
+    vFlags = (aLayerFlags >> 16u) & 0xFFu;
     vec3 tint = vec3(
         float((aAoTint >> 8u) & 0xFFu),
         float((aAoTint >> 16u) & 0xFFu),
         float((aAoTint >> 24u) & 0xFFu)) / 255.0;
     vTintLin = tint * tint;
+    vN = kDirN[dirIdx];
+    vT = kDirT[dirIdx];
 
     gl_Position = uViewProj * vec4(pos, 1.0);
 }
@@ -112,28 +133,16 @@ uniform float uTorchFlicker;
 layout(location = 0) in vec3 vPos;
 layout(location = 1) in vec3 vUVLayer;
 layout(location = 2) in vec3 vLightAO;
-layout(location = 3) flat in uint vFaceFlags;
+layout(location = 3) flat in uint vFlags;
 layout(location = 4) flat in vec3 vTintLin;
+layout(location = 5) flat in vec3 vN;
+layout(location = 6) flat in vec3 vT;
 
 layout(location = 0) out vec4 outColor;
 
-const vec3 kFaceT[6] = vec3[6](
-    vec3( 0.0, 0.0,-1.0), vec3( 0.0, 0.0, 1.0),
-    vec3( 1.0, 0.0, 0.0), vec3( 1.0, 0.0, 0.0),
-    vec3( 1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0));
-const vec3 kFaceB[6] = vec3[6](
-    vec3( 0.0, 1.0, 0.0), vec3( 0.0, 1.0, 0.0),
-    vec3( 0.0, 0.0,-1.0), vec3( 0.0, 0.0, 1.0),
-    vec3( 0.0, 1.0, 0.0), vec3( 0.0, 1.0, 0.0));
-const vec3 kFaceN[6] = vec3[6](
-    vec3( 1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0),
-    vec3( 0.0, 1.0, 0.0), vec3( 0.0,-1.0, 0.0),
-    vec3( 0.0, 0.0, 1.0), vec3( 0.0, 0.0,-1.0));
-
 void main() {
-    uint flags = vFaceFlags & 0xFFu;
-    uint face = min((vFaceFlags >> 8u) & 7u, 5u);
-    vec3 geomN = kFaceN[face];
+    uint flags = vFlags;
+    vec3 geomN = vN;
     bool isBiome = (flags & 1u) != 0u;
     bool isGrassSide = (flags & 2u) != 0u;
     bool isEmissiveFlag = (flags & 4u) != 0u;
@@ -178,7 +187,8 @@ void main() {
         float nFade = clamp(1.0 - (dist - 8.0) * 0.05, 0.0, 1.0);
         vec2 tn = (nrmTex.rg * 2.0 - 1.0) * nFade;
         float tz = sqrt(max(0.08, 1.0 - dot(tn, tn)));
-        N = normalize(kFaceT[face] * tn.x + kFaceB[face] * tn.y + geomN * tz);
+        vec3 geomB = cross(geomN, vT);
+        N = normalize(vT * tn.x + geomB * tn.y + geomN * tz);
         ao *= mix(0.66, 1.0, nrmTex.b);
 
         float smoothness = spcTex.r;
@@ -444,7 +454,8 @@ void main() {
 
     vec3 pos = aP0 + aDU * c.x + aDV * c.y;
     if (isWaterTop != 0u) {
-        pos.y += sin(pos.x * 0.72 + uTime * 1.7) * cos(pos.z * 0.61 - uTime * 1.35) * 0.032;
+        pos.y += sin(pos.x * 0.41 + pos.z * 0.29 + uTime * 1.15) * 0.011 +
+                 sin(pos.x * -0.23 + pos.z * 0.53 - uTime * 0.85) * 0.007;
     }
 
     uint shift = uint(cornerIdx) * 4u;
@@ -473,6 +484,7 @@ const char* kWorldTranslucentFS = R"GLSL(#version 460 core
 layout(early_fragment_tests) in;
 
 layout(binding = 0) uniform sampler2DArray uAlbedoArray;
+layout(binding = 3) uniform sampler2D uWaveTex;
 
 uniform vec3 uEyePos;
 uniform vec3 uSunDir;
@@ -493,12 +505,6 @@ layout(location = 5) flat in vec3 vTintLin;
 
 layout(location = 0) out vec4 outColor;
 
-vec2 rippleGrad(vec2 p, float t) {
-    float a = p.x * 1.9 + t * 1.4;
-    float b = p.y * 1.7 - t * 1.1;
-    return vec2(cos(a) * sin(b), sin(a) * cos(b)) * 0.16;
-}
-
 float ggxD(float ndh, float a) {
     float a2 = a * a;
     float d = ndh * ndh * (a2 - 1.0) + 1.0;
@@ -507,29 +513,33 @@ float ggxD(float ndh, float a) {
 
 void main() {
     bool isWater = (vFlags & 16u) != 0u;
-    vec3 coord = vUVLayer;
-    if (isWater) {
-        coord.xy += vec2(uTime * 0.032, uTime * 0.020);
-    }
-    vec4 alb = texture(uAlbedoArray, coord);
-
     vec3 toEye = uEyePos - vPos;
     float dist2 = dot(toEye, toEye);
     float invDist = inversesqrt(max(dist2, 1e-6));
     float dist = dist2 * invDist;
     vec3 V = toEye * invDist;
 
+    vec3 N = vN;
+    vec3 coord = vUVLayer;
+    if (isWater) {
+        vec2 wp = vPos.xz;
+        vec2 wuv1 = wp * 0.115 + vec2(uTime * 0.018, uTime * 0.011);
+        vec2 wuv2 = vec2(wp.x * 0.8 - wp.y * 0.6, wp.x * 0.6 + wp.y * 0.8) * 0.071 +
+                    vec2(-uTime * 0.014, uTime * 0.019);
+        vec2 g1 = texture(uWaveTex, wuv1).rg * 2.0 - 1.0;
+        vec2 g2 = texture(uWaveTex, wuv2).rg * 2.0 - 1.0;
+        float damp = clamp(1.0 - dist * 0.014, 0.16, 1.0);
+        vec2 rg = (g1 * 0.58 + g2 * 0.42) * (0.20 * damp);
+        N = normalize(vN + vec3(rg.x, 0.0, rg.y));
+        coord.xy += vec2(uTime * 0.012, uTime * 0.007) + rg * 0.12;
+    }
+    vec4 alb = texture(uAlbedoArray, coord);
+
     float skyLin = vLightAO.x;
     float blkLin = vLightAO.y;
     float ao = vLightAO.z;
     vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * uTorchFlicker * 3.1);
     float sunVis = smoothstep(0.18, 0.88, skyLin);
-
-    vec3 N = vN;
-    if (isWater) {
-        vec2 rg = rippleGrad(vPos.xz, uTime);
-        N = normalize(vN + vec3(rg.x, 0.0, rg.y));
-    }
 
     float hemi = N.y * 0.5 + 0.5;
     vec3 skyAmb = mix(uGroundBounce * 1.75, uSkyZenith * 1.05 + uSkyHorizon * 0.92, 0.28 + 0.72 * hemi);
@@ -544,19 +554,19 @@ void main() {
     vec3 lit;
     float outAlpha;
     if (isWater) {
-        vec3 deepWater = vec3(0.02, 0.14, 0.28) * (0.34 + 0.66 * skyLin) + blockCol * 0.22;
-        vec3 baseWater = mix(deepWater, alb.rgb * vTintLin * (ambient + diffuseSun * 0.65), 0.26);
-        float wFres = clamp(0.10 + 0.82 * (f2 * f2), 0.0, 0.92);
-        vec3 reflCol = mix(uSkyHorizon * 0.95, uSkyZenith * 1.15, clamp(R.y * 1.2, 0.0, 1.0));
+        vec3 deepWater = vec3(0.02, 0.13, 0.26) * (0.34 + 0.66 * skyLin) + blockCol * 0.22;
+        vec3 baseWater = mix(deepWater, alb.rgb * vTintLin * (ambient + diffuseSun * 0.60), 0.28);
+        float wFres = clamp(0.08 + 0.68 * (f2 * f2), 0.08, 0.76);
+        vec3 reflCol = mix(uSkyHorizon * 0.92, uSkyZenith * 1.12, clamp(R.y * 1.2, 0.0, 1.0));
         vec3 H = normalize(uSunDir + V);
         float ndh = max(dot(N, H), 0.0);
-        float sunGlint = ggxD(ndh, 0.055) * 0.35 * ndl * sunVis;
-        lit = mix(baseWater, reflCol, wFres) + uSunColor * min(sunGlint, 5.0) + blockCol * 0.14;
-        outAlpha = mix(0.68, 0.90, wFres);
+        float sunGlint = ggxD(ndh, 0.115) * 0.22 * ndl * sunVis;
+        lit = mix(baseWater, reflCol, wFres) + uSunColor * min(sunGlint, 1.8) + blockCol * 0.12;
+        outAlpha = mix(0.60, 0.84, wFres);
     } else {
         vec3 envSky = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 0.8 + 0.2, 0.0, 1.0));
-        lit = mix(alb.rgb * (ambient + diffuseSun * 0.8 + blockCol), envSky * 0.85, 0.15 + 0.45 * fresnel);
-        outAlpha = 0.24;
+        lit = mix(alb.rgb * (ambient + diffuseSun * 0.8 + blockCol), envSky * 0.82, 0.14 + 0.42 * fresnel);
+        outAlpha = 0.22;
     }
 
     float fogFactor = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
@@ -587,6 +597,8 @@ void main() {
 )GLSL";
 
 const char* kSkyFS = R"GLSL(#version 460 core
+layout(binding = 3) uniform sampler2D uCloudTex;
+
 uniform vec3 uSunDir;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
@@ -600,17 +612,6 @@ float hash(vec2 p) {
     p = fract(p * vec2(0.1031, 0.1030));
     p += dot(p, p.yx + 33.33);
     return fract((p.x + p.y) * p.x);
-}
-
-float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash(i);
-    float b = hash(i + vec2(1.0, 0.0));
-    float c = hash(i + vec2(0.0, 1.0));
-    float d = hash(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
 void main() {
@@ -655,17 +656,23 @@ void main() {
         }
     }
 
-    // Soft animated 2-octave painterly clouds
-    if (dir.y > 0.025) {
-        vec2 uv = dir.xz / (dir.y + 0.14) * 1.45 + vec2(uTime * 0.018, uTime * 0.009);
-        float c1 = noise(uv);
-        float c2 = 0.5 + 0.5 * sin(uv.x * 3.1 + c1 * 2.4 - uTime * 0.05) * cos(uv.y * 2.9 - c1 * 2.1);
-        float density = smoothstep(0.42, 0.74, c1 * 0.68 + c2 * 0.38);
-        float horizonFade = smoothstep(0.025, 0.22, dir.y);
-        float litTop = smoothstep(0.35, 0.8, c2);
-        vec3 cloudBase = mix(uSkyHorizon * 0.72, vec3(1.0, 0.96, 0.90) * (0.25 + 1.15 * uDayFactor), litTop);
-        cloudBase += vec3(1.0, 0.52, 0.24) * s5 * 0.6 * (0.2 + sunsetWarm);
-        col = mix(col, cloudBase, density * horizonFade * 0.78);
+    // Organic rotated multi-octave domain-warped cumulus clouds (seamless uCloudTex)
+    if (dir.y > 0.02) {
+        vec2 p = dir.xz / (dir.y + 0.18) * 0.24;
+        vec2 uv1 = p + vec2(uTime * 0.0045, uTime * 0.0018);
+        vec2 c1 = texture(uCloudTex, uv1).rg;
+        vec2 rp = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8);
+        vec2 uv2 = rp * 1.65 + (c1 - 0.5) * 0.20 + vec2(uTime * 0.0028, -uTime * 0.0036);
+        vec2 c2 = texture(uCloudTex, uv2).rg;
+        float density = smoothstep(0.43, 0.77, c1.r * 0.62 + c2.r * 0.38 + (c2.g - 0.5) * 0.16);
+        float cSun = texture(uCloudTex, uv1 + L.xz * 0.045).r;
+        float litTop = clamp(0.56 + (c1.r - cSun) * 2.8, 0.0, 1.0);
+        float horizonFade = smoothstep(0.02, 0.25, dir.y);
+        vec3 shadowCol = mix(uSkyHorizon * 0.76, uSkyZenith * 0.78 + uSkyHorizon * 0.42, 0.35);
+        vec3 brightCol = vec3(1.0, 0.96, 0.91) * (0.12 + 1.15 * uDayFactor);
+        vec3 cloudCol = mix(shadowCol, brightCol, litTop);
+        cloudCol += vec3(1.0, 0.50, 0.22) * s5 * 0.62 * (0.18 + sunsetWarm);
+        col = mix(col, cloudCol, density * horizonFade * 0.84);
     }
 
     outColor = vec4(col, 1.0);
@@ -802,13 +809,113 @@ uint32_t sample_biome_tint(const ChunkWorld& world, int wx, int wz, bool is_wate
 }
 
 uint32_t pack_layer_flags(uint16_t layer, uint16_t flags, uint32_t face,
-                          bool ao_flip, bool is_cross, bool is_water_top) {
+                          bool ao_flip, bool is_cross, bool is_water_top, bool is_bevel = false) {
     return static_cast<uint32_t>(layer) |
            ((static_cast<uint32_t>(flags) & 0xFFu) << 16u) |
            ((face & 0x7u) << 24u) |
            (ao_flip ? (1u << 27u) : 0u) |
            (is_cross ? (1u << 28u) : 0u) |
-           (is_water_top ? (1u << 29u) : 0u);
+           (is_water_top ? (1u << 29u) : 0u) |
+           (is_bevel ? (1u << 30u) : 0u);
+}
+
+inline bool is_vertical_log_state(uint16_t st) {
+    const int id = st >> 4;
+    return (id == 17 || id == 162) && ((st & 12) == 0);
+}
+
+inline bool is_rounded_log_at(const ChunkWorld& world, const BlockPalette& pal,
+                              uint16_t st, int wx, int wy, int wz) {
+    if (!is_vertical_log_state(st)) return false;
+    return !pal.occludes_for_state(world.get_block_state(wx + 1, wy, wz)) &&
+           !pal.occludes_for_state(world.get_block_state(wx - 1, wy, wz)) &&
+           !pal.occludes_for_state(world.get_block_state(wx, wy, wz + 1)) &&
+           !pal.occludes_for_state(world.get_block_state(wx, wy, wz - 1));
+}
+
+// Emits a watertight 3D octagonal chamfered vertical log (c=0.22) with 45° bevel normals & continuous bark UV.
+void emit_octagonal_log(const ChunkWorld& world, const BlockPalette& pal,
+                        uint16_t st, int wx, int wy, int wz, TexturedMeshData& out) {
+    const float fx = static_cast<float>(wx);
+    const float fy = static_cast<float>(wy);
+    const float fz = static_cast<float>(wz);
+    constexpr float c = 0.22f;
+    const float x0 = fx, x1 = fx + 1.0f, z0 = fz, z1 = fz + 1.0f;
+    const float xa = fx + c, xb = fx + 1.0f - c;
+    const float za = fz + c, zb = fz + 1.0f - c;
+    const uint16_t side_layer = pal.layer_for_face(st, FACE_POS_Z);
+    const uint16_t side_flags = pal.flags_for_face(st, FACE_POS_Z);
+    if (side_layer == 0xFFFFu) return;
+
+    const float flat_w = 1.0f - 2.0f * c;
+    const float bev_w = c * 1.41421356f;
+    const float inv_perim = 1.0f / (4.0f * flat_w + 4.0f * bev_w);
+
+    auto light_at = [&](int nx, int ny, int nz) -> uint32_t {
+        return uniform_light_pack(world.get_sky_light(wx + nx, wy + ny, wz + nz),
+                                  world.get_block_light(wx + nx, wy + ny, wz + nz));
+    };
+    const uint32_t at = uniform_ao_tint(3, 0xFFFFFFu);
+    const uint32_t lp_px = light_at(1, 0, 0), lp_nx = light_at(-1, 0, 0);
+    const uint32_t lp_pz = light_at(0, 0, 1), lp_nz = light_at(0, 0, -1);
+
+    struct Seg {
+        float px, pz, dux, duz, w;
+        uint32_t dir_bits;
+        bool is_bevel;
+        uint32_t bucket;
+        uint32_t lp;
+    };
+    const Seg segs[8] = {
+        {x1, zb,    0.0f, -flat_w, flat_w, FACE_POS_X, false, 0, lp_px},  // +X
+        {xb, z1,       c,      -c,  bev_w,         0u,  true, 6, lp_px},  // +X,+Z (dir 6)
+        {xa, z1,  flat_w,    0.0f, flat_w, FACE_POS_Z, false, 4, lp_pz},  // +Z
+        {x0, zb,       c,       c,  bev_w,         1u,  true, 6, lp_nx},  // -X,+Z (dir 7)
+        {x0, za,    0.0f,  flat_w, flat_w, FACE_NEG_X, false, 1, lp_nx},  // -X
+        {xa, z0,      -c,       c,  bev_w,         2u,  true, 6, lp_nz},  // -X,-Z (dir 8)
+        {xb, z0, -flat_w,    0.0f, flat_w, FACE_NEG_Z, false, 5, lp_nz},  // -Z
+        {x1, za,      -c,      -c,  bev_w,         3u,  true, 6, lp_px},  // +X,-Z (dir 9)
+    };
+    float u_run = 0.0f;
+    for (int i = 0; i < 8; ++i) {
+        const Seg& s = segs[i];
+        TexturedQuad q{};
+        q.p0[0] = s.px; q.p0[1] = fy + 1.0f; q.p0[2] = s.pz;
+        q.du[0] = s.dux; q.du[1] = 0.0f; q.du[2] = s.duz;
+        q.dv[0] = 0.0f; q.dv[1] = -1.0f; q.dv[2] = 0.0f;
+        q.layer_flags = pack_layer_flags(side_layer, side_flags, s.dir_bits, false, false, false, s.is_bevel);
+        q.sky_blk = s.lp;
+        q.ao_tint = at;
+        const float du_uv = s.w * inv_perim;
+        q.uv0[0] = u_run; q.uv0[1] = 0.0f;
+        q.uv_size[0] = du_uv; q.uv_size[1] = 1.0f;
+        out.op_face[s.bucket].push_back(q);
+        u_run += du_uv;
+    }
+
+    // Watertight octagonal top & bottom caps when not joined to another vertical log
+    const uint16_t top_st = world.get_block_state(wx, wy + 1, wz);
+    if (!is_vertical_log_state(top_st) && !pal.occludes_for_state(top_st)) {
+        const uint16_t tl = pal.layer_for_face(st, FACE_POS_Y);
+        const uint16_t tf = pal.flags_for_face(st, FACE_POS_Y);
+        if (tl != 0xFFFFu) {
+            const uint32_t tlp = light_at(0, 1, 0);
+            emit_box_face(out.op_face[FACE_POS_Y], xa, fy, z0, xb, fy + 1.0f, z1, FACE_POS_Y, tl, tf, tlp, at, c, 0.0f, flat_w, 1.0f);
+            emit_box_face(out.op_face[FACE_POS_Y], x0, fy, za, xa, fy + 1.0f, zb, FACE_POS_Y, tl, tf, tlp, at, 0.0f, c, c, flat_w);
+            emit_box_face(out.op_face[FACE_POS_Y], xb, fy, za, x1, fy + 1.0f, zb, FACE_POS_Y, tl, tf, tlp, at, 1.0f - c, c, c, flat_w);
+        }
+    }
+    const uint16_t bot_st = world.get_block_state(wx, wy - 1, wz);
+    if (!is_vertical_log_state(bot_st) && !pal.occludes_for_state(bot_st)) {
+        const uint16_t bl = pal.layer_for_face(st, FACE_NEG_Y);
+        const uint16_t bf = pal.flags_for_face(st, FACE_NEG_Y);
+        if (bl != 0xFFFFu) {
+            const uint32_t blp = light_at(0, -1, 0);
+            emit_box_face(out.op_face[FACE_NEG_Y], xa, fy, z0, xb, fy + 1.0f, z1, FACE_NEG_Y, bl, bf, blp, at, c, 0.0f, flat_w, 1.0f);
+            emit_box_face(out.op_face[FACE_NEG_Y], x0, fy, za, xa, fy + 1.0f, zb, FACE_NEG_Y, bl, bf, blp, at, 0.0f, c, c, flat_w);
+            emit_box_face(out.op_face[FACE_NEG_Y], xb, fy, za, x1, fy + 1.0f, zb, FACE_NEG_Y, bl, bf, blp, at, 1.0f - c, c, c, flat_w);
+        }
+    }
 }
 
 inline uint32_t hash_block(int x, int y, int z) {
@@ -1203,13 +1310,23 @@ void build_textured_section_mesh(
                     if (pal.shape_for_state(st) != SHAPE_CUBE) continue;
                     const uint8_t kind = pal.kind_for_state(st);
                     if (kind == BLK_KIND_AIR) continue;
-                    const uint16_t layer = pal.layer_for_face(st, face);
-                    if (layer == 0xFFFFu) continue;
                     const int wx = base_x + lx, wy = base_y + ly, wz = base_z + lz;
+                    if (is_rounded_log_at(world, pal, st, wx, wy, wz)) continue;
+                    uint16_t layer = pal.layer_for_face(st, face);
+                    if (layer == 0xFFFFu) continue;
                     if (face == FACE_NEG_Y && wy <= 48 && world.get_block_state(wx, wy - 1, wz) == 0u) continue;
                     if (!cube_face_visible(world, pal, st, kind, wx + nx, wy + ny, wz + nz)) continue;
 
-                    const uint16_t fl = pal.flags_for_face(st, face);
+                    uint16_t fl = pal.flags_for_face(st, face);
+                    // Connected Grass (BetterGrassify): grass side meeting grass below uses grassy top texture
+                    if ((st >> 4) == 2 && face != FACE_POS_Y && face != FACE_NEG_Y &&
+                        (world.get_block_state(wx + nx, wy - 1, wz + nz) >> 4) == 2) {
+                        const uint16_t top_layer = pal.layer_for_face(st, FACE_POS_Y);
+                        if (top_layer != 0xFFFFu) {
+                            layer = top_layer;
+                            fl = pal.flags_for_face(st, FACE_POS_Y);
+                        }
+                    }
                     uint32_t tint = 0xFFFFFFu;
                     if ((fl & (TEX_FLAG_BIOME_TINT | TEX_FLAG_GRASS_SIDE_OVERLAY)) != 0u) {
                         tint = sample_biome_tint(world, wx, wz, (fl & TEX_FLAG_WATER) != 0u);
@@ -1270,6 +1387,92 @@ void build_textured_section_mesh(
                         }
                     }
                     u += w;
+                }
+            }
+        }
+    }
+
+    // 1b. Non-blocky native geometry: 3D octagonal logs, bushy multi-plane leaves, short-grass meadow tufts
+    const uint16_t short_grass_layer = pal.layer_for_face((31u << 4) | 1u, FACE_POS_Z);
+    const uint16_t short_grass_flags = pal.flags_for_face((31u << 4) | 1u, FACE_POS_Z);
+    for (int ly = 0; ly < 16; ++ly) {
+        const int wy = base_y + ly;
+        for (int lz = 0; lz < 16; ++lz) {
+            const int wz = base_z + lz;
+            for (int lx = 0; lx < 16; ++lx) {
+                const int wx = base_x + lx;
+                const uint16_t st = col->get_state(lx, wy, lz);
+                if (st == 0u) continue;
+                const int bid = st >> 4;
+                if (is_rounded_log_at(world, pal, st, wx, wy, wz)) {
+                    emit_octagonal_log(world, pal, st, wx, wy, wz, out);
+                } else if (bid == 18 || bid == 161) {
+                    // Better Leaves: exposed outer leaves emit 1 deterministic angled overflowing cross-card
+                    bool exposed = false;
+                    for (int d = 0; d < 6; ++d) {
+                        const uint16_t nst = world.get_block_state(wx + kN[d][0], wy + kN[d][1], wz + kN[d][2]);
+                        const int nid = nst >> 4;
+                        if (!pal.occludes_for_state(nst) && nid != 18 && nid != 161) { exposed = true; break; }
+                    }
+                    if (exposed) {
+                        const uint16_t lyr = pal.layer_for_face(st, FACE_POS_Z);
+                        if (lyr != 0xFFFFu) {
+                            const uint16_t lfl = static_cast<uint16_t>(pal.flags_for_face(st, FACE_POS_Z) | TEX_FLAG_WIND_SWAY);
+                            const uint32_t h = hash_block(wx, wy, wz);
+                            const float ang = static_cast<float>(h & 0xFFu) * (6.2831853f / 256.0f);
+                            const float ca = std::cos(ang) * 0.72f;
+                            const float sa = std::sin(ang) * 0.72f;
+                            const float cx = static_cast<float>(wx) + 0.5f + ((static_cast<float>((h >> 8u) & 0xFu) / 15.0f) - 0.5f) * 0.14f;
+                            const float cy = static_cast<float>(wy) + 0.5f + ((static_cast<float>((h >> 12u) & 0xFu) / 15.0f) - 0.5f) * 0.12f;
+                            const float cz = static_cast<float>(wz) + 0.5f + ((static_cast<float>((h >> 16u) & 0xFu) / 15.0f) - 0.5f) * 0.14f;
+                            const float half_h = 0.72f;
+                            const uint32_t lt = uniform_light_pack(world.get_sky_light(wx, wy, wz), world.get_block_light(wx, wy, wz));
+                            const uint32_t at = uniform_ao_tint(3, sample_biome_tint(world, wx, wz, false));
+                            TexturedQuad qc{};
+                            qc.p0[0] = cx - ca; qc.p0[1] = cy + half_h; qc.p0[2] = cz - sa;
+                            qc.du[0] = ca * 2.0f; qc.du[1] = 0.0f; qc.du[2] = sa * 2.0f;
+                            qc.dv[0] = 0.0f; qc.dv[1] = -half_h * 2.0f; qc.dv[2] = 0.0f;
+                            qc.layer_flags = pack_layer_flags(lyr, lfl, FACE_POS_Z, false, true, false);
+                            qc.sky_blk = lt; qc.ao_tint = at;
+                            qc.uv0[0] = 0.0f; qc.uv0[1] = 0.0f; qc.uv_size[0] = 1.0f; qc.uv_size[1] = 1.0f;
+                            out.flora.push_back(qc);
+                        }
+                    }
+                } else if (bid == 2 && short_grass_layer != 0xFFFFu &&
+                           world.get_block_state(wx, wy + 1, wz) == 0u) {
+                    const uint32_t h = hash_block(wx, wy, wz);
+                    const bool is_edge =
+                        (world.get_block_state(wx + 1, wy, wz) == 0u) ||
+                        (world.get_block_state(wx - 1, wy, wz) == 0u) ||
+                        (world.get_block_state(wx, wy, wz + 1) == 0u) ||
+                        (world.get_block_state(wx, wy, wz - 1) == 0u);
+                    if (is_edge || (h % 5u) == 0u) {
+                        const float fx = static_cast<float>(wx);
+                        const float fy = static_cast<float>(wy + 1);
+                        const float fz = static_cast<float>(wz);
+                        const float jx = (static_cast<float>(h & 0xFFu) / 255.0f - 0.5f) * 0.20f;
+                        const float jz = (static_cast<float>((h >> 8u) & 0xFFu) / 255.0f - 0.5f) * 0.20f;
+                        const float th = 0.34f + static_cast<float>((h >> 16u) & 0xFu) * 0.008f;
+                        const float cx0 = fx + 0.16f + jx, cx1 = fx + 0.84f + jx;
+                        const float cz0 = fz + 0.16f + jz, cz1 = fz + 0.84f + jz;
+                        const uint32_t lf = pack_layer_flags(short_grass_layer, short_grass_flags, FACE_POS_Z, false, true, false);
+                        const uint32_t lt = uniform_light_pack(world.get_sky_light(wx, wy + 1, wz), world.get_block_light(wx, wy + 1, wz));
+                        const uint32_t at = uniform_ao_tint(3, sample_biome_tint(world, wx, wz, false));
+                        TexturedQuad q1{};
+                        q1.p0[0] = cx0; q1.p0[1] = fy + th; q1.p0[2] = cz0;
+                        q1.du[0] = cx1 - cx0; q1.du[1] = 0.0f; q1.du[2] = cz1 - cz0;
+                        q1.dv[0] = 0.0f; q1.dv[1] = -th; q1.dv[2] = 0.0f;
+                        q1.layer_flags = lf; q1.sky_blk = lt; q1.ao_tint = at;
+                        q1.uv0[0] = 0.0f; q1.uv0[1] = 0.0f; q1.uv_size[0] = 1.0f; q1.uv_size[1] = 1.0f;
+                        out.flora.push_back(q1);
+                        TexturedQuad q2{};
+                        q2.p0[0] = cx1; q2.p0[1] = fy + th; q2.p0[2] = cz0;
+                        q2.du[0] = cx0 - cx1; q2.du[1] = 0.0f; q2.du[2] = cz1 - cz0;
+                        q2.dv[0] = 0.0f; q2.dv[1] = -th; q2.dv[2] = 0.0f;
+                        q2.layer_flags = lf; q2.sky_blk = lt; q2.ao_tint = at;
+                        q2.uv0[0] = 0.0f; q2.uv0[1] = 0.0f; q2.uv_size[0] = 1.0f; q2.uv_size[1] = 1.0f;
+                        out.flora.push_back(q2);
+                    }
                 }
             }
         }
@@ -1443,7 +1646,7 @@ bool TexturedWorldRenderer::create_shaders() {
         u.torch_flicker = gl::glGetUniformLocation(prog, "uTorchFlicker");
     };
 
-    op_prog_ = gl::build_or_load_cached_program("tworld_op_v3", kWorldOpaqueVS, kWorldOpaqueFS);
+    op_prog_ = gl::build_or_load_cached_program("tworld_op_v4", kWorldOpaqueVS, kWorldOpaqueFS);
     if (!op_prog_) return false;
     load_wu(op_prog_, op_u_);
 
@@ -1451,11 +1654,11 @@ bool TexturedWorldRenderer::create_shaders() {
     if (!cu_prog_) return false;
     load_wu(cu_prog_, cu_u_);
 
-    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v3", kWorldTranslucentVS, kWorldTranslucentFS);
+    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v4", kWorldTranslucentVS, kWorldTranslucentFS);
     if (!tr_prog_) return false;
     load_wu(tr_prog_, tr_u_);
 
-    sky_prog_ = gl::build_or_load_cached_program("tworld_sky_v3", kSkyVS, kSkyFS);
+    sky_prog_ = gl::build_or_load_cached_program("tworld_sky_v4", kSkyVS, kSkyFS);
     if (!sky_prog_) return false;
     s_u_inv_vp_ = gl::glGetUniformLocation(sky_prog_, "uInvVP");
     s_u_eye_ = gl::glGetUniformLocation(sky_prog_, "uEyePos");
@@ -1671,6 +1874,102 @@ bool TexturedWorldRenderer::upload_pack_textures(const std::string& tex_compress
     return true;
 }
 
+void TexturedWorldRenderer::create_procedural_textures() {
+    constexpr int N = 256;
+    auto hash2 = [](int x, int y, uint32_t seed) -> float {
+        uint32_t h = static_cast<uint32_t>(x) * 374761393u +
+                     static_cast<uint32_t>(y) * 668265263u + seed * 1442695041u;
+        h = (h ^ (h >> 13u)) * 1274126177u;
+        h ^= (h >> 16u);
+        return static_cast<float>(h & 0xFFFFu) / 65535.0f;
+    };
+    auto tile_noise = [&](float u, float v, int period, uint32_t seed) -> float {
+        const float px = u * static_cast<float>(period);
+        const float py = v * static_cast<float>(period);
+        const int ix = static_cast<int>(std::floor(px));
+        const int iy = static_cast<int>(std::floor(py));
+        float fx = px - static_cast<float>(ix);
+        float fy = py - static_cast<float>(iy);
+        fx = fx * fx * (3.0f - 2.0f * fx);
+        fy = fy * fy * (3.0f - 2.0f * fy);
+        const int mask = period - 1;
+        const int x0 = ix & mask, x1 = (ix + 1) & mask;
+        const int y0 = iy & mask, y1 = (iy + 1) & mask;
+        const float a = hash2(x0, y0, seed);
+        const float b = hash2(x1, y0, seed);
+        const float c = hash2(x0, y1, seed);
+        const float d = hash2(x1, y1, seed);
+        return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
+    };
+
+    // 1. Seamless 256x256 RG8 cumulus cloud + domain-warp texture
+    std::vector<uint8_t> cloud_px(static_cast<size_t>(N) * N * 2u);
+    for (int y = 0; y < N; ++y) {
+        const float v = static_cast<float>(y) / static_cast<float>(N);
+        for (int x = 0; x < N; ++x) {
+            const float u = static_cast<float>(x) / static_cast<float>(N);
+            const float r = tile_noise(u, v, 4, 11u) * 0.50f +
+                            tile_noise(u, v, 8, 23u) * 0.27f +
+                            tile_noise(u, v, 16, 37u) * 0.14f +
+                            tile_noise(u, v, 32, 53u) * 0.09f;
+            const float g = tile_noise(u + 0.37f, v + 0.19f, 4, 71u) * 0.48f +
+                            tile_noise(u + 0.13f, v + 0.61f, 8, 89u) * 0.28f +
+                            tile_noise(u, v, 16, 107u) * 0.15f +
+                            tile_noise(u, v, 32, 131u) * 0.09f;
+            const size_t idx = (static_cast<size_t>(y) * N + x) * 2u;
+            cloud_px[idx + 0] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(r * 255.0f)), 0, 255));
+            cloud_px[idx + 1] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(g * 255.0f)), 0, 255));
+        }
+    }
+    gl::glCreateTextures(GL_TEXTURE_2D, 1, &cloud_tex_);
+    gl::glTextureStorage2D(cloud_tex_, 6, GL_RG8, N, N);
+    gl::glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    gl::glTextureSubImage2D(cloud_tex_, 0, 0, 0, N, N, GL_RG, GL_UNSIGNED_BYTE, cloud_px.data());
+    gl::glGenerateTextureMipmap(cloud_tex_);
+    gl::glTextureParameteri(cloud_tex_, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    gl::glTextureParameteri(cloud_tex_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    gl::glTextureParameteri(cloud_tex_, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    gl::glTextureParameteri(cloud_tex_, GL_TEXTURE_WRAP_T, GL_REPEAT);
+
+    // 2. Seamless 256x256 RG8 6-wave non-orthogonal organic wave normal gradient texture
+    struct Wave { float kx, kz, amp, phase; };
+    static constexpr Wave kWaves[6] = {
+        { 2.0f,  1.0f, 0.28f, 0.40f},
+        {-1.0f,  3.0f, 0.22f, 1.70f},
+        { 3.0f, -2.0f, 0.18f, 2.90f},
+        { 5.0f,  2.0f, 0.13f, 0.85f},
+        {-3.0f,  5.0f, 0.10f, 4.10f},
+        { 7.0f, -4.0f, 0.07f, 5.20f},
+    };
+    std::vector<uint8_t> wave_px(static_cast<size_t>(N) * N * 2u);
+    constexpr float kTwoPi = 6.28318530718f;
+    for (int y = 0; y < N; ++y) {
+        const float v = static_cast<float>(y) / static_cast<float>(N);
+        for (int x = 0; x < N; ++x) {
+            const float u = static_cast<float>(x) / static_cast<float>(N);
+            float gx = 0.0f, gz = 0.0f;
+            for (const Wave& w : kWaves) {
+                const float ph = kTwoPi * (w.kx * u + w.kz * v) + w.phase;
+                const float c = std::cos(ph) * w.amp;
+                gx += c * (w.kx * 0.22f);
+                gz += c * (w.kz * 0.22f);
+            }
+            const size_t idx = (static_cast<size_t>(y) * N + x) * 2u;
+            wave_px[idx + 0] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround((0.5f + gx * 0.42f) * 255.0f)), 0, 255));
+            wave_px[idx + 1] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround((0.5f + gz * 0.42f) * 255.0f)), 0, 255));
+        }
+    }
+    gl::glCreateTextures(GL_TEXTURE_2D, 1, &wave_tex_);
+    gl::glTextureStorage2D(wave_tex_, 6, GL_RG8, N, N);
+    gl::glTextureSubImage2D(wave_tex_, 0, 0, 0, N, N, GL_RG, GL_UNSIGNED_BYTE, wave_px.data());
+    gl::glGenerateTextureMipmap(wave_tex_);
+    gl::glTextureParameteri(wave_tex_, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    gl::glTextureParameteri(wave_tex_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    gl::glTextureParameteri(wave_tex_, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    gl::glTextureParameteri(wave_tex_, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    gl::glTextureParameterf(wave_tex_, GL_TEXTURE_MAX_ANISOTROPY, 2.0f);
+}
+
 bool TexturedWorldRenderer::init(uint32_t win_w, uint32_t win_h, const std::string& pack_path,
                                  const std::string& tex_compress, BlockPalette& pal) {
     win_w_ = win_w;
@@ -1678,6 +1977,7 @@ bool TexturedWorldRenderer::init(uint32_t win_w, uint32_t win_h, const std::stri
     if (!load_ss2pack_meta(pack_path, pal, pack_meta_)) return false;
     if (!create_shaders()) return false;
     if (!create_hdr_fbo()) return false;
+    create_procedural_textures();
     if (!upload_pack_textures(tex_compress)) return false;
 
     gl::glCreateVertexArrays(1, &dummy_vao_);
@@ -1740,7 +2040,7 @@ void TexturedWorldRenderer::upload_world_from_chunks(const ChunkWorld& world, co
             TexturedMeshData md;
             build_textured_section_mesh(world, coord.cx, sy, coord.cz, pal, md);
             bool any_op = false;
-            for (int f = 0; f < 6; ++f) any_op = any_op || !md.op_face[f].empty();
+            for (int f = 0; f < 7; ++f) any_op = any_op || !md.op_face[f].empty();
             if (!any_op && md.cutout.empty() && md.flora.empty() && md.translucent.empty()) continue;
 
             TexturedSectionMesh sm{};
@@ -1753,7 +2053,7 @@ void TexturedWorldRenderer::upload_world_from_chunks(const ChunkWorld& world, co
             sm.bz = static_cast<float>(sm.oz) + 8.0f;
             sm.ex = 8.5f; sm.ey = 8.5f; sm.ez = 8.5f;
 
-            for (int f = 0; f < 6; ++f) {
+            for (int f = 0; f < 7; ++f) {
                 sm.op_first[f] = static_cast<uint32_t>(all_op.size());
                 sm.op_count[f] = static_cast<uint32_t>(md.op_face[f].size());
                 all_op.insert(all_op.end(), md.op_face[f].begin(), md.op_face[f].end());
@@ -1819,6 +2119,10 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
     Vec3 sun_dir, sun_col, sky_zen, sky_hor, ground_col;
     float day_factor = 1.0f;
     compute_sun_and_sky(p.time_of_day, sun_dir, sun_col, sky_zen, sky_hor, ground_col, day_factor);
+    const float fog_inv = 1.0f / std::max(1.0f, p.render_dist_blocks * 0.78f);
+    const float fog_bias = -0.62f / 0.78f;
+    const float torch_flicker = 0.95f + 0.05f * std::sin(p.time_sec * 6.8f);
+    last_light_ = {sun_dir, sun_col, sky_zen, sky_hor, ground_col, fog_inv, fog_bias, torch_flicker, day_factor};
 
     gl::glBindFramebuffer(GL_FRAMEBUFFER, hdr_fbo_);
     gl::glViewport(0, 0, static_cast<GLsizei>(win_w_), static_cast<GLsizei>(win_h_));
@@ -1838,10 +2142,6 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
     gl::glBindTextureUnit(0, albedo_arr_);
     gl::glBindTextureUnit(1, normal_arr_);
     gl::glBindTextureUnit(2, spec_arr_);
-
-    const float fog_inv = 1.0f / std::max(1.0f, p.render_dist_blocks * 0.78f);
-    const float fog_bias = -0.62f / 0.78f;
-    const float torch_flicker = 0.95f + 0.05f * std::sin(p.time_sec * 6.8f);
 
     auto bind_world_uniforms = [&](const WorldUniforms& u) {
         gl::glUniformMatrix4fv(u.vp, 1, GL_FALSE, p.view_proj.m);
@@ -1882,15 +2182,16 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         gl::glVertexArrayVertexBuffer(quad_vao_, 0, op_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
         for (uint32_t idx : vis_secs_) {
             const TexturedSectionMesh& sm = sections_[idx];
-            const bool vis_f[6] = {
+            const bool vis_f[7] = {
                 p.eye.x > static_cast<float>(sm.ox),       // FACE_POS_X (0)
                 p.eye.x < static_cast<float>(sm.ox + 16),  // FACE_NEG_X (1)
                 p.eye.y > static_cast<float>(sm.oy),       // FACE_POS_Y (2)
                 p.eye.y < static_cast<float>(sm.oy + 16),  // FACE_NEG_Y (3)
                 p.eye.z > static_cast<float>(sm.oz),       // FACE_POS_Z (4)
                 p.eye.z < static_cast<float>(sm.oz + 16),  // FACE_NEG_Z (5)
+                true,                                      // Diagonal bevels (6, HW backface-culled)
             };
-            for (int f = 0; f < 6; ++f) {
+            for (int f = 0; f < 7; ++f) {
                 if (!vis_f[f] || sm.op_count[f] == 0u) continue;
                 gl::glDrawArraysInstancedBaseInstance(
                     GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.op_count[f]), sm.op_first[f]);
@@ -1924,7 +2225,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
                 const float dx = sm.bx - p.eye.x;
                 const float dy = sm.by - p.eye.y;
                 const float dz = sm.bz - p.eye.z;
-                if (dx * dx + dy * dy + dz * dz > 4096.0f) continue;
+                if (dx * dx + dy * dy + dz * dz > 3136.0f) continue;
                 gl::glDrawArraysInstancedBaseInstance(
                     GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.fl_count), sm.fl_first);
                 ++stats.draw_calls;
@@ -1938,6 +2239,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
     if (invert_mat4(p.view_proj, inv_vp)) {
         gl::glDepthMask(GL_FALSE);
         gl::glDisable(GL_CULL_FACE);
+        gl::glBindTextureUnit(3, cloud_tex_);
         gl::glUseProgram(sky_prog_);
         gl::glUniformMatrix4fv(s_u_inv_vp_, 1, GL_FALSE, inv_vp.m);
         gl::glUniform3f(s_u_eye_, p.eye.x, p.eye.y, p.eye.z);
@@ -1979,6 +2281,7 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
         gl::glEnable(GL_CULL_FACE);
         gl::glCullFace(GL_BACK);
         gl::glBindTextureUnit(0, albedo_arr_);
+        gl::glBindTextureUnit(3, wave_tex_);
         gl::glUseProgram(tr_prog_);
         gl::glUniformMatrix4fv(tr_u_.vp, 1, GL_FALSE, p.view_proj.m);
         gl::glUniform3f(tr_u_.eye, p.eye.x, p.eye.y, p.eye.z);
@@ -2044,6 +2347,8 @@ void TexturedWorldRenderer::destroy() {
     if (albedo_arr_) { gl::glDeleteTextures(1, &albedo_arr_); albedo_arr_ = 0; }
     if (normal_arr_) { gl::glDeleteTextures(1, &normal_arr_); normal_arr_ = 0; }
     if (spec_arr_) { gl::glDeleteTextures(1, &spec_arr_); spec_arr_ = 0; }
+    if (cloud_tex_) { gl::glDeleteTextures(1, &cloud_tex_); cloud_tex_ = 0; }
+    if (wave_tex_) { gl::glDeleteTextures(1, &wave_tex_); wave_tex_ = 0; }
     destroy_hdr_fbo();
     if (op_prog_) { gl::glDeleteProgram(op_prog_); op_prog_ = 0; }
     if (cu_prog_) { gl::glDeleteProgram(cu_prog_); cu_prog_ = 0; }
