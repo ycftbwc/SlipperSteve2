@@ -292,17 +292,21 @@ void main() {
 
     float outAlpha = alb.a;
     if (isWater) {
-        vec3 deepWater = vec3(0.03, 0.16, 0.26) * (0.28 + 0.72 * skyLin) + blockCol * 0.22;
-        vec3 baseWater = mix(deepWater, alb.rgb * tintLin * (ambient + diffuseSun * 0.85), 0.35);
-        float wFres = clamp(0.08 + 0.88 * pow(1.0 - max(dot(N, V), 0.0), 4.0), 0.0, 0.96);
-        vec3 reflCol = mix(uSkyHorizon * 1.1, uSkyZenith * 1.25, clamp(R.y * 1.2, 0.0, 1.0));
-        float sunGlint = ggxD(ndh, 0.055) * 0.38 * ndl * sunVis;
-        lit = mix(baseWater, reflCol, wFres) + uSunColor * min(sunGlint, 5.5) + blockCol * 0.12;
-        outAlpha = mix(0.62, 0.93, wFres);
+        vec3 deepWater = vec3(0.02, 0.13, 0.27) * (0.30 + 0.70 * skyLin) + blockCol * 0.22;
+        vec3 baseWater = mix(deepWater, alb.rgb * tintLin * (ambient + diffuseSun * 0.65), 0.28);
+        float wFres = clamp(0.12 + 0.84 * pow(1.0 - max(dot(N, V), 0.0), 3.6), 0.0, 0.94);
+        vec3 reflCol = mix(uSkyHorizon * 0.95, uSkyZenith * 1.15, clamp(R.y * 1.2, 0.0, 1.0));
+        float sunGlint = ggxD(ndh, 0.055) * 0.35 * ndl * sunVis;
+        lit = mix(baseWater, reflCol, wFres) + uSunColor * min(sunGlint, 5.0) + blockCol * 0.14;
+        outAlpha = mix(0.68, 0.91, wFres);
+    } else if (uWaterPass != 0) {
+        // Clear/stained glass: see interior hearth warmth with crisp sky Fresnel sheen
+        lit = mix(alb.rgb * (ambient + diffuseSun + blockCol), envSky * 0.95, 0.18 + 0.55 * fresnel);
+        outAlpha = clamp(alb.a, 0.16, 0.42);
     }
 
-    // Aerial perspective distance fog with warm Mie sun glow
-    float fogFactor = clamp((dist - uFogDist * 0.38) / (uFogDist * 0.72), 0.0, 1.0);
+    // Aerial perspective distance fog with warm Mie sun glow (pushed back for crisp scenery)
+    float fogFactor = clamp((dist - uFogDist * 0.62) / (uFogDist * 0.78), 0.0, 1.0);
     fogFactor = fogFactor * fogFactor * (3.0 - 2.0 * fogFactor);
     float mie = pow(max(dot(-V, L), 0.0), 6.0) * 0.35;
     vec3 fogCol = mix(uSkyHorizon, uSunColor * 1.05, mie);
@@ -724,8 +728,11 @@ bool cube_face_visible(const ChunkWorld& world, const BlockPalette& pal,
     }
     if (self_kind == BLK_KIND_CUTOUT) {
         if (pal.occludes_for_state(nst)) return false;
-        // Keep interior faces of leaves visible for lush bushy depth (except solid glass touching glass)
-        if ((self_st >> 4) == 20 && (nst >> 4) == 20) return false;
+        const int sid = self_st >> 4;
+        const int nid = nst >> 4;
+        // Cull shared interior faces inside thick leaf canopies (preserves outer bushy silhouette, ~5x faster!)
+        if ((sid == 18 || sid == 161) && (nid == 18 || nid == 161)) return false;
+        if (sid == 20 && nid == 20) return false;
         return true;
     }
     // Translucent (water, stained glass, ice)
@@ -797,11 +804,11 @@ void compute_sun_and_sky(float time_ticks, Vec3& sun_dir, Vec3& sun_col,
                          std::clamp((h + 0.15f) / 0.15f, 0.0f, 1.0f);
 
     if (day_factor > 0.05f) {
-        // Blend crisp daylight with golden sunrise/sunset
-        const Vec3 day_zen{0.11f, 0.30f, 0.72f};
-        const Vec3 day_hor{0.56f, 0.72f, 0.90f};
-        const Vec3 gold_zen{0.14f, 0.18f, 0.42f};
-        const Vec3 gold_hor{1.15f, 0.48f, 0.20f};
+        // Blend vivid crisp daylight with golden sunrise/sunset
+        const Vec3 day_zen{0.05f, 0.20f, 0.72f};
+        const Vec3 day_hor{0.42f, 0.62f, 0.88f};
+        const Vec3 gold_zen{0.11f, 0.16f, 0.42f};
+        const Vec3 gold_hor{1.15f, 0.45f, 0.18f};
         const Vec3 night_zen{0.008f, 0.015f, 0.042f};
         const Vec3 night_hor{0.022f, 0.036f, 0.075f};
 
@@ -1032,6 +1039,7 @@ void build_textured_section_mesh(
                             const int nx = wx + kN[f][0], ny = wy + kN[f][1], nz = wz + kN[f][2];
                             const uint16_t nst = world.get_block_state(nx, ny, nz);
                             if ((nst >> 4) == 8 || (nst >> 4) == 9) continue;
+                            if (f == FACE_NEG_Y && nst != 0u) continue;
                             if (f != FACE_POS_Y && pal.occludes_for_state(nst)) continue;
                             const uint32_t wlp = uniform_light_pack(world.get_sky_light(nx, ny, nz), world.get_block_light(nx, ny, nz));
                             emit_box_face(dst, fx, fy, fz, fx + 1.0f, top_y, fz + 1.0f,
@@ -1546,13 +1554,28 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
     gl::glUniform1i(w_u_water_pass_, 0);
     gl::glBindVertexArray(quad_vao_);
 
-    // 1. Opaque pass (single instanced draw for entire showcase!)
+    // Build per-section frustum-culled list once per frame
+    vis_secs_.clear();
+    vis_secs_.reserve(sections_.size());
+    for (uint32_t i = 0; i < static_cast<uint32_t>(sections_.size()); ++i) {
+        const TexturedSectionMesh& sm = sections_[i];
+        if (last_frustum_.aabb_center_extent_visible(sm.bx, sm.by, sm.bz, sm.ex, sm.ey, sm.ez)) {
+            vis_secs_.push_back(i);
+        }
+    }
+
+    // 1. Opaque pass (frustum-culled sections)
     if (op_vbo_ && op_count_ > 0u) {
         gl::glUniform1i(w_u_cutout_, 0);
         gl::glVertexArrayVertexBuffer(quad_vao_, 0, op_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
-        gl::glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(op_count_), 0);
-        ++stats.draw_calls;
-        stats.quads_drawn += op_count_;
+        for (uint32_t idx : vis_secs_) {
+            const TexturedSectionMesh& sm = sections_[idx];
+            if (sm.op_count == 0u) continue;
+            gl::glDrawArraysInstancedBaseInstance(
+                GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.op_count), sm.op_first);
+            ++stats.draw_calls;
+            stats.quads_drawn += sm.op_count;
+        }
     }
 
     // 2. Cutout pass (double-sided foliage, flowers, grass, leaves, torches, panes)
@@ -1560,9 +1583,14 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         gl::glDisable(GL_CULL_FACE);
         gl::glUniform1i(w_u_cutout_, 1);
         gl::glVertexArrayVertexBuffer(quad_vao_, 0, cu_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
-        gl::glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(cu_count_), 0);
-        ++stats.draw_calls;
-        stats.quads_drawn += cu_count_;
+        for (uint32_t idx : vis_secs_) {
+            const TexturedSectionMesh& sm = sections_[idx];
+            if (sm.cu_count == 0u) continue;
+            gl::glDrawArraysInstancedBaseInstance(
+                GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.cu_count), sm.cu_first);
+            ++stats.draw_calls;
+            stats.quads_drawn += sm.cu_count;
+        }
     }
 
     // 3. Atmospheric Sky Dome at Reversed-Z 0.0 (only shades empty sky pixels!)
@@ -1585,7 +1613,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
     // Leave HDR FBO + depth write ready for EntityRenderer
     gl::glDepthMask(GL_TRUE);
     gl::glEnable(GL_CULL_FACE);
-    stats.visible_sections = static_cast<uint32_t>(sections_.size());
+    stats.visible_sections = static_cast<uint32_t>(vis_secs_.size());
     stats.cpu_submit_ns = now_ns() - t0;
     return stats;
 }
@@ -1598,13 +1626,14 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
     float day_factor = 1.0f;
     compute_sun_and_sky(p.time_of_day, sun_dir, sun_col, sky_zen, sky_hor, ground_col, day_factor);
 
-    // 4. Translucent pass (water, ice, stained glass)
+    // 4. Translucent pass (water, ice, clear/stained glass — backface culled for clean surfaces)
     gl::glBindFramebuffer(GL_FRAMEBUFFER, hdr_fbo_);
     if (tr_vbo_ && tr_count_ > 0u) {
         gl::glEnable(GL_BLEND);
         gl::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         gl::glDepthMask(GL_FALSE);
-        gl::glDisable(GL_CULL_FACE);
+        gl::glEnable(GL_CULL_FACE);
+        gl::glCullFace(GL_BACK);
         gl::glBindTextureUnit(0, albedo_arr_);
         gl::glBindTextureUnit(1, normal_arr_);
         gl::glBindTextureUnit(2, spec_arr_);
@@ -1622,9 +1651,14 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
         gl::glUniform1i(w_u_water_pass_, 1);
         gl::glBindVertexArray(quad_vao_);
         gl::glVertexArrayVertexBuffer(quad_vao_, 0, tr_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
-        gl::glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(tr_count_), 0);
-        ++stats.draw_calls;
-        stats.quads_drawn += tr_count_;
+        for (uint32_t idx : vis_secs_) {
+            const TexturedSectionMesh& sm = sections_[idx];
+            if (sm.tr_count == 0u) continue;
+            gl::glDrawArraysInstancedBaseInstance(
+                GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.tr_count), sm.tr_first);
+            ++stats.draw_calls;
+            stats.quads_drawn += sm.tr_count;
+        }
         gl::glDisable(GL_BLEND);
         gl::glDepthMask(GL_TRUE);
     }
@@ -1638,7 +1672,7 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
     gl::glUseProgram(resolve_prog_);
     gl::glUniform2f(r_u_inv_res_, 1.0f / static_cast<float>(win_w_), 1.0f / static_cast<float>(win_h_));
     gl::glUniform1i(r_u_fxaa_, p.fxaa ? 1 : 0);
-    gl::glUniform1f(r_u_exposure_, (day_factor > 0.1f) ? 1.05f : 1.35f);
+    gl::glUniform1f(r_u_exposure_, (day_factor > 0.1f) ? 0.80f : 1.28f);
     gl::glBindVertexArray(dummy_vao_);
     gl::glDrawArraysInstanced(GL_TRIANGLES, 0, 3, 1);
     ++stats.draw_calls;

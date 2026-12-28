@@ -380,16 +380,17 @@ void build_scenic_showcase_world(ChunkWorld& world) {
                 if (y == 48) {
                     st = blk(7);       // bedrock
                 } else if (y == top_y) {
+                    const float bank_n = std::sin(fx * 0.22f + fz * 0.17f);
                     if (top_y <= kWaterY + 1) {
-                        st = ((hash2i(wx, wz) & 3u) == 0u) ? blk(13) : blk(12);  // gravel/sand bank
-                    } else if (top_y >= 76) {
-                        const uint32_t rh = hash2i(wx, wz) & 7u;
-                        st = (rh == 0) ? blk(1, 5) : ((rh == 1) ? blk(4) : blk(1));  // rocky cliff
+                        st = (bank_n > 0.72f) ? blk(13) : blk(12);  // coherent gravel/sand banks
+                    } else if (top_y >= 73) {
+                        const float rock_n = std::sin(fx * 0.19f - fz * 0.21f + static_cast<float>(y) * 0.35f);
+                        st = (rock_n > 0.55f) ? blk(1, 5) : ((rock_n < -0.65f) ? blk(4) : blk(1));
                     } else {
-                        st = (biome == 5 && (hash2i(wx, wz) & 3u) == 0u) ? blk(3, 2) : blk(2);  // podzol / grass
+                        st = (biome == 5 && bank_n > 0.45f) ? blk(3, 2) : blk(2);  // podzol / grass
                     }
                 } else if (y >= top_y - 3) {
-                    st = (top_y <= kWaterY + 1) ? blk(12) : blk(3);
+                    st = (top_y <= kWaterY + 1) ? blk(12) : ((top_y >= 73) ? blk(1) : blk(3));
                 } else if (y >= 50 && y <= 80 && top_y >= 72) {
                     const uint32_t oh = hash2i(wx * 3 + y, wz * 5 - y) & 63u;
                     if (oh == 0) st = blk(16);       // coal ore

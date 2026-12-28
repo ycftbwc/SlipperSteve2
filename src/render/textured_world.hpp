@@ -147,6 +147,7 @@ private:
 
     Frustum last_frustum_{};
     std::vector<TexturedSectionMesh> sections_;
+    std::vector<uint32_t> vis_secs_;
 
     // Uniform locations
     int32_t w_u_vp_ = -1, w_u_eye_ = -1, w_u_sun_dir_ = -1, w_u_sun_col_ = -1;

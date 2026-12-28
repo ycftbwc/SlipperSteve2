@@ -321,7 +321,7 @@ void BlockPalette::enable_full_visuals() {
     set_vis(6, BLK_KIND_CUTOUT, SHAPE_CROSS);    // sapling
     set_vis(18, BLK_KIND_CUTOUT, SHAPE_CUBE);    // leaves
     set_vis(161, BLK_KIND_CUTOUT, SHAPE_CUBE);   // leaves2
-    set_vis(20, BLK_KIND_CUTOUT, SHAPE_CUBE);    // clear glass
+    set_vis(20, BLK_KIND_TRANSLUCENT, SHAPE_CUBE);    // clear glass
     set_vis(30, BLK_KIND_CUTOUT, SHAPE_CROSS);   // cobweb
     set_vis(31, BLK_KIND_CUTOUT, SHAPE_CROSS);   // tallgrass / fern / deadbush
     set_vis(32, BLK_KIND_CUTOUT, SHAPE_CROSS);   // deadbush

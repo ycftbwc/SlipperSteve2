@@ -355,7 +355,9 @@ int run_showcase_mode(ss::WaylandWindow& window, const ss::Config& cfg, uint64_t
         window.poll_events();
         const uint64_t since_start = t_frame_start - t_loop_start;
         if (cfg.auto_quit_seconds > 0.0 && since_start >= auto_quit_ns) break;
-        if (cfg.benchmark && !capture_mode && since_start >= warmup_ns + bench_ns) break;
+        const bool shot_ready = cfg.screenshot_path.empty() || screenshot_saved;
+        const bool rec_ready = cfg.record_path.empty() || !recorder.is_active();
+        if (cfg.benchmark && since_start >= warmup_ns + bench_ns && shot_ready && rec_ready) break;
 
         const double t_sec = recorder.is_active()
             ? (static_cast<double>(recorder.frames_written()) / static_cast<double>(std::max(1u, cfg.record_fps)))
