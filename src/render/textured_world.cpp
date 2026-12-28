@@ -46,14 +46,19 @@ layout(location = 6) in vec2 aUV0;
 layout(location = 7) in vec2 aUVSize;
 
 uniform mat4 uViewProj;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform vec3 uGroundBounce;
+uniform float uTorchFlicker;
 
 layout(location = 0) out vec3 vPos;
 layout(location = 1) out vec3 vUVLayer;
-layout(location = 2) out vec3 vLightAO;
+layout(location = 2) out vec3 vAmb;
 layout(location = 3) flat out uint vFlags;
 layout(location = 4) flat out vec3 vTintLin;
 layout(location = 5) flat out vec3 vN;
 layout(location = 6) flat out vec3 vT;
+layout(location = 7) out vec2 vBlkSun;
 
 const float kD = 0.70710678;
 const vec3 kDirN[10] = vec3[10](
@@ -94,20 +99,27 @@ void main() {
     uint shift = uint(cornerIdx) * 4u;
     float sky = float((aSkyBlk >> shift) & 0xFu);
     float blk = float((aSkyBlk >> (16u + shift)) & 0xFu);
-    float ao = float((aAoTint >> (uint(cornerIdx) * 2u)) & 0x3u) / 3.0;
+    float ao = mix(0.48, 1.0, float((aAoTint >> (uint(cornerIdx) * 2u)) & 0x3u) / 3.0);
     float skyN = clamp(sky / 15.0, 0.0, 1.0);
     float blkN = clamp(blk / 15.0, 0.0, 1.0);
+    float skyLin = skyN * (0.45 + 0.55 * skyN);
+    float blkLin = blkN * blkN;
+
+    vec3 geomN = kDirN[dirIdx];
+    float hemi = geomN.y * 0.5 + 0.5;
+    vec3 skyAmb = mix(uGroundBounce * 1.75, uSkyZenith * 1.05 + uSkyHorizon * 0.92, 0.28 + 0.72 * hemi);
 
     vPos = pos;
     vUVLayer = vec3(aUV0 + aUVSize * c, float(aLayerFlags & 0xFFFFu));
-    vLightAO = vec3(skyN * (0.45 + 0.55 * skyN), blkN * blkN, mix(0.48, 1.0, ao));
+    vAmb = (skyAmb * (0.22 + 0.78 * skyLin) + vec3(0.032, 0.038, 0.052)) * ao;
+    vBlkSun = vec2(blkLin * uTorchFlicker * 3.1, clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0));
     vFlags = (aLayerFlags >> 16u) & 0xFFu;
     vec3 tint = vec3(
         float((aAoTint >> 8u) & 0xFFu),
         float((aAoTint >> 16u) & 0xFFu),
         float((aAoTint >> 24u) & 0xFFu)) / 255.0;
     vTintLin = tint * tint;
-    vN = kDirN[dirIdx];
+    vN = geomN;
     vT = kDirT[dirIdx];
 
     gl_Position = uViewProj * vec4(pos, 1.0);
@@ -126,17 +138,16 @@ uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
-uniform vec3 uGroundBounce;
 uniform vec2 uFogParams;
-uniform float uTorchFlicker;
 
 layout(location = 0) in vec3 vPos;
 layout(location = 1) in vec3 vUVLayer;
-layout(location = 2) in vec3 vLightAO;
+layout(location = 2) in vec3 vAmb;
 layout(location = 3) flat in uint vFlags;
 layout(location = 4) flat in vec3 vTintLin;
 layout(location = 5) flat in vec3 vN;
 layout(location = 6) flat in vec3 vT;
+layout(location = 7) in vec2 vBlkSun;
 
 layout(location = 0) out vec4 outColor;
 
@@ -169,10 +180,9 @@ void main() {
     float dist = dist2 * invDist;
     vec3 V = toEye * invDist;
 
-    float skyLin = vLightAO.x;
-    float blkLin = vLightAO.y;
-    float ao = vLightAO.z;
-    float sunVis = clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0);
+    vec3 ambient = vAmb;
+    vec3 blockCol = vec3(1.0, 0.56, 0.22) * vBlkSun.x;
+    float sunVis = vBlkSun.y;
 
     vec3 N = geomN;
     vec3 specSun = vec3(0.0);
@@ -181,15 +191,15 @@ void main() {
     float sss = 0.0;
     float emissive = isEmissiveFlag ? 0.55 : 0.0;
 
-    if (dist2 < 400.0) {
+    if (dist2 < 196.0) {
         vec4 nrmTex = texture(uNormalArray, vUVLayer);
         vec4 spcTex = texture(uSpecArray, vUVLayer);
-        float nFade = clamp(1.0 - (dist - 6.0) * 0.0714286, 0.0, 1.0);
+        float nFade = clamp(1.0 - (dist - 5.0) * 0.111111, 0.0, 1.0);
         vec2 tn = (nrmTex.rg * 2.0 - 1.0) * nFade;
         float tz = sqrt(max(0.08, 1.0 - dot(tn, tn)));
         vec3 geomB = cross(geomN, vT);
         N = normalize(vT * tn.x + geomB * tn.y + geomN * tz);
-        ao *= mix(0.66, 1.0, nrmTex.b);
+        ambient *= mix(0.66, 1.0, nrmTex.b);
 
         float smoothness = spcTex.r;
         float roughness = max(0.055, (1.0 - smoothness) * (1.0 - smoothness));
@@ -212,16 +222,11 @@ void main() {
         specSun = min(F * D * ndlS * sunVis * uSunColor, vec3(6.0));
         kD = (1.0 - isMetal) * (1.0 - F * 0.5);
 
-        float reflStrength = smoothness * smoothness * (0.18 + 0.82 * fresnel) * (0.15 + 0.85 * skyLin);
+        float reflStrength = smoothness * smoothness * (0.18 + 0.82 * fresnel) * (0.15 + 0.85 * sunVis);
         vec3 R = reflect(-V, N);
         vec3 envSky = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 0.8 + 0.2, 0.0, 1.0));
         envAdd = envSky * F * reflStrength * 1.25;
     }
-
-    vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * uTorchFlicker * 3.1);
-    float hemi = N.y * 0.5 + 0.5;
-    vec3 skyAmb = mix(uGroundBounce * 1.75, uSkyZenith * 1.05 + uSkyHorizon * 0.92, 0.28 + 0.72 * hemi);
-    vec3 ambient = (skyAmb * (0.22 + 0.78 * skyLin) + vec3(0.032, 0.038, 0.052)) * ao;
 
     float ndl = max(dot(N, uSunDir), 0.0);
     float wrapNdl = max(0.0, (dot(N, uSunDir) + 0.45) * 0.689655);
@@ -255,14 +260,19 @@ layout(location = 6) in vec2 aUV0;
 layout(location = 7) in vec2 aUVSize;
 
 uniform mat4 uViewProj;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform vec3 uGroundBounce;
 uniform float uTime;
+uniform float uTorchFlicker;
 
 layout(location = 0) out vec3 vPos;
 layout(location = 1) out vec3 vUVLayer;
-layout(location = 2) out vec3 vLightAO;
+layout(location = 2) out vec3 vAmbBlk;
 layout(location = 3) flat out vec3 vN;
 layout(location = 4) flat out uint vFlags;
 layout(location = 5) flat out vec3 vTintLin;
+layout(location = 6) out float vSunVis;
 
 const vec3 kFaceN[6] = vec3[6](
     vec3( 1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0),
@@ -308,14 +318,23 @@ void main() {
     uint shift = uint(cornerIdx) * 4u;
     float sky = float((aSkyBlk >> shift) & 0xFu);
     float blk = float((aSkyBlk >> (16u + shift)) & 0xFu);
-    float ao = float((aAoTint >> (uint(cornerIdx) * 2u)) & 0x3u) / 3.0;
+    float ao = mix(0.48, 1.0, float((aAoTint >> (uint(cornerIdx) * 2u)) & 0x3u) / 3.0);
     float skyN = clamp(sky / 15.0, 0.0, 1.0);
     float blkN = clamp(blk / 15.0, 0.0, 1.0);
+    float skyLin = skyN * (0.45 + 0.55 * skyN);
+    float blkLin = blkN * blkN;
+
+    vec3 norm = (isCross != 0u) ? vec3(0.0, 1.0, 0.0) : kFaceN[face];
+    float hemi = norm.y * 0.5 + 0.5;
+    vec3 skyAmb = mix(uGroundBounce * 1.75, uSkyZenith * 1.05 + uSkyHorizon * 0.92, 0.28 + 0.72 * hemi);
+    vec3 ambient = (skyAmb * (0.22 + 0.78 * skyLin) + vec3(0.032, 0.038, 0.052)) * ao;
+    vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * uTorchFlicker * 3.1);
 
     vPos = pos;
     vUVLayer = vec3(aUV0 + aUVSize * c, float(aLayerFlags & 0xFFFFu));
-    vLightAO = vec3(skyN * (0.45 + 0.55 * skyN), blkN * blkN, mix(0.48, 1.0, ao));
-    vN = (isCross != 0u) ? vec3(0.0, 1.0, 0.0) : kFaceN[face];
+    vAmbBlk = ambient + blockCol;
+    vSunVis = clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0);
+    vN = norm;
     vFlags = texFlags;
     vec3 tint = vec3(
         float((aAoTint >> 8u) & 0xFFu),
@@ -333,18 +352,16 @@ layout(binding = 0) uniform sampler2DArray uAlbedoArray;
 uniform vec3 uEyePos;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
-uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
-uniform vec3 uGroundBounce;
 uniform vec2 uFogParams;
-uniform float uTorchFlicker;
 
 layout(location = 0) in vec3 vPos;
 layout(location = 1) in vec3 vUVLayer;
-layout(location = 2) in vec3 vLightAO;
+layout(location = 2) in vec3 vAmbBlk;
 layout(location = 3) flat in vec3 vN;
 layout(location = 4) flat in uint vFlags;
 layout(location = 5) flat in vec3 vTintLin;
+layout(location = 6) in float vSunVis;
 
 layout(location = 0) out vec4 outColor;
 
@@ -376,22 +393,12 @@ void main() {
     vec3 V = toEye * invDist;
 
     vec3 N = gl_FrontFacing ? vN : -vN;
-    float skyLin = vLightAO.x;
-    float blkLin = vLightAO.y;
-    float ao = vLightAO.z;
-
-    vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * uTorchFlicker * 3.1);
-    float hemi = N.y * 0.5 + 0.5;
-    vec3 skyAmb = mix(uGroundBounce * 1.75, uSkyZenith * 1.05 + uSkyHorizon * 0.92, 0.28 + 0.72 * hemi);
-    vec3 ambient = (skyAmb * (0.22 + 0.78 * skyLin) + vec3(0.032, 0.038, 0.052)) * ao;
-
-    float sunVis = clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0);
     float wrapNdl = max(0.0, (dot(N, uSunDir) + 0.45) * 0.689655);
     float vl = max(0.0, dot(V, -uSunDir));
     float backSSS = isSway ? (vl * vl * vl * 0.35) : 0.0;
-    vec3 diffuseSun = uSunColor * sunVis * (wrapNdl + backSSS);
+    vec3 diffuseSun = uSunColor * vSunVis * (wrapNdl + backSSS);
 
-    vec3 lit = alb.rgb * (ambient + diffuseSun * 1.15 + blockCol);
+    vec3 lit = alb.rgb * (vAmbBlk + diffuseSun * 1.15);
     if (isEmissiveFlag) {
         lit += alb.rgb * (0.85 * 3.8);
     }
@@ -419,14 +426,19 @@ layout(location = 6) in vec2 aUV0;
 layout(location = 7) in vec2 aUVSize;
 
 uniform mat4 uViewProj;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform vec3 uGroundBounce;
 uniform float uTime;
+uniform float uTorchFlicker;
 
 layout(location = 0) out vec3 vPos;
 layout(location = 1) out vec3 vUVLayer;
-layout(location = 2) out vec3 vLightAO;
+layout(location = 2) out vec3 vAmb;
 layout(location = 3) flat out vec3 vN;
 layout(location = 4) flat out uint vFlags;
 layout(location = 5) flat out vec3 vTintLin;
+layout(location = 6) out vec2 vBlkSun;
 
 const vec3 kFaceN[6] = vec3[6](
     vec3( 1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0),
@@ -461,14 +473,21 @@ void main() {
     uint shift = uint(cornerIdx) * 4u;
     float sky = float((aSkyBlk >> shift) & 0xFu);
     float blk = float((aSkyBlk >> (16u + shift)) & 0xFu);
-    float ao = float((aAoTint >> (uint(cornerIdx) * 2u)) & 0x3u) / 3.0;
+    float ao = mix(0.48, 1.0, float((aAoTint >> (uint(cornerIdx) * 2u)) & 0x3u) / 3.0);
     float skyN = clamp(sky / 15.0, 0.0, 1.0);
     float blkN = clamp(blk / 15.0, 0.0, 1.0);
+    float skyLin = skyN * (0.45 + 0.55 * skyN);
+    float blkLin = blkN * blkN;
+
+    vec3 norm = kFaceN[face];
+    float hemi = norm.y * 0.5 + 0.5;
+    vec3 skyAmb = mix(uGroundBounce * 1.75, uSkyZenith * 1.05 + uSkyHorizon * 0.92, 0.28 + 0.72 * hemi);
 
     vPos = pos;
     vUVLayer = vec3(aUV0 + aUVSize * c, float(aLayerFlags & 0xFFFFu));
-    vLightAO = vec3(skyN * (0.45 + 0.55 * skyN), blkN * blkN, mix(0.48, 1.0, ao));
-    vN = kFaceN[face];
+    vAmb = (skyAmb * (0.22 + 0.78 * skyLin) + vec3(0.032, 0.038, 0.052)) * ao;
+    vBlkSun = vec2(blkLin * uTorchFlicker * 3.1, clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0));
+    vN = norm;
     vFlags = texFlags;
     vec3 tint = vec3(
         float((aAoTint >> 8u) & 0xFFu),
@@ -491,17 +510,16 @@ uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
-uniform vec3 uGroundBounce;
 uniform float uTime;
 uniform vec2 uFogParams;
-uniform float uTorchFlicker;
 
 layout(location = 0) in vec3 vPos;
 layout(location = 1) in vec3 vUVLayer;
-layout(location = 2) in vec3 vLightAO;
+layout(location = 2) in vec3 vAmb;
 layout(location = 3) flat in vec3 vN;
 layout(location = 4) flat in uint vFlags;
 layout(location = 5) flat in vec3 vTintLin;
+layout(location = 6) in vec2 vBlkSun;
 
 layout(location = 0) out vec4 outColor;
 
@@ -513,48 +531,23 @@ void main() {
     float dist = dist2 * invDist;
     vec3 V = toEye * invDist;
 
-    vec3 N = vN;
-    vec3 coord = vUVLayer;
-    if (isWater) {
-        vec2 wp = vPos.xz;
-        vec2 wuv1 = wp * 0.115 + vec2(uTime * 0.018, uTime * 0.011);
-        vec2 g1 = texture(uWaveTex, wuv1).rg * 2.0 - 1.0;
-        float damp = clamp(1.0 - dist * 0.014, 0.16, 1.0);
-        vec2 rg;
-        if (dist2 < 1024.0) {
-            vec2 wuv2 = vec2(wp.x * 0.8 - wp.y * 0.6, wp.x * 0.6 + wp.y * 0.8) * 0.071 +
-                        vec2(-uTime * 0.014, uTime * 0.019);
-            vec2 g2 = texture(uWaveTex, wuv2).rg * 2.0 - 1.0;
-            rg = (g1 * 0.58 + g2 * 0.42) * (0.20 * damp);
-        } else {
-            rg = g1 * (0.18 * damp);
-        }
-        N = normalize(vN + vec3(rg.x, 0.0, rg.y));
-        coord.xy += vec2(uTime * 0.012, uTime * 0.007) + rg * 0.12;
-    }
-    vec4 alb = texture(uAlbedoArray, coord);
-
-    float skyLin = vLightAO.x;
-    float blkLin = vLightAO.y;
-    float ao = vLightAO.z;
-    vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * uTorchFlicker * 3.1);
-    float sunVis = smoothstep(0.18, 0.88, skyLin);
-
-    float hemi = N.y * 0.5 + 0.5;
-    vec3 skyAmb = mix(uGroundBounce * 1.75, uSkyZenith * 1.05 + uSkyHorizon * 0.92, 0.28 + 0.72 * hemi);
-    vec3 ambient = (skyAmb * (0.22 + 0.78 * skyLin) + vec3(0.032, 0.038, 0.052)) * ao;
-    float ndl = max(dot(N, uSunDir), 0.0);
-    vec3 diffuseSun = uSunColor * sunVis * ndl;
-
-    float f1 = 1.0 - max(dot(N, V), 0.02);
-    float f2 = f1 * f1;
-    float fresnel = f2 * f2 * f1;
-    vec3 R = reflect(-V, N);
+    vec3 blockCol = vec3(1.0, 0.56, 0.22) * vBlkSun.x;
+    float sunVis = vBlkSun.y;
     vec3 lit;
     float outAlpha;
     if (isWater) {
-        vec3 deepWater = vec3(0.02, 0.13, 0.26) * (0.34 + 0.66 * skyLin) + blockCol * 0.22;
-        vec3 baseWater = mix(deepWater, alb.rgb * vTintLin * (ambient + diffuseSun * 0.60), 0.28);
+        vec4 w = texture(uWaveTex, vPos.xz * 0.105 + vec2(uTime * 0.015, uTime * 0.009)) * 2.0 - 1.0;
+        float damp = clamp(1.0 - dist * 0.014, 0.16, 1.0);
+        float wt = uTime * 0.65;
+        vec2 rg = (w.rg * cos(wt) + w.ba * sin(wt)) * (0.20 * damp);
+        vec3 N = normalize(vN + vec3(rg.x, 0.0, rg.y));
+        float ndl = max(dot(N, uSunDir), 0.0);
+        vec3 diffuseSun = uSunColor * sunVis * ndl;
+        float f1 = 1.0 - max(dot(N, V), 0.02);
+        float f2 = f1 * f1;
+        vec3 R = reflect(-V, N);
+        vec3 deepWater = vec3(0.02, 0.13, 0.25) * (0.36 + 0.64 * sunVis) + blockCol * 0.20;
+        vec3 baseWater = deepWater * (0.90 + 0.20 * w.r) + vTintLin * ((vAmb + diffuseSun * 0.55) * 0.14);
         float wFres = clamp(0.08 + 0.68 * (f2 * f2), 0.08, 0.76);
         vec3 reflCol = mix(uSkyHorizon * 0.92, uSkyZenith * 1.12, clamp(R.y * 1.2, 0.0, 1.0));
         vec3 H = normalize(uSunDir + V);
@@ -564,8 +557,16 @@ void main() {
         lit = mix(baseWater, reflCol, wFres) + uSunColor * min(sunGlint, 1.8) + blockCol * 0.12;
         outAlpha = mix(0.60, 0.84, wFres);
     } else {
+        vec4 alb = texture(uAlbedoArray, vUVLayer);
+        vec3 N = vN;
+        float ndl = max(dot(N, uSunDir), 0.0);
+        vec3 diffuseSun = uSunColor * sunVis * ndl;
+        float f1 = 1.0 - max(dot(N, V), 0.02);
+        float f2 = f1 * f1;
+        float fresnel = f2 * f2 * f1;
+        vec3 R = reflect(-V, N);
         vec3 envSky = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 0.8 + 0.2, 0.0, 1.0));
-        lit = mix(alb.rgb * (ambient + diffuseSun * 0.8 + blockCol), envSky * 0.82, 0.14 + 0.42 * fresnel);
+        lit = mix(alb.rgb * (vAmb + diffuseSun * 0.8 + blockCol), envSky * 0.82, 0.14 + 0.42 * fresnel);
         outAlpha = 0.22;
     }
 
@@ -1639,15 +1640,15 @@ bool TexturedWorldRenderer::create_shaders() {
         u.torch_flicker = gl::glGetUniformLocation(prog, "uTorchFlicker");
     };
 
-    op_prog_ = gl::build_or_load_cached_program("tworld_op_v5", kWorldOpaqueVS, kWorldOpaqueFS);
+    op_prog_ = gl::build_or_load_cached_program("tworld_op_v6", kWorldOpaqueVS, kWorldOpaqueFS);
     if (!op_prog_) return false;
     load_wu(op_prog_, op_u_);
 
-    cu_prog_ = gl::build_or_load_cached_program("tworld_cu_v3", kWorldCutoutVS, kWorldCutoutFS);
+    cu_prog_ = gl::build_or_load_cached_program("tworld_cu_v4", kWorldCutoutVS, kWorldCutoutFS);
     if (!cu_prog_) return false;
     load_wu(cu_prog_, cu_u_);
 
-    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v5", kWorldTranslucentVS, kWorldTranslucentFS);
+    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v6", kWorldTranslucentVS, kWorldTranslucentFS);
     if (!tr_prog_) return false;
     load_wu(tr_prog_, tr_u_);
 
@@ -1942,9 +1943,9 @@ void TexturedWorldRenderer::create_procedural_textures() {
     gl::glTextureParameteri(cloud_tex_, GL_TEXTURE_WRAP_S, GL_REPEAT);
     gl::glTextureParameteri(cloud_tex_, GL_TEXTURE_WRAP_T, GL_REPEAT);
 
-    // 2. Seamless 256x256 RG8 6-wave non-orthogonal organic wave normal gradient texture
+    // 2. Seamless 256x256 RGBA8 12-wave morphing non-orthogonal organic wave normal texture (RG=field A, BA=field B)
     struct Wave { float kx, kz, amp, phase; };
-    static constexpr Wave kWaves[6] = {
+    static constexpr Wave kWavesA[6] = {
         { 2.0f,  1.0f, 0.28f, 0.40f},
         {-1.0f,  3.0f, 0.22f, 1.70f},
         { 3.0f, -2.0f, 0.18f, 2.90f},
@@ -1952,27 +1953,43 @@ void TexturedWorldRenderer::create_procedural_textures() {
         {-3.0f,  5.0f, 0.10f, 4.10f},
         { 7.0f, -4.0f, 0.07f, 5.20f},
     };
-    std::vector<uint8_t> wave_px(static_cast<size_t>(N) * N * 2u);
+    static constexpr Wave kWavesB[6] = {
+        { 1.0f,  2.0f, 0.26f, 1.10f},
+        {-3.0f,  1.0f, 0.22f, 2.40f},
+        { 2.0f,  3.0f, 0.18f, 0.30f},
+        {-2.0f,  5.0f, 0.13f, 3.70f},
+        { 5.0f, -3.0f, 0.10f, 4.80f},
+        {-4.0f,  7.0f, 0.07f, 1.90f},
+    };
+    std::vector<uint8_t> wave_px(static_cast<size_t>(N) * N * 4u);
     constexpr float kTwoPi = 6.28318530718f;
     for (int y = 0; y < N; ++y) {
         const float v = static_cast<float>(y) / static_cast<float>(N);
         for (int x = 0; x < N; ++x) {
             const float u = static_cast<float>(x) / static_cast<float>(N);
-            float gx = 0.0f, gz = 0.0f;
-            for (const Wave& w : kWaves) {
+            float gax = 0.0f, gaz = 0.0f, gbx = 0.0f, gbz = 0.0f;
+            for (const Wave& w : kWavesA) {
                 const float ph = kTwoPi * (w.kx * u + w.kz * v) + w.phase;
                 const float c = std::cos(ph) * w.amp;
-                gx += c * (w.kx * 0.22f);
-                gz += c * (w.kz * 0.22f);
+                gax += c * (w.kx * 0.22f);
+                gaz += c * (w.kz * 0.22f);
             }
-            const size_t idx = (static_cast<size_t>(y) * N + x) * 2u;
-            wave_px[idx + 0] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround((0.5f + gx * 0.42f) * 255.0f)), 0, 255));
-            wave_px[idx + 1] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround((0.5f + gz * 0.42f) * 255.0f)), 0, 255));
+            for (const Wave& w : kWavesB) {
+                const float ph = kTwoPi * (w.kx * u + w.kz * v) + w.phase;
+                const float c = std::cos(ph) * w.amp;
+                gbx += c * (w.kx * 0.22f);
+                gbz += c * (w.kz * 0.22f);
+            }
+            const size_t idx = (static_cast<size_t>(y) * N + x) * 4u;
+            wave_px[idx + 0] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround((0.5f + gax * 0.42f) * 255.0f)), 0, 255));
+            wave_px[idx + 1] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround((0.5f + gaz * 0.42f) * 255.0f)), 0, 255));
+            wave_px[idx + 2] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround((0.5f + gbx * 0.42f) * 255.0f)), 0, 255));
+            wave_px[idx + 3] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround((0.5f + gbz * 0.42f) * 255.0f)), 0, 255));
         }
     }
     gl::glCreateTextures(GL_TEXTURE_2D, 1, &wave_tex_);
-    gl::glTextureStorage2D(wave_tex_, 6, GL_RG8, N, N);
-    gl::glTextureSubImage2D(wave_tex_, 0, 0, 0, N, N, GL_RG, GL_UNSIGNED_BYTE, wave_px.data());
+    gl::glTextureStorage2D(wave_tex_, 6, GL_RGBA8, N, N);
+    gl::glTextureSubImage2D(wave_tex_, 0, 0, 0, N, N, GL_RGBA, GL_UNSIGNED_BYTE, wave_px.data());
     gl::glGenerateTextureMipmap(wave_tex_);
     gl::glTextureParameteri(wave_tex_, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     gl::glTextureParameteri(wave_tex_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
