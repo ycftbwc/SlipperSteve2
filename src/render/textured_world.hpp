@@ -32,16 +32,19 @@ enum QuadBucketKind : uint8_t {
 };
 
 struct TexturedMeshData {
-    std::vector<TexturedQuad> opaque;
+    std::vector<TexturedQuad> op_face[6];
     std::vector<TexturedQuad> cutout;
+    std::vector<TexturedQuad> flora;
     std::vector<TexturedQuad> translucent;
 };
 
 struct TexturedSectionMesh {
     SectionKey key{};
     int32_t ox = 0, oy = 0, oz = 0;
-    uint32_t op_first = 0, op_count = 0;
+    uint32_t op_first[6]{};
+    uint32_t op_count[6]{};
     uint32_t cu_first = 0, cu_count = 0;
+    uint32_t fl_first = 0, fl_count = 0;
     uint32_t tr_first = 0, tr_count = 0;
     float bx = 0, by = 0, bz = 0;
     float ex = 8, ey = 8, ez = 8;
@@ -126,9 +129,9 @@ private:
     uint32_t resolve_fast_prog_ = 0;
     uint32_t dummy_vao_ = 0;
     uint32_t quad_vao_ = 0;
-    uint32_t op_vbo_ = 0, cu_vbo_ = 0, tr_vbo_ = 0;
-    uint32_t op_cap_ = 0, cu_cap_ = 0, tr_cap_ = 0;
-    uint32_t op_count_ = 0, cu_count_ = 0, tr_count_ = 0;
+    uint32_t op_vbo_ = 0, cu_vbo_ = 0, fl_vbo_ = 0, tr_vbo_ = 0;
+    uint32_t op_cap_ = 0, cu_cap_ = 0, fl_cap_ = 0, tr_cap_ = 0;
+    uint32_t op_count_ = 0, cu_count_ = 0, fl_count_ = 0, tr_count_ = 0;
     uint64_t total_quads_ = 0;
 
     uint32_t albedo_arr_ = 0;

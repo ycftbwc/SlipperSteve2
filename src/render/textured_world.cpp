@@ -50,15 +50,11 @@ uniform mat4 uViewProj;
 layout(location = 0) out vec3 vPos;
 layout(location = 1) out vec3 vUVLayer;
 layout(location = 2) out vec3 vLightAO;
-layout(location = 3) flat out vec3 vT;
-layout(location = 4) flat out vec3 vB;
-layout(location = 5) flat out vec3 vN;
-layout(location = 6) flat out uint vFlags;
-layout(location = 7) flat out vec3 vTintLin;
+layout(location = 3) flat out uint vFaceFlags;
+layout(location = 4) flat out vec3 vTintLin;
 
 void main() {
     uint aoFlip = (aLayerFlags >> 27u) & 1u;
-    uint texFlags = (aLayerFlags >> 16u) & 0xFFu;
 
     uint vid = uint(gl_VertexID);
     vec2 c;
@@ -76,10 +72,6 @@ void main() {
 
     vec3 pos = aP0 + aDU * c.x + aDV * c.y;
 
-    vec3 T = normalize(aDU);
-    vec3 B = normalize(-aDV);  // PNG row 0 is top, LabPBR normal +G points up
-    vec3 N = normalize(cross(aDV, aDU));
-
     uint shift = uint(cornerIdx) * 4u;
     float sky = float((aSkyBlk >> shift) & 0xFu);
     float blk = float((aSkyBlk >> (16u + shift)) & 0xFu);
@@ -89,11 +81,8 @@ void main() {
 
     vPos = pos;
     vUVLayer = vec3(aUV0 + aUVSize * c, float(aLayerFlags & 0xFFFFu));
-    vLightAO = vec3(skyN * sqrt(skyN), blkN * blkN, mix(0.48, 1.0, ao));
-    vT = T;
-    vB = B;
-    vN = N;
-    vFlags = texFlags;
+    vLightAO = vec3(skyN * (0.45 + 0.55 * skyN), blkN * blkN, mix(0.48, 1.0, ao));
+    vFaceFlags = (aLayerFlags >> 16u) & 0x7FFu;
     vec3 tint = vec3(
         float((aAoTint >> 8u) & 0xFFu),
         float((aAoTint >> 16u) & 0xFFu),
@@ -123,18 +112,31 @@ uniform float uTorchFlicker;
 layout(location = 0) in vec3 vPos;
 layout(location = 1) in vec3 vUVLayer;
 layout(location = 2) in vec3 vLightAO;
-layout(location = 3) flat in vec3 vT;
-layout(location = 4) flat in vec3 vB;
-layout(location = 5) flat in vec3 vN;
-layout(location = 6) flat in uint vFlags;
-layout(location = 7) flat in vec3 vTintLin;
+layout(location = 3) flat in uint vFaceFlags;
+layout(location = 4) flat in vec3 vTintLin;
 
 layout(location = 0) out vec4 outColor;
 
+const vec3 kFaceT[6] = vec3[6](
+    vec3( 0.0, 0.0,-1.0), vec3( 0.0, 0.0, 1.0),
+    vec3( 1.0, 0.0, 0.0), vec3( 1.0, 0.0, 0.0),
+    vec3( 1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0));
+const vec3 kFaceB[6] = vec3[6](
+    vec3( 0.0, 1.0, 0.0), vec3( 0.0, 1.0, 0.0),
+    vec3( 0.0, 0.0,-1.0), vec3( 0.0, 0.0, 1.0),
+    vec3( 0.0, 1.0, 0.0), vec3( 0.0, 1.0, 0.0));
+const vec3 kFaceN[6] = vec3[6](
+    vec3( 1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0),
+    vec3( 0.0, 1.0, 0.0), vec3( 0.0,-1.0, 0.0),
+    vec3( 0.0, 0.0, 1.0), vec3( 0.0, 0.0,-1.0));
+
 void main() {
-    bool isBiome = (vFlags & 1u) != 0u;
-    bool isGrassSide = (vFlags & 2u) != 0u;
-    bool isEmissiveFlag = (vFlags & 4u) != 0u;
+    uint flags = vFaceFlags & 0xFFu;
+    uint face = min((vFaceFlags >> 8u) & 7u, 5u);
+    vec3 geomN = kFaceN[face];
+    bool isBiome = (flags & 1u) != 0u;
+    bool isGrassSide = (flags & 2u) != 0u;
+    bool isEmissiveFlag = (flags & 4u) != 0u;
 
     vec4 alb = texture(uAlbedoArray, vUVLayer);
 
@@ -161,30 +163,30 @@ void main() {
     float skyLin = vLightAO.x;
     float blkLin = vLightAO.y;
     float ao = vLightAO.z;
-    float sunVis = smoothstep(0.18, 0.88, skyLin);
+    float sunVis = clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0);
 
-    vec3 N = vN;
+    vec3 N = geomN;
     vec3 specSun = vec3(0.0);
     vec3 envAdd = vec3(0.0);
     vec3 kD = vec3(1.0);
     float sss = 0.0;
     float emissive = isEmissiveFlag ? 0.55 : 0.0;
 
-    if (dist2 < 1024.0) {
+    if (dist2 < 784.0) {
         vec4 nrmTex = texture(uNormalArray, vUVLayer);
         vec4 spcTex = texture(uSpecArray, vUVLayer);
-        float nFade = clamp(1.0 - (dist - 8.0) * 0.041667, 0.0, 1.0);
+        float nFade = clamp(1.0 - (dist - 8.0) * 0.05, 0.0, 1.0);
         vec2 tn = (nrmTex.rg * 2.0 - 1.0) * nFade;
         float tz = sqrt(max(0.08, 1.0 - dot(tn, tn)));
-        N = normalize(vT * tn.x + vB * tn.y + vN * tz);
+        N = normalize(kFaceT[face] * tn.x + kFaceB[face] * tn.y + geomN * tz);
         ao *= mix(0.66, 1.0, nrmTex.b);
 
         float smoothness = spcTex.r;
         float roughness = max(0.055, (1.0 - smoothness) * (1.0 - smoothness));
         float f0Byte = spcTex.g;
-        float isMetal = smoothstep(0.88, 0.94, f0Byte);
+        float isMetal = clamp((f0Byte - 0.88) * 16.666667, 0.0, 1.0);
         vec3 F0 = mix(vec3(mix(0.035, 0.12, f0Byte)), alb.rgb, isMetal);
-        sss = smoothstep(0.26, 0.65, spcTex.b);
+        sss = clamp((spcTex.b - 0.26) * 2.564103, 0.0, 1.0);
         emissive = max(spcTex.a, isEmissiveFlag ? 0.38 : 0.0);
 
         float ndlS = max(dot(N, uSunDir), 0.0);
@@ -252,10 +254,16 @@ layout(location = 3) flat out vec3 vN;
 layout(location = 4) flat out uint vFlags;
 layout(location = 5) flat out vec3 vTintLin;
 
+const vec3 kFaceN[6] = vec3[6](
+    vec3( 1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0),
+    vec3( 0.0, 1.0, 0.0), vec3( 0.0,-1.0, 0.0),
+    vec3( 0.0, 0.0, 1.0), vec3( 0.0, 0.0,-1.0));
+
 void main() {
     uint aoFlip = (aLayerFlags >> 27u) & 1u;
     uint isCross = (aLayerFlags >> 28u) & 1u;
     uint texFlags = (aLayerFlags >> 16u) & 0xFFu;
+    uint face = min((aLayerFlags >> 24u) & 7u, 5u);
 
     uint vid = uint(gl_VertexID);
     vec2 c;
@@ -296,8 +304,8 @@ void main() {
 
     vPos = pos;
     vUVLayer = vec3(aUV0 + aUVSize * c, float(aLayerFlags & 0xFFFFu));
-    vLightAO = vec3(skyN * sqrt(skyN), blkN * blkN, mix(0.48, 1.0, ao));
-    vN = normalize(cross(aDV, aDU));
+    vLightAO = vec3(skyN * (0.45 + 0.55 * skyN), blkN * blkN, mix(0.48, 1.0, ao));
+    vN = (isCross != 0u) ? vec3(0.0, 1.0, 0.0) : kFaceN[face];
     vFlags = texFlags;
     vec3 tint = vec3(
         float((aAoTint >> 8u) & 0xFFu),
@@ -367,7 +375,7 @@ void main() {
     vec3 skyAmb = mix(uGroundBounce * 1.75, uSkyZenith * 1.05 + uSkyHorizon * 0.92, 0.28 + 0.72 * hemi);
     vec3 ambient = (skyAmb * (0.22 + 0.78 * skyLin) + vec3(0.032, 0.038, 0.052)) * ao;
 
-    float sunVis = smoothstep(0.18, 0.88, skyLin);
+    float sunVis = clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0);
     float wrapNdl = max(0.0, (dot(N, uSunDir) + 0.45) * 0.689655);
     float vl = max(0.0, dot(V, -uSunDir));
     float backSSS = isSway ? (vl * vl * vl * 0.35) : 0.0;
@@ -410,10 +418,16 @@ layout(location = 3) flat out vec3 vN;
 layout(location = 4) flat out uint vFlags;
 layout(location = 5) flat out vec3 vTintLin;
 
+const vec3 kFaceN[6] = vec3[6](
+    vec3( 1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0),
+    vec3( 0.0, 1.0, 0.0), vec3( 0.0,-1.0, 0.0),
+    vec3( 0.0, 0.0, 1.0), vec3( 0.0, 0.0,-1.0));
+
 void main() {
     uint aoFlip = (aLayerFlags >> 27u) & 1u;
     uint isWaterTop = (aLayerFlags >> 29u) & 1u;
     uint texFlags = (aLayerFlags >> 16u) & 0xFFu;
+    uint face = min((aLayerFlags >> 24u) & 7u, 5u);
 
     uint vid = uint(gl_VertexID);
     vec2 c;
@@ -442,8 +456,8 @@ void main() {
 
     vPos = pos;
     vUVLayer = vec3(aUV0 + aUVSize * c, float(aLayerFlags & 0xFFFFu));
-    vLightAO = vec3(skyN * sqrt(skyN), blkN * blkN, mix(0.48, 1.0, ao));
-    vN = normalize(cross(aDV, aDU));
+    vLightAO = vec3(skyN * (0.45 + 0.55 * skyN), blkN * blkN, mix(0.48, 1.0, ao));
+    vN = kFaceN[face];
     vFlags = texFlags;
     vec3 tint = vec3(
         float((aAoTint >> 8u) & 0xFFu),
@@ -583,9 +597,9 @@ layout(location = 0) in vec3 vRayDir;
 layout(location = 0) out vec4 outColor;
 
 float hash(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
+    p = fract(p * vec2(0.1031, 0.1030));
+    p += dot(p, p.yx + 33.33);
+    return fract((p.x + p.y) * p.x);
 }
 
 float noise(vec2 p) {
@@ -645,7 +659,7 @@ void main() {
     if (dir.y > 0.025) {
         vec2 uv = dir.xz / (dir.y + 0.14) * 1.45 + vec2(uTime * 0.018, uTime * 0.009);
         float c1 = noise(uv);
-        float c2 = noise(uv * 2.17 + vec2(-uTime * 0.012, 4.2));
+        float c2 = 0.5 + 0.5 * sin(uv.x * 3.1 + c1 * 2.4 - uTime * 0.05) * cos(uv.y * 2.9 - c1 * 2.1);
         float density = smoothstep(0.42, 0.74, c1 * 0.68 + c2 * 0.38);
         float horizonFade = smoothstep(0.025, 0.22, dir.y);
         float litTop = smoothstep(0.35, 0.8, c2);
@@ -895,7 +909,7 @@ void emit_box_face(std::vector<TexturedQuad>& dst,
     dst.push_back(q);
 }
 
-void emit_full_box(std::vector<TexturedQuad>& dst, uint16_t st,
+void emit_full_box(TexturedMeshData& dst_mesh, uint8_t kind, uint16_t st,
                    float x0, float y0, float z0, float x1, float y1, float z1,
                    const BlockPalette& pal, uint32_t sky_blk, uint32_t ao_tint, bool uv_by_world = true) {
     for (uint32_t f = 0; f < 6u; ++f) {
@@ -915,6 +929,9 @@ void emit_full_box(std::vector<TexturedQuad>& dst, uint16_t st,
                 v0 = z0 - std::floor(z0); dv = (z1 - z0);
             }
         }
+        auto& dst = (kind == BLK_KIND_CUTOUT) ? dst_mesh.cutout
+                  : (kind == BLK_KIND_TRANSLUCENT) ? dst_mesh.translucent
+                  : dst_mesh.op_face[f];
         emit_box_face(dst, x0, y0, z0, x1, y1, z1, f, layer, fl, sky_blk, ao_tint, u0, v0, du, dv);
     }
 }
@@ -1146,10 +1163,10 @@ void build_textured_section_mesh(
     const int base_y = sy << 4;
     const int base_z = cz << 4;
 
-    auto pick_dst = [&](uint8_t kind) -> std::vector<TexturedQuad>& {
+    auto pick_face_dst = [&](uint8_t kind, uint32_t face) -> std::vector<TexturedQuad>& {
         if (kind == BLK_KIND_CUTOUT) return out.cutout;
         if (kind == BLK_KIND_TRANSLUCENT) return out.translucent;
-        return out.opaque;
+        return out.op_face[face];
     };
 
     // Simple 2D greedy mask for cube faces per slice
@@ -1189,6 +1206,7 @@ void build_textured_section_mesh(
                     const uint16_t layer = pal.layer_for_face(st, face);
                     if (layer == 0xFFFFu) continue;
                     const int wx = base_x + lx, wy = base_y + ly, wz = base_z + lz;
+                    if (face == FACE_NEG_Y && wy <= 48 && world.get_block_state(wx, wy - 1, wz) == 0u) continue;
                     if (!cube_face_visible(world, pal, st, kind, wx + nx, wy + ny, wz + nz)) continue;
 
                     const uint16_t fl = pal.flags_for_face(st, face);
@@ -1241,7 +1259,7 @@ void build_textured_section_mesh(
                         lx0 = u; lx1 = u + w; ly0 = v; ly1 = v + h; lz0 = s; lz1 = s + 1;
                     }
                     emit_box_face(
-                        pick_dst(kind),
+                        pick_face_dst(kind, face),
                         static_cast<float>(base_x + lx0), static_cast<float>(base_y + ly0), static_cast<float>(base_z + lz0),
                         static_cast<float>(base_x + lx1), static_cast<float>(base_y + ly1), static_cast<float>(base_z + lz1),
                         face, key.layer, key.flags, key.sky_blk, key.ao_tint,
@@ -1284,7 +1302,6 @@ void build_textured_section_mesh(
                     : 0xFFFFFFu;
                 const uint32_t lp = uniform_light_pack(sky, blk);
                 const uint32_t at = uniform_ao_tint(3, tint);
-                auto& dst = pick_dst(kind);
 
                 switch (shape) {
                     case SHAPE_WATER: {
@@ -1298,7 +1315,7 @@ void build_textured_section_mesh(
                             if (f == FACE_NEG_Y && nst != 0u) continue;
                             if (f != FACE_POS_Y && pal.occludes_for_state(nst)) continue;
                             const uint32_t wlp = uniform_light_pack(world.get_sky_light(nx, ny, nz), world.get_block_light(nx, ny, nz));
-                            emit_box_face(dst, fx, fy, fz, fx + 1.0f, top_y, fz + 1.0f,
+                            emit_box_face(pick_face_dst(kind, f), fx, fy, fz, fx + 1.0f, top_y, fz + 1.0f,
                                           f, pal.layer_for_face(st, f), pal.flags_for_face(st, f),
                                           (f == FACE_POS_Y) ? wlp : lp, at,
                                           0.0f, 0.0f, 1.0f, 1.0f, false, (f == FACE_POS_Y) && air_above);
@@ -1319,85 +1336,85 @@ void build_textured_section_mesh(
                         q1.dv[0] = 0; q1.dv[1] = -(y_top - fy); q1.dv[2] = 0;
                         q1.layer_flags = lf; q1.sky_blk = lp; q1.ao_tint = at;
                         q1.uv0[0] = 0; q1.uv0[1] = 0; q1.uv_size[0] = 1; q1.uv_size[1] = 1;
-                        dst.push_back(q1);
+                        out.flora.push_back(q1);
                         TexturedQuad q2{};
                         q2.p0[0] = cx1; q2.p0[1] = y_top; q2.p0[2] = cz0;
                         q2.du[0] = cx0 - cx1; q2.du[1] = 0; q2.du[2] = cz1 - cz0;
                         q2.dv[0] = 0; q2.dv[1] = -(y_top - fy); q2.dv[2] = 0;
                         q2.layer_flags = lf; q2.sky_blk = lp; q2.ao_tint = at;
                         q2.uv0[0] = 0; q2.uv0[1] = 0; q2.uv_size[0] = 1; q2.uv_size[1] = 1;
-                        dst.push_back(q2);
+                        out.flora.push_back(q2);
                         break;
                     }
                     case SHAPE_SLAB_BOTTOM:
-                        emit_full_box(dst, st, fx, fy, fz, fx + 1.0f, fy + 0.5f, fz + 1.0f, pal, lp, at);
+                        emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 0.5f, fz + 1.0f, pal, lp, at);
                         break;
                     case SHAPE_SLAB_TOP:
-                        emit_full_box(dst, st, fx, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                        emit_full_box(out, kind, st, fx, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
                         break;
                     case SHAPE_STAIR: {
                         const bool upside_down = (meta & 4) != 0;
                         const int dir = meta & 3;  // 0:+X, 1:-X, 2:+Z, 3:-Z
                         if (!upside_down) {
-                            emit_full_box(dst, st, fx, fy, fz, fx + 1.0f, fy + 0.5f, fz + 1.0f, pal, lp, at);
-                            if (dir == 0)      emit_full_box(dst, st, fx + 0.5f, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
-                            else if (dir == 1) emit_full_box(dst, st, fx, fy + 0.5f, fz, fx + 0.5f, fy + 1.0f, fz + 1.0f, pal, lp, at);
-                            else if (dir == 2) emit_full_box(dst, st, fx, fy + 0.5f, fz + 0.5f, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
-                            else               emit_full_box(dst, st, fx, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 0.5f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 0.5f, fz + 1.0f, pal, lp, at);
+                            if (dir == 0)      emit_full_box(out, kind, st, fx + 0.5f, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            else if (dir == 1) emit_full_box(out, kind, st, fx, fy + 0.5f, fz, fx + 0.5f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            else if (dir == 2) emit_full_box(out, kind, st, fx, fy + 0.5f, fz + 0.5f, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            else               emit_full_box(out, kind, st, fx, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 0.5f, pal, lp, at);
                         } else {
-                            emit_full_box(dst, st, fx, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
-                            if (dir == 0)      emit_full_box(dst, st, fx + 0.5f, fy, fz, fx + 1.0f, fy + 0.5f, fz + 1.0f, pal, lp, at);
-                            else if (dir == 1) emit_full_box(dst, st, fx, fy, fz, fx + 0.5f, fy + 0.5f, fz + 1.0f, pal, lp, at);
-                            else if (dir == 2) emit_full_box(dst, st, fx, fy, fz + 0.5f, fx + 1.0f, fy + 0.5f, fz + 1.0f, pal, lp, at);
-                            else               emit_full_box(dst, st, fx, fy, fz, fx + 1.0f, fy + 0.5f, fz + 0.5f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            if (dir == 0)      emit_full_box(out, kind, st, fx + 0.5f, fy, fz, fx + 1.0f, fy + 0.5f, fz + 1.0f, pal, lp, at);
+                            else if (dir == 1) emit_full_box(out, kind, st, fx, fy, fz, fx + 0.5f, fy + 0.5f, fz + 1.0f, pal, lp, at);
+                            else if (dir == 2) emit_full_box(out, kind, st, fx, fy, fz + 0.5f, fx + 1.0f, fy + 0.5f, fz + 1.0f, pal, lp, at);
+                            else               emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 0.5f, fz + 0.5f, pal, lp, at);
                         }
                         break;
                     }
                     case SHAPE_TORCH: {
                         const uint32_t tlp = uniform_light_pack(15, 15);
-                        emit_full_box(dst, st, fx + 0.4375f, fy, fz + 0.4375f,
+                        emit_full_box(out, kind, st, fx + 0.4375f, fy, fz + 0.4375f,
                                       fx + 0.5625f, fy + 0.625f, fz + 0.5625f, pal, tlp, at, false);
                         break;
                     }
                     case SHAPE_FENCE: {
-                        emit_full_box(dst, st, fx + 0.375f, fy, fz + 0.375f,
+                        emit_full_box(out, kind, st, fx + 0.375f, fy, fz + 0.375f,
                                       fx + 0.625f, fy + 1.0f, fz + 0.625f, pal, lp, at);
                         auto conn = [&](int dx, int dz) -> bool {
                             const uint16_t nst = world.get_block_state(wx + dx, wy, wz + dz);
                             return pal.shape_for_state(nst) == SHAPE_FENCE || pal.occludes_for_state(nst);
                         };
                         if (conn(1, 0)) {
-                            emit_full_box(dst, st, fx + 0.625f, fy + 0.75f, fz + 0.4375f, fx + 1.0f, fy + 0.9375f, fz + 0.5625f, pal, lp, at);
-                            emit_full_box(dst, st, fx + 0.625f, fy + 0.375f, fz + 0.4375f, fx + 1.0f, fy + 0.5625f, fz + 0.5625f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx + 0.625f, fy + 0.75f, fz + 0.4375f, fx + 1.0f, fy + 0.9375f, fz + 0.5625f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx + 0.625f, fy + 0.375f, fz + 0.4375f, fx + 1.0f, fy + 0.5625f, fz + 0.5625f, pal, lp, at);
                         }
                         if (conn(-1, 0)) {
-                            emit_full_box(dst, st, fx, fy + 0.75f, fz + 0.4375f, fx + 0.375f, fy + 0.9375f, fz + 0.5625f, pal, lp, at);
-                            emit_full_box(dst, st, fx, fy + 0.375f, fz + 0.4375f, fx + 0.375f, fy + 0.5625f, fz + 0.5625f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx, fy + 0.75f, fz + 0.4375f, fx + 0.375f, fy + 0.9375f, fz + 0.5625f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx, fy + 0.375f, fz + 0.4375f, fx + 0.375f, fy + 0.5625f, fz + 0.5625f, pal, lp, at);
                         }
                         if (conn(0, 1)) {
-                            emit_full_box(dst, st, fx + 0.4375f, fy + 0.75f, fz + 0.625f, fx + 0.5625f, fy + 0.9375f, fz + 1.0f, pal, lp, at);
-                            emit_full_box(dst, st, fx + 0.4375f, fy + 0.375f, fz + 0.625f, fx + 0.5625f, fy + 0.5625f, fz + 1.0f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.75f, fz + 0.625f, fx + 0.5625f, fy + 0.9375f, fz + 1.0f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.375f, fz + 0.625f, fx + 0.5625f, fy + 0.5625f, fz + 1.0f, pal, lp, at);
                         }
                         if (conn(0, -1)) {
-                            emit_full_box(dst, st, fx + 0.4375f, fy + 0.75f, fz, fx + 0.5625f, fy + 0.9375f, fz + 0.375f, pal, lp, at);
-                            emit_full_box(dst, st, fx + 0.4375f, fy + 0.375f, fz, fx + 0.5625f, fy + 0.5625f, fz + 0.375f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.75f, fz, fx + 0.5625f, fy + 0.9375f, fz + 0.375f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.375f, fz, fx + 0.5625f, fy + 0.5625f, fz + 0.375f, pal, lp, at);
                         }
                         break;
                     }
                     case SHAPE_PANE: {
-                        emit_full_box(dst, st, fx + 0.4375f, fy, fz, fx + 0.5625f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                        emit_full_box(out, kind, st, fx + 0.4375f, fy, fz, fx + 0.5625f, fy + 1.0f, fz + 1.0f, pal, lp, at);
                         break;
                     }
                     case SHAPE_CARPET:
-                        emit_full_box(dst, st, fx, fy, fz, fx + 1.0f, fy + 0.0625f, fz + 1.0f, pal, lp, at);
+                        emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 0.0625f, fz + 1.0f, pal, lp, at);
                         break;
                     case SHAPE_SNOW_LAYER: {
                         const float h = static_cast<float>((meta & 7) + 1) / 8.0f;
-                        emit_full_box(dst, st, fx, fy, fz, fx + 1.0f, fy + h, fz + 1.0f, pal, lp, at);
+                        emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + h, fz + 1.0f, pal, lp, at);
                         break;
                     }
                     case SHAPE_LILY:
-                        emit_box_face(dst, fx, fy, fz, fx + 1.0f, fy + 0.02f, fz + 1.0f,
+                        emit_box_face(pick_face_dst(kind, FACE_POS_Y), fx, fy, fz, fx + 1.0f, fy + 0.02f, fz + 1.0f,
                                       FACE_POS_Y, base_layer, fl, lp, at, 0, 0, 1, 1);
                         break;
                     default:
@@ -1426,19 +1443,19 @@ bool TexturedWorldRenderer::create_shaders() {
         u.torch_flicker = gl::glGetUniformLocation(prog, "uTorchFlicker");
     };
 
-    op_prog_ = gl::build_or_load_cached_program("tworld_op_v2", kWorldOpaqueVS, kWorldOpaqueFS);
+    op_prog_ = gl::build_or_load_cached_program("tworld_op_v3", kWorldOpaqueVS, kWorldOpaqueFS);
     if (!op_prog_) return false;
     load_wu(op_prog_, op_u_);
 
-    cu_prog_ = gl::build_or_load_cached_program("tworld_cu_v2", kWorldCutoutVS, kWorldCutoutFS);
+    cu_prog_ = gl::build_or_load_cached_program("tworld_cu_v3", kWorldCutoutVS, kWorldCutoutFS);
     if (!cu_prog_) return false;
     load_wu(cu_prog_, cu_u_);
 
-    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v2", kWorldTranslucentVS, kWorldTranslucentFS);
+    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v3", kWorldTranslucentVS, kWorldTranslucentFS);
     if (!tr_prog_) return false;
     load_wu(tr_prog_, tr_u_);
 
-    sky_prog_ = gl::build_or_load_cached_program("tworld_sky_v2", kSkyVS, kSkyFS);
+    sky_prog_ = gl::build_or_load_cached_program("tworld_sky_v3", kSkyVS, kSkyFS);
     if (!sky_prog_) return false;
     s_u_inv_vp_ = gl::glGetUniformLocation(sky_prog_, "uInvVP");
     s_u_eye_ = gl::glGetUniformLocation(sky_prog_, "uEyePos");
@@ -1714,7 +1731,7 @@ void TexturedWorldRenderer::resize(uint32_t win_w, uint32_t win_h) {
 }
 
 void TexturedWorldRenderer::upload_world_from_chunks(const ChunkWorld& world, const BlockPalette& pal) {
-    std::vector<TexturedQuad> all_op, all_cu, all_tr;
+    std::vector<TexturedQuad> all_op, all_cu, all_fl, all_tr;
     sections_.clear();
 
     for (const auto& [coord, col] : world.all_chunks()) {
@@ -1722,7 +1739,9 @@ void TexturedWorldRenderer::upload_world_from_chunks(const ChunkWorld& world, co
             if (!col.sections[sy]) continue;
             TexturedMeshData md;
             build_textured_section_mesh(world, coord.cx, sy, coord.cz, pal, md);
-            if (md.opaque.empty() && md.cutout.empty() && md.translucent.empty()) continue;
+            bool any_op = false;
+            for (int f = 0; f < 6; ++f) any_op = any_op || !md.op_face[f].empty();
+            if (!any_op && md.cutout.empty() && md.flora.empty() && md.translucent.empty()) continue;
 
             TexturedSectionMesh sm{};
             sm.key = {coord.cx, sy, coord.cz};
@@ -1734,13 +1753,19 @@ void TexturedWorldRenderer::upload_world_from_chunks(const ChunkWorld& world, co
             sm.bz = static_cast<float>(sm.oz) + 8.0f;
             sm.ex = 8.5f; sm.ey = 8.5f; sm.ez = 8.5f;
 
-            sm.op_first = static_cast<uint32_t>(all_op.size());
-            sm.op_count = static_cast<uint32_t>(md.opaque.size());
-            all_op.insert(all_op.end(), md.opaque.begin(), md.opaque.end());
+            for (int f = 0; f < 6; ++f) {
+                sm.op_first[f] = static_cast<uint32_t>(all_op.size());
+                sm.op_count[f] = static_cast<uint32_t>(md.op_face[f].size());
+                all_op.insert(all_op.end(), md.op_face[f].begin(), md.op_face[f].end());
+            }
 
             sm.cu_first = static_cast<uint32_t>(all_cu.size());
             sm.cu_count = static_cast<uint32_t>(md.cutout.size());
             all_cu.insert(all_cu.end(), md.cutout.begin(), md.cutout.end());
+
+            sm.fl_first = static_cast<uint32_t>(all_fl.size());
+            sm.fl_count = static_cast<uint32_t>(md.flora.size());
+            all_fl.insert(all_fl.end(), md.flora.begin(), md.flora.end());
 
             sm.tr_first = static_cast<uint32_t>(all_tr.size());
             sm.tr_count = static_cast<uint32_t>(md.translucent.size());
@@ -1759,13 +1784,15 @@ void TexturedWorldRenderer::upload_world_from_chunks(const ChunkWorld& world, co
     };
     upload_vbo(op_vbo_, op_cap_, all_op);
     upload_vbo(cu_vbo_, cu_cap_, all_cu);
+    upload_vbo(fl_vbo_, fl_cap_, all_fl);
     upload_vbo(tr_vbo_, tr_cap_, all_tr);
     op_count_ = op_cap_;
     cu_count_ = cu_cap_;
+    fl_count_ = fl_cap_;
     tr_count_ = tr_cap_;
-    total_quads_ = static_cast<uint64_t>(op_count_) + cu_count_ + tr_count_;
-    std::printf("[tworld] Uploaded %zu sections | op=%u cu=%u tr=%u (total=%llu quads)\n",
-                sections_.size(), op_count_, cu_count_, tr_count_,
+    total_quads_ = static_cast<uint64_t>(op_count_) + cu_count_ + fl_count_ + tr_count_;
+    std::printf("[tworld] Uploaded %zu sections | op=%u cu=%u fl=%u tr=%u (total=%llu quads)\n",
+                sections_.size(), op_count_, cu_count_, fl_count_, tr_count_,
                 static_cast<unsigned long long>(total_quads_));
 }
 
@@ -1848,34 +1875,61 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         return (dax * dax + day * day + daz * daz) < (dbx * dbx + dby * dby + dbz * dbz);
     });
 
-    // 1. Opaque pass (early-Z LabPBR, frustum-culled front-to-back)
+    // 1. Opaque pass (early-Z LabPBR, frustum-culled front-to-back, exact 6-dir CPU backface culling)
     if (op_vbo_ && op_count_ > 0u) {
         gl::glUseProgram(op_prog_);
         bind_world_uniforms(op_u_);
         gl::glVertexArrayVertexBuffer(quad_vao_, 0, op_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
         for (uint32_t idx : vis_secs_) {
             const TexturedSectionMesh& sm = sections_[idx];
-            if (sm.op_count == 0u) continue;
-            gl::glDrawArraysInstancedBaseInstance(
-                GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.op_count), sm.op_first);
-            ++stats.draw_calls;
-            stats.quads_drawn += sm.op_count;
+            const bool vis_f[6] = {
+                p.eye.x > static_cast<float>(sm.ox),       // FACE_POS_X (0)
+                p.eye.x < static_cast<float>(sm.ox + 16),  // FACE_NEG_X (1)
+                p.eye.y > static_cast<float>(sm.oy),       // FACE_POS_Y (2)
+                p.eye.y < static_cast<float>(sm.oy + 16),  // FACE_NEG_Y (3)
+                p.eye.z > static_cast<float>(sm.oz),       // FACE_POS_Z (4)
+                p.eye.z < static_cast<float>(sm.oz + 16),  // FACE_NEG_Z (5)
+            };
+            for (int f = 0; f < 6; ++f) {
+                if (!vis_f[f] || sm.op_count[f] == 0u) continue;
+                gl::glDrawArraysInstancedBaseInstance(
+                    GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.op_count[f]), sm.op_first[f]);
+                ++stats.draw_calls;
+                stats.quads_drawn += sm.op_count[f];
+            }
         }
     }
 
-    // 2. Cutout pass (lean 1-texture albedo-only double-sided foliage/grass/leaves/flowers/torches)
-    if (cu_vbo_ && cu_count_ > 0u) {
+    // 2. Cutout + Flora pass (lean 1-texture albedo-only; far sub-pixel flora culled >64m)
+    if ((cu_vbo_ && cu_count_ > 0u) || (fl_vbo_ && fl_count_ > 0u)) {
         gl::glDisable(GL_CULL_FACE);
         gl::glUseProgram(cu_prog_);
         bind_world_uniforms(cu_u_);
-        gl::glVertexArrayVertexBuffer(quad_vao_, 0, cu_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
-        for (uint32_t idx : vis_secs_) {
-            const TexturedSectionMesh& sm = sections_[idx];
-            if (sm.cu_count == 0u) continue;
-            gl::glDrawArraysInstancedBaseInstance(
-                GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.cu_count), sm.cu_first);
-            ++stats.draw_calls;
-            stats.quads_drawn += sm.cu_count;
+        if (cu_vbo_ && cu_count_ > 0u) {
+            gl::glVertexArrayVertexBuffer(quad_vao_, 0, cu_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+            for (uint32_t idx : vis_secs_) {
+                const TexturedSectionMesh& sm = sections_[idx];
+                if (sm.cu_count == 0u) continue;
+                gl::glDrawArraysInstancedBaseInstance(
+                    GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.cu_count), sm.cu_first);
+                ++stats.draw_calls;
+                stats.quads_drawn += sm.cu_count;
+            }
+        }
+        if (fl_vbo_ && fl_count_ > 0u) {
+            gl::glVertexArrayVertexBuffer(quad_vao_, 0, fl_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+            for (uint32_t idx : vis_secs_) {
+                const TexturedSectionMesh& sm = sections_[idx];
+                if (sm.fl_count == 0u) continue;
+                const float dx = sm.bx - p.eye.x;
+                const float dy = sm.by - p.eye.y;
+                const float dz = sm.bz - p.eye.z;
+                if (dx * dx + dy * dy + dz * dz > 4096.0f) continue;
+                gl::glDrawArraysInstancedBaseInstance(
+                    GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.fl_count), sm.fl_first);
+                ++stats.draw_calls;
+                stats.quads_drawn += sm.fl_count;
+            }
         }
     }
 
@@ -1983,6 +2037,7 @@ void TexturedWorldRenderer::destroy() {
     if (gpu_query_) { gl::glDeleteQueries(1, &gpu_query_); gpu_query_ = 0; }
     if (op_vbo_) { gl::glDeleteBuffers(1, &op_vbo_); op_vbo_ = 0; }
     if (cu_vbo_) { gl::glDeleteBuffers(1, &cu_vbo_); cu_vbo_ = 0; }
+    if (fl_vbo_) { gl::glDeleteBuffers(1, &fl_vbo_); fl_vbo_ = 0; }
     if (tr_vbo_) { gl::glDeleteBuffers(1, &tr_vbo_); tr_vbo_ = 0; }
     if (quad_vao_) { gl::glDeleteVertexArrays(1, &quad_vao_); quad_vao_ = 0; }
     if (dummy_vao_) { gl::glDeleteVertexArrays(1, &dummy_vao_); dummy_vao_ = 0; }
