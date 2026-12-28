@@ -57,6 +57,9 @@ struct Entity {
 
     int hurt_ticks = 0;
     int swing_ticks = 0;
+    float prev_limb_swing_amount = 0.0f;
+    float limb_swing_amount = 0.0f;
+    float limb_swing = 0.0f;
     bool sneaking = false;
     bool invisible = false;
     bool on_fire = false;

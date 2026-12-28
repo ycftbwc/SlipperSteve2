@@ -1770,7 +1770,7 @@ int main(int argc, char** argv) {
 
             if (use_textured_world) {
                 const bool initial_load = (tworld.total_quads() == 0u);
-                const size_t snap_budget = initial_load ? 48u : 4u;
+                const size_t snap_budget = initial_load ? 24u : 2u;
                 const int32_t cam_cx = static_cast<int32_t>(std::floor(eye.x)) >> 4;
                 const int32_t cam_sy = std::clamp(static_cast<int32_t>(std::floor(eye.y)) >> 4, 0, 15);
                 const int32_t cam_cz = static_cast<int32_t>(std::floor(eye.z)) >> 4;

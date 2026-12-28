@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <dlfcn.h>
 
 namespace ss {
@@ -189,8 +192,39 @@ void SoundCueEngine::play(SoundCue cue) {
 }
 
 void SoundCueEngine::worker_loop() {
+    bool loaded_vanilla = false;
+    uint32_t vanilla_clips = 0;
+    if (const char* home = std::getenv("HOME")) {
+        const std::string path = std::string(home) + "/.cache/slippersteve2/vanilla_sounds.bin";
+        if (FILE* f = std::fopen(path.c_str(), "rb")) {
+            struct Header { char magic[4]; uint32_t version; uint32_t rate; uint32_t num_cues; uint32_t num_entries; } hdr{};
+            if (std::fread(&hdr, 1, sizeof(hdr), f) == sizeof(hdr) &&
+                std::memcmp(hdr.magic, "SS2A", 4) == 0 && hdr.version == 1u &&
+                hdr.rate == kSampleRate && hdr.num_entries > 0u && hdr.num_entries <= 256u) {
+                for (uint32_t i = 0; i < hdr.num_entries; ++i) {
+                    uint32_t cue_idx = 0, n_samples = 0;
+                    if (std::fread(&cue_idx, 1, 4, f) != 4 || std::fread(&n_samples, 1, 4, f) != 4) break;
+                    if (n_samples > kSampleRate * 4u) break;
+                    std::vector<int16_t> clip(n_samples);
+                    if (std::fread(clip.data(), sizeof(int16_t), n_samples, f) != n_samples) break;
+                    if (cue_idx < kNumCues && !clip.empty()) {
+                        variants_[cue_idx].push_back(std::move(clip));
+                        ++vanilla_clips;
+                    }
+                }
+                loaded_vanilla = (vanilla_clips > 0u);
+            }
+            std::fclose(f);
+        }
+    }
+    if (loaded_vanilla) {
+        std::printf("[audio] Loaded %u vanilla Minecraft 1.8.9 sound variants\n", vanilla_clips);
+    }
     for (uint32_t i = 0; i < kNumCues; ++i) {
-        pcm_[i] = generate_cue_pcm(static_cast<SoundCue>(i));
+        variant_rr_[i] = 0u;
+        if (variants_[i].empty()) {
+            pcm_[i] = generate_cue_pcm(static_cast<SoundCue>(i));
+        }
     }
 
     if (stop_.load(std::memory_order_acquire)) return;
@@ -233,7 +267,10 @@ void SoundCueEngine::worker_loop() {
             const uint8_t idx = std::min<uint8_t>(ring_[r % kRingSize].load(std::memory_order_relaxed),
                                                   static_cast<uint8_t>(kNumCues - 1u));
             read_idx_.store(r + 1u, std::memory_order_release);
-            const auto& buf = pcm_[idx];
+            const auto& vlist = variants_[idx];
+            const std::vector<int16_t>& buf = !vlist.empty()
+                ? vlist[(variant_rr_[idx]++) % vlist.size()]
+                : pcm_[idx];
             if (!buf.empty()) {
                 const float rev = cave_reverb_.load(std::memory_order_relaxed);
                 if (rev > 0.05f) {

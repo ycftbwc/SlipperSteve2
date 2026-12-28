@@ -428,21 +428,22 @@ void push_held_weapon(std::vector<EntityPartGPU>& out,
 
 void push_humanoid_player(std::vector<EntityPartGPU>& out, const Entity& e,
                           const Vec3& p, float body_yaw, float head_yaw,
-                          float hurt, float anim_t, bool show_body, bool capes_enabled) {
+                          float hurt, float anim_t, bool show_body, bool capes_enabled,
+                          float limb_swing, float limb_amt) {
     const uint32_t skin_layer = static_cast<uint32_t>(std::abs(e.id)) & 3u;
     const float sneak_drop = e.sneaking ? (-2.0f * kPx) : 0.0f;
     const float injured_lean = (e.hurt_ticks > 0) ? (0.14f * hurt) : 0.0f;
     const float body_pitch = (e.sneaking ? 0.42f : 0.0f) + injured_lean;
 
-    const float phase = anim_t * 5.4f + static_cast<float>(e.id) * 1.13f;
-    const float stride = std::sin(phase) * 0.58f;
+    // Velocity-driven vanilla 1.8.9 stride: stationary AFK players stand naturally with gentle breathing!
+    const float stride = std::sin(limb_swing * 0.6662f) * 1.15f * limb_amt;
     const float stride_mag = std::fabs(stride);
-    const float breathe = std::sin(anim_t * 2.1f + static_cast<float>(e.id) * 0.7f) * 0.05f;
+    const float breathe = std::sin(anim_t * 1.8f + static_cast<float>(e.id) * 0.7f) * 0.032f;
     const float swing = (e.swing_ticks > 0) ? (std::sin(static_cast<float>(e.swing_ticks) / 6.0f * 3.14159f) * 1.25f) : 0.0f;
-    const float rarm_pitch = -stride * 0.72f - swing - (e.equipment_id[0] == 261 ? 1.15f : (e.equipment_id[0] == 50 ? 0.58f : 0.18f));
+    const float rarm_pitch = -stride * 0.72f - swing - (e.equipment_id[0] == 261 ? 1.15f : (e.equipment_id[0] == 50 ? 0.58f : (0.04f + breathe)));
     const float larm_pitch = stride * 0.72f + breathe;
-    const float rarm_roll = 0.06f + breathe * 0.6f;
-    const float larm_roll = -0.06f - breathe * 0.6f;
+    const float rarm_roll = 0.045f + breathe * 0.45f;
+    const float larm_roll = -0.045f - breathe * 0.45f;
 
     const float head_pitch = std::clamp(e.pitch * kDegToRad, -1.2f, 1.2f) + injured_lean * 0.5f;
     const float rleg_y = 12.0f * kPx;
@@ -471,7 +472,7 @@ void push_humanoid_player(std::vector<EntityPartGPU>& out, const Entity& e,
         // Billowing 3D cape (layers 12..14 crimson/cobalt/creeper!)
         if (capes_enabled && (e.id % 3 != 2)) {
             const uint32_t cape_layer = kLayerCapeCrimson + (static_cast<uint32_t>(std::abs(e.id)) % 3u);
-            const float cape_pitch = 0.16f + stride_mag * 0.45f + std::sin(anim_t * 3.1f + static_cast<float>(e.id)) * 0.07f + (e.sneaking ? 0.32f : 0.0f);
+            const float cape_pitch = 0.08f + stride_mag * 0.55f + std::sin(anim_t * 1.9f + static_cast<float>(e.id)) * (0.025f + 0.03f * limb_amt) + (e.sneaking ? 0.32f : 0.0f);
             push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 23.2f * kPx + sneak_drop, -2.25f * kPx,
                       0.0f, -8.0f * kPx, -0.55f * kPx, 10.0f * kPx, 16.0f * kPx, 1.0f * kPx,
                       0, 0, 10, 16, 1, cape_layer, body_yaw, cape_pitch, 0.0f, 1, 1, 1, hurt, 0u);
@@ -562,10 +563,10 @@ void push_humanoid_player(std::vector<EntityPartGPU>& out, const Entity& e,
 }
 
 void push_zombie(std::vector<EntityPartGPU>& out, const Entity& e,
-                 const Vec3& p, float body_yaw, float head_yaw, float hurt, float anim_t, float day_factor) {
-    const float phase = anim_t * 4.2f + static_cast<float>(e.id) * 0.9f;
-    const float stride = std::sin(phase) * 0.45f;
-    const float arm_bob = std::sin(anim_t * 2.4f + static_cast<float>(e.id)) * 0.08f;
+                 const Vec3& p, float body_yaw, float head_yaw, float hurt, float anim_t, float day_factor,
+                 float limb_swing, float limb_amt) {
+    const float stride = std::sin(limb_swing * 0.6662f) * 1.05f * limb_amt;
+    const float arm_bob = std::sin(anim_t * 1.9f + static_cast<float>(e.id)) * 0.05f;
     const float arm_pitch = -1.42f + arm_bob;
     const float lean = (e.hurt_ticks > 0) ? (0.18f * hurt) : 0.04f;
     const float hp = e.pitch * kDegToRad + lean;
@@ -600,9 +601,10 @@ void push_zombie(std::vector<EntityPartGPU>& out, const Entity& e,
 }
 
 void push_skeleton(std::vector<EntityPartGPU>& out, const Entity& e,
-                   const Vec3& p, float body_yaw, float head_yaw, float hurt, float anim_t, float day_factor) {
-    const float phase = anim_t * 4.8f + static_cast<float>(e.id) * 0.7f;
-    const float stride = std::sin(phase) * 0.50f;
+                   const Vec3& p, float body_yaw, float head_yaw, float hurt, float anim_t, float day_factor,
+                   float limb_swing, float limb_amt) {
+    (void)anim_t;
+    const float stride = std::sin(limb_swing * 0.6662f) * 1.05f * limb_amt;
     const float lean = (e.hurt_ticks > 0) ? (0.18f * hurt) : 0.0f;
     const float hp = e.pitch * kDegToRad + lean;
     push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, 12.0f * kPx, 0.0f,
@@ -637,9 +639,10 @@ void push_skeleton(std::vector<EntityPartGPU>& out, const Entity& e,
 }
 
 void push_creeper(std::vector<EntityPartGPU>& out, const Entity& e,
-                  const Vec3& p, float body_yaw, float head_yaw, float hurt, float anim_t, float day_factor) {
-    const float phase = anim_t * 5.2f + static_cast<float>(e.id) * 1.4f;
-    const float s = std::sin(phase) * 0.55f;
+                  const Vec3& p, float body_yaw, float head_yaw, float hurt, float anim_t, float day_factor,
+                  float limb_swing, float limb_amt) {
+    (void)anim_t;
+    const float s = std::sin(limb_swing * 0.6662f) * 1.1f * limb_amt;
     const float hp = e.pitch * kDegToRad;
     push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, 6.0f * kPx, 4.0f * kPx,
               0.0f, -3.0f * kPx, 0.0f, 4.0f * kPx, 6.0f * kPx, 4.0f * kPx,
@@ -673,8 +676,10 @@ void push_creeper(std::vector<EntityPartGPU>& out, const Entity& e,
 }
 
 void push_villager(std::vector<EntityPartGPU>& out, const Entity& e,
-                   const Vec3& p, float body_yaw, float head_yaw, float hurt, float anim_t) {
-    const float stride = std::sin(anim_t * 3.8f + static_cast<float>(e.id)) * 0.25f;
+                   const Vec3& p, float body_yaw, float head_yaw, float hurt, float anim_t,
+                   float limb_swing, float limb_amt) {
+    (void)anim_t;
+    const float stride = std::sin(limb_swing * 0.6662f) * 0.9f * limb_amt;
     push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, 12.0f * kPx, 0.0f,
               0.0f, -6.0f * kPx, 0.0f, 4.0f * kPx, 12.0f * kPx, 4.0f * kPx,
               0, 22, 4, 12, 4, kLayerVillager, body_yaw, stride, 0.0f, 1, 1, 1, hurt, 0u);
@@ -959,13 +964,15 @@ void EntityRenderer::prepare_entities(
         const float body_yaw = e.interpolated_yaw(alpha) * kDegToRad;
         const float head_yaw = e.interpolated_head_yaw(alpha) * kDegToRad;
 
+        const float limb_amt = e.prev_limb_swing_amount + (e.limb_swing_amount - e.prev_limb_swing_amount) * static_cast<float>(alpha);
+        const float limb_sw = e.limb_swing - e.limb_swing_amount * (1.0f - static_cast<float>(alpha));
         if (is_player) {
-            push_humanoid_player(staging_, e, p, body_yaw, head_yaw, hurt, anim_time_sec, !e.invisible, capes_enabled);
+            push_humanoid_player(staging_, e, p, body_yaw, head_yaw, hurt, anim_time_sec, !e.invisible, capes_enabled, limb_sw, limb_amt);
         } else if (is_mob) {
-            if (e.mob_type == 50) push_creeper(staging_, e, p, body_yaw, head_yaw, hurt, anim_time_sec, day_factor);
-            else if (e.mob_type == 51) push_skeleton(staging_, e, p, body_yaw, head_yaw, hurt, anim_time_sec, day_factor);
-            else if (e.mob_type == 120) push_villager(staging_, e, p, body_yaw, head_yaw, hurt, anim_time_sec);
-            else push_zombie(staging_, e, p, body_yaw, head_yaw, hurt, anim_time_sec, day_factor);
+            if (e.mob_type == 50) push_creeper(staging_, e, p, body_yaw, head_yaw, hurt, anim_time_sec, day_factor, limb_sw, limb_amt);
+            else if (e.mob_type == 51) push_skeleton(staging_, e, p, body_yaw, head_yaw, hurt, anim_time_sec, day_factor, limb_sw, limb_amt);
+            else if (e.mob_type == 120) push_villager(staging_, e, p, body_yaw, head_yaw, hurt, anim_time_sec, limb_sw, limb_amt);
+            else push_zombie(staging_, e, p, body_yaw, head_yaw, hurt, anim_time_sec, day_factor, limb_sw, limb_amt);
         } else if (is_stand && !e.invisible) {
             push_part(staging_, p.x, p.y, p.z, body_yaw, 0.0f, 0.0f, 0.0f,
                       0.0f, e.height * 0.5f, 0.0f, e.half_width * 1.4f, e.height, 0.22f,

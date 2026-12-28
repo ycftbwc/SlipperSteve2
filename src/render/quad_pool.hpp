@@ -84,4 +84,89 @@ private:
     std::vector<uint32_t> free_list_[kNumClasses];
 };
 
+// Exact-size best-fit range allocator with free-block coalescing (no size-class rounding waste).
+// Used by the streaming TexturedWorldRenderer so large worlds never silently drop sections.
+class RangePool {
+public:
+    explicit RangePool(uint32_t total_capacity = 0u) { reset(total_capacity); }
+
+    void reset(uint32_t total_capacity = 0u) {
+        if (total_capacity > 0u) total_cap_ = total_capacity;
+        free_.clear();
+        if (total_cap_ > 0u) free_.push_back({0u, total_cap_});
+        used_ = 0;
+    }
+
+    QuadAlloc alloc(uint32_t count) {
+        if (count == 0u) return {};
+        size_t best = free_.size();
+        uint32_t best_size = 0xFFFFFFFFu;
+        for (size_t i = 0; i < free_.size(); ++i) {
+            const uint32_t sz = free_[i].size;
+            if (sz >= count && sz < best_size) {
+                best = i;
+                best_size = sz;
+                if (sz == count) break;
+            }
+        }
+        if (best == free_.size()) return {};
+        Range& r = free_[best];
+        QuadAlloc a{r.offset, count, 0};
+        r.offset += count;
+        r.size -= count;
+        if (r.size == 0u) free_.erase(free_.begin() + static_cast<ptrdiff_t>(best));
+        used_ += count;
+        return a;
+    }
+
+    void free(QuadAlloc a) {
+        if (!a.valid()) return;
+        used_ = (used_ >= a.capacity) ? (used_ - a.capacity) : 0u;
+        size_t lo = 0, hi = free_.size();
+        while (lo < hi) {
+            const size_t mid = (lo + hi) / 2;
+            if (free_[mid].offset < a.offset) lo = mid + 1; else hi = mid;
+        }
+        const bool merge_prev = lo > 0 && free_[lo - 1].offset + free_[lo - 1].size == a.offset;
+        const bool merge_next = lo < free_.size() && a.offset + a.capacity == free_[lo].offset;
+        if (merge_prev && merge_next) {
+            free_[lo - 1].size += a.capacity + free_[lo].size;
+            free_.erase(free_.begin() + static_cast<ptrdiff_t>(lo));
+        } else if (merge_prev) {
+            free_[lo - 1].size += a.capacity;
+        } else if (merge_next) {
+            free_[lo].offset = a.offset;
+            free_[lo].size += a.capacity;
+        } else {
+            free_.insert(free_.begin() + static_cast<ptrdiff_t>(lo), Range{a.offset, a.capacity});
+        }
+    }
+
+    void grow(uint32_t new_capacity) {
+        if (new_capacity <= total_cap_) return;
+        const uint32_t extra = new_capacity - total_cap_;
+        if (!free_.empty() && free_.back().offset + free_.back().size == total_cap_) {
+            free_.back().size += extra;
+        } else {
+            free_.push_back({total_cap_, extra});
+        }
+        total_cap_ = new_capacity;
+    }
+
+    uint32_t capacity() const { return total_cap_; }
+    uint32_t used_quads() const { return used_; }
+    uint32_t alloc_failures() const { return alloc_failures_; }
+    void note_failure() { ++alloc_failures_; }
+
+private:
+    struct Range {
+        uint32_t offset;
+        uint32_t size;
+    };
+    uint32_t total_cap_ = 0;
+    uint32_t used_ = 0;
+    uint32_t alloc_failures_ = 0;
+    std::vector<Range> free_;
+};
+
 }  // namespace ss

@@ -2021,27 +2021,34 @@ void build_textured_section_mesh(
                         break;
                     }
                     case SHAPE_CROSS: {
-                        const uint32_t h = hash_block(wx, wy, wz);
-                        const float jx = (static_cast<float>(h & 0xFFu) / 255.0f - 0.5f) * 0.22f;
-                        const float jz = (static_cast<float>((h >> 8u) & 0xFFu) / 255.0f - 0.5f) * 0.22f;
-                        const float cx0 = fx + 0.15f + jx, cx1 = fx + 0.85f + jx;
-                        const float cz0 = fz + 0.15f + jz, cz1 = fz + 0.85f + jz;
-                        const float y_top = ((st >> 4) == 175) ? (fy + 1.0f) : (fy + 0.92f);
+                        const int bid = st >> 4;
+                        const bool is_stacked = (bid == 83 || bid == 175);
+                        const bool is_crop = (bid == 59 || bid == 141 || bid == 142 || bid == 115);
+                        const uint32_t h = hash_block(wx, is_stacked ? 0 : wy, wz);
+                        const float jit = (is_crop || is_stacked) ? 0.0f : 0.22f;
+                        const float jx = (static_cast<float>(h & 0xFFu) / 255.0f - 0.5f) * jit;
+                        const float jz = (static_cast<float>((h >> 8u) & 0xFFu) / 255.0f - 0.5f) * jit;
+                        const float pad = is_stacked ? 0.06f : 0.15f;
+                        const float cx0 = fx + pad + jx, cx1 = fx + (1.0f - pad) + jx;
+                        const float cz0 = fz + pad + jz, cz1 = fz + (1.0f - pad) + jz;
+                        const float y_top = (is_stacked) ? (fy + 1.0f) : (fy + 0.92f);
                         const uint32_t lf = pack_layer_flags(base_layer, fl, FACE_POS_Z, false, true, false);
+                        auto& dst = (is_stacked || is_crop || bid == 6 || bid == 30 || bid == 51 || bid == 106)
+                            ? out.cutout : out.flora;
                         TexturedQuad q1{};
                         q1.p0[0] = cx0; q1.p0[1] = y_top; q1.p0[2] = cz0;
                         q1.du[0] = cx1 - cx0; q1.du[1] = 0; q1.du[2] = cz1 - cz0;
                         q1.dv[0] = 0; q1.dv[1] = -(y_top - fy); q1.dv[2] = 0;
                         q1.layer_flags = lf; q1.sky_blk = lp; q1.ao_tint = at;
                         q1.uv0[0] = 0; q1.uv0[1] = 0; q1.uv_size[0] = 1; q1.uv_size[1] = 1;
-                        out.flora.push_back(q1);
+                        dst.push_back(q1);
                         TexturedQuad q2{};
                         q2.p0[0] = cx1; q2.p0[1] = y_top; q2.p0[2] = cz0;
                         q2.du[0] = cx0 - cx1; q2.du[1] = 0; q2.du[2] = cz1 - cz0;
                         q2.dv[0] = 0; q2.dv[1] = -(y_top - fy); q2.dv[2] = 0;
                         q2.layer_flags = lf; q2.sky_blk = lp; q2.ao_tint = at;
                         q2.uv0[0] = 0; q2.uv0[1] = 0; q2.uv_size[0] = 1; q2.uv_size[1] = 1;
-                        out.flora.push_back(q2);
+                        dst.push_back(q2);
                         break;
                     }
                     case SHAPE_SLAB_BOTTOM:
@@ -2102,9 +2109,96 @@ void build_textured_section_mesh(
                         }
                         break;
                     }
-                    case SHAPE_PANE:
-                        emit_full_box(out, kind, st, fx + 0.4375f, fy, fz, fx + 0.5625f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                    case SHAPE_PANE: {
+                        auto pconn = [&](int dx, int dz) -> bool {
+                            const uint16_t nst = world.get_block_state(wx + dx, wy, wz + dz);
+                            return pal.shape_for_state(nst) == SHAPE_PANE || pal.occludes_for_state(nst);
+                        };
+                        const bool px = pconn(1, 0), nx = pconn(-1, 0);
+                        const bool pz = pconn(0, 1), nz = pconn(0, -1);
+                        if (!px && !nx && !pz && !nz) {
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy, fz, fx + 0.5625f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx, fy, fz + 0.4375f, fx + 1.0f, fy + 1.0f, fz + 0.5625f, pal, lp, at);
+                        } else {
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy, fz + 0.4375f, fx + 0.5625f, fy + 1.0f, fz + 0.5625f, pal, lp, at);
+                            if (px) emit_full_box(out, kind, st, fx + 0.5625f, fy, fz + 0.4375f, fx + 1.0f, fy + 1.0f, fz + 0.5625f, pal, lp, at);
+                            if (nx) emit_full_box(out, kind, st, fx, fy, fz + 0.4375f, fx + 0.4375f, fy + 1.0f, fz + 0.5625f, pal, lp, at);
+                            if (pz) emit_full_box(out, kind, st, fx + 0.4375f, fy, fz + 0.5625f, fx + 0.5625f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            if (nz) emit_full_box(out, kind, st, fx + 0.4375f, fy, fz, fx + 0.5625f, fy + 1.0f, fz + 0.4375f, pal, lp, at);
+                        }
                         break;
+                    }
+                    case SHAPE_LADDER: {
+                        // MC 1.8.9 ladder meta: 2=north(-Z face of +Z block), 3=south(+Z), 4=west(-X), 5=east(+X)
+                        const float t = 0.05f;
+                        if (meta == 3)      emit_box_face(out.cutout, fx, fy, fz, fx + 1.0f, fy + 1.0f, fz + t, FACE_POS_Z, base_layer, fl, lp, at, 0, 0, 1, 1);
+                        else if (meta == 4) emit_box_face(out.cutout, fx + 1.0f - t, fy, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, FACE_NEG_X, base_layer, fl, lp, at, 0, 0, 1, 1);
+                        else if (meta == 5) emit_box_face(out.cutout, fx, fy, fz, fx + t, fy + 1.0f, fz + 1.0f, FACE_POS_X, base_layer, fl, lp, at, 0, 0, 1, 1);
+                        else                emit_box_face(out.cutout, fx, fy, fz + 1.0f - t, fx + 1.0f, fy + 1.0f, fz + 1.0f, FACE_NEG_Z, base_layer, fl, lp, at, 0, 0, 1, 1);
+                        break;
+                    }
+                    case SHAPE_RAIL: {
+                        const float y_low = fy + 0.0625f;
+                        const float y_high = fy + 1.0625f;
+                        TexturedQuad q{};
+                        q.layer_flags = pack_layer_flags(base_layer, fl, FACE_POS_Y, false, false, false);
+                        q.sky_blk = lp; q.ao_tint = at;
+                        q.uv0[0] = 0; q.uv0[1] = 0; q.uv_size[0] = 1; q.uv_size[1] = 1;
+                        const int rm = meta & 7;
+                        if (rm == 2) {        // ascending east (+X)
+                            q.p0[0] = fx; q.p0[1] = y_low; q.p0[2] = fz;
+                            q.du[0] = 1.0f; q.du[1] = y_high - y_low; q.du[2] = 0.0f;
+                            q.dv[0] = 0.0f; q.dv[1] = 0.0f; q.dv[2] = 1.0f;
+                        } else if (rm == 3) { // ascending west (-X)
+                            q.p0[0] = fx; q.p0[1] = y_high; q.p0[2] = fz;
+                            q.du[0] = 1.0f; q.du[1] = y_low - y_high; q.du[2] = 0.0f;
+                            q.dv[0] = 0.0f; q.dv[1] = 0.0f; q.dv[2] = 1.0f;
+                        } else if (rm == 4) { // ascending north (-Z)
+                            q.p0[0] = fx; q.p0[1] = y_high; q.p0[2] = fz;
+                            q.du[0] = 1.0f; q.du[1] = 0.0f; q.du[2] = 0.0f;
+                            q.dv[0] = 0.0f; q.dv[1] = y_low - y_high; q.dv[2] = 1.0f;
+                        } else if (rm == 5) { // ascending south (+Z)
+                            q.p0[0] = fx; q.p0[1] = y_low; q.p0[2] = fz;
+                            q.du[0] = 1.0f; q.du[1] = 0.0f; q.du[2] = 0.0f;
+                            q.dv[0] = 0.0f; q.dv[1] = y_high - y_low; q.dv[2] = 1.0f;
+                        } else {
+                            q.p0[0] = fx; q.p0[1] = y_low; q.p0[2] = fz;
+                            q.du[0] = 1.0f; q.du[1] = 0.0f; q.du[2] = 0.0f;
+                            q.dv[0] = 0.0f; q.dv[1] = 0.0f; q.dv[2] = 1.0f;
+                        }
+                        out.cutout.push_back(q);
+                        break;
+                    }
+                    case SHAPE_DOOR: {
+                        const bool is_upper = (meta & 8) != 0;
+                        int low_m = meta;
+                        if (is_upper && wy > 0) low_m = world.get_block_state(wx, wy - 1, wz) & 0xFu;
+                        const bool open = (low_m & 4) != 0;
+                        int facing = low_m & 3;
+                        if (open) facing = (facing + 1) & 3;
+                        const float d = 0.1875f;
+                        if (facing == 0)      emit_full_box(out, kind, st, fx, fy, fz, fx + d, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                        else if (facing == 1) emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 1.0f, fz + d, pal, lp, at);
+                        else if (facing == 2) emit_full_box(out, kind, st, fx + 1.0f - d, fy, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                        else                  emit_full_box(out, kind, st, fx, fy, fz + 1.0f - d, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                        break;
+                    }
+                    case SHAPE_TRAPDOOR: {
+                        const bool open = (meta & 4) != 0;
+                        const bool top = (meta & 8) != 0;
+                        const float d = 0.1875f;
+                        if (!open) {
+                            if (top) emit_full_box(out, kind, st, fx, fy + 1.0f - d, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            else     emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + d, fz + 1.0f, pal, lp, at);
+                        } else {
+                            const int f = meta & 3;
+                            if (f == 0)      emit_full_box(out, kind, st, fx, fy, fz + 1.0f - d, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            else if (f == 1) emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 1.0f, fz + d, pal, lp, at);
+                            else if (f == 2) emit_full_box(out, kind, st, fx + 1.0f - d, fy, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            else             emit_full_box(out, kind, st, fx, fy, fz, fx + d, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                        }
+                        break;
+                    }
                     case SHAPE_CARPET:
                         emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 0.0625f, fz + 1.0f, pal, lp, at);
                         break;
@@ -2679,6 +2773,37 @@ void TexturedWorldRenderer::upload_world_from_chunks(const ChunkWorld& world, co
                 static_cast<unsigned long long>(total_quads_));
 }
 
+bool TexturedWorldRenderer::ensure_pool_alloc(uint32_t& vbo, uint32_t& cap, RangePool& pool,
+                                              uint32_t count, QuadAlloc& out_a) {
+    out_a = pool.alloc(count);
+    if (out_a.valid()) return true;
+
+    const uint32_t old_cap = cap;
+    const uint32_t grow_by = std::max(count, std::max(131072u, old_cap / 2u));
+    const uint32_t new_cap = old_cap + grow_by;
+    uint32_t new_vbo = 0;
+    gl::glCreateBuffers(1, &new_vbo);
+    gl::glNamedBufferStorage(new_vbo, static_cast<GLsizeiptr>(new_cap) * sizeof(TexturedQuad),
+                             nullptr, GL_DYNAMIC_STORAGE_BIT);
+    if (vbo && old_cap > 0u) {
+        gl::glCopyNamedBufferSubData(vbo, new_vbo, 0, 0,
+                                     static_cast<GLsizeiptr>(old_cap) * sizeof(TexturedQuad));
+        gl::glDeleteBuffers(1, &vbo);
+    }
+    vbo = new_vbo;
+    cap = new_cap;
+    pool.grow(new_cap);
+    std::fprintf(stderr, "[tworld] Grew streaming VBO %u -> %u quads\n", old_cap, new_cap);
+    out_a = pool.alloc(count);
+    if (!out_a.valid()) {
+        pool.note_failure();
+        std::fprintf(stderr, "[tworld] ERROR: streaming VBO alloc failed for %u quads (cap=%u used=%u)\n",
+                     count, cap, pool.used_quads());
+        return false;
+    }
+    return true;
+}
+
 void TexturedWorldRenderer::upsert_section(const SectionKey& key, const TexturedMeshData& md, float now_sec) {
     if (!streaming_) return;
     if (md.empty()) {
@@ -2726,28 +2851,33 @@ void TexturedWorldRenderer::upsert_section(const SectionKey& key, const Textured
     sm.alive = true;
     sm.spawn_sec = is_new ? now_sec : -10.0f;
 
-    auto upload_slice = [&](uint32_t vbo, QuadPool& pool, const std::vector<TexturedQuad>& src,
+    auto upload_slice = [&](uint32_t& vbo, uint32_t& cap, RangePool& pool,
+                            const std::vector<TexturedQuad>& src,
                             QuadAlloc& out_a, uint32_t& out_first, uint32_t& out_cnt) {
         out_a = {}; out_first = 0; out_cnt = 0;
         if (src.empty()) return;
         const uint32_t n = static_cast<uint32_t>(src.size());
-        QuadAlloc a = pool.alloc(n);
-        if (!a.valid()) return;
-        gl::glNamedBufferSubData(vbo, static_cast<GLintptr>(a.offset) * sizeof(TexturedQuad),
+        if (!ensure_pool_alloc(vbo, cap, pool, n, out_a)) return;
+        gl::glNamedBufferSubData(vbo, static_cast<GLintptr>(out_a.offset) * sizeof(TexturedQuad),
                                  static_cast<GLsizeiptr>(n) * sizeof(TexturedQuad), src.data());
-        out_a = a; out_first = a.offset; out_cnt = n;
+        out_first = out_a.offset; out_cnt = n;
         total_quads_ += n;
     };
 
-    for (int f = 0; f < 7; ++f) upload_slice(op_vbo_, op_pool_, md.op_face[f], sm.op_alloc[f], sm.op_first[f], sm.op_count[f]);
-    upload_slice(cu_vbo_, cu_pool_, md.cutout, sm.cu_alloc, sm.cu_first, sm.cu_count);
-    upload_slice(fl_vbo_, fl_pool_, md.flora, sm.fl_alloc, sm.fl_first, sm.fl_count);
-    upload_slice(tr_vbo_, tr_pool_, md.translucent, sm.tr_alloc, sm.tr_first, sm.tr_count);
+    for (int f = 0; f < 7; ++f) upload_slice(op_vbo_, op_cap_, op_pool_, md.op_face[f], sm.op_alloc[f], sm.op_first[f], sm.op_count[f]);
+    upload_slice(cu_vbo_, cu_cap_, cu_pool_, md.cutout, sm.cu_alloc, sm.cu_first, sm.cu_count);
+    upload_slice(fl_vbo_, fl_cap_, fl_pool_, md.flora, sm.fl_alloc, sm.fl_first, sm.fl_count);
+    upload_slice(tr_vbo_, tr_cap_, tr_pool_, md.translucent, sm.tr_alloc, sm.tr_first, sm.tr_count);
     op_count_ = op_pool_.used_quads();
     cu_count_ = cu_pool_.used_quads();
     fl_count_ = fl_pool_.used_quads();
     tr_count_ = tr_pool_.used_quads();
-    shadow_world_dirty_ = true;
+    const float sdx = sm.bx - last_shadow_eye_.x;
+    const float sdy = sm.by - last_shadow_eye_.y;
+    const float sdz = sm.bz - last_shadow_eye_.z;
+    if (!shadow_valid_ || (sdx * sdx + sdy * sdy + sdz * sdz < 3600.0f)) {
+        shadow_world_dirty_ = true;
+    }
 }
 
 void TexturedWorldRenderer::remove_section(const SectionKey& key) {
@@ -2793,13 +2923,15 @@ void TexturedWorldRenderer::update_world_shadow(const TexturedFrameParams& p, co
     const float dy = p.eye.y - last_shadow_eye_.y;
     const float dz = p.eye.z - last_shadow_eye_.z;
     const float sun_dot = vdot(sun_dir, last_shadow_sun_);
-    const bool need_rebuild = shadow_world_dirty_ || !shadow_valid_ ||
-                              (dx * dx + dy * dy + dz * dz > 0.5625f) || (sun_dot < 0.9999f);
+    const bool cam_moved = (dx * dx + dy * dy + dz * dz > 0.5625f) || (sun_dot < 0.9999f);
+    const bool dirty_ready = shadow_world_dirty_ && ((p.time_sec - last_shadow_rebuild_sec_) >= 0.25f || p.time_sec < last_shadow_rebuild_sec_);
+    const bool need_rebuild = !shadow_valid_ || cam_moved || dirty_ready;
     if (!need_rebuild) return;
 
     light_vp_ = build_snapped_light_vp(p.eye, sun_dir, shadow_res_);
     last_shadow_eye_ = p.eye;
     last_shadow_sun_ = sun_dir;
+    last_shadow_rebuild_sec_ = p.time_sec;
     shadow_world_dirty_ = false;
     shadow_valid_ = true;
     stats.shadow_rebuilt = true;

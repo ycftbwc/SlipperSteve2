@@ -171,6 +171,15 @@ void EntityManager::tick() {
             e.pos_z += (e.target_z - e.pos_z) * inv;
             --e.lerp_steps;
         }
+        // Vanilla 1.8.9 velocity-driven limb swing so AFK/stationary entities stand still!
+        const double mvx = e.pos_x - e.prev_x;
+        const double mvz = e.pos_z - e.prev_z;
+        float dist = static_cast<float>(std::sqrt(mvx * mvx + mvz * mvz)) * 4.0f;
+        if (dist > 1.0f) dist = 1.0f;
+        e.prev_limb_swing_amount = e.limb_swing_amount;
+        e.limb_swing_amount += (dist - e.limb_swing_amount) * 0.4f;
+        if (e.limb_swing_amount < 0.01f && dist == 0.0f) e.limb_swing_amount = 0.0f;
+        e.limb_swing += e.limb_swing_amount;
         if (e.hurt_ticks > 0) --e.hurt_ticks;
         if (e.swing_ticks > 0) --e.swing_ticks;
     }

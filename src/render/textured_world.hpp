@@ -203,6 +203,7 @@ private:
     void create_procedural_textures();
     bool upload_pack_textures(const std::string& tex_compress);
     void update_world_shadow(const TexturedFrameParams& p, const Vec3& sun_dir, TexturedRenderStats& stats);
+    bool ensure_pool_alloc(uint32_t& vbo, uint32_t& cap, RangePool& pool, uint32_t count, QuadAlloc& out_a);
 
     bool streaming_ = false;
     uint32_t op_prog_ = 0;
@@ -223,10 +224,10 @@ private:
     uint64_t total_quads_ = 0;
     uint32_t live_section_count_ = 0;
 
-    QuadPool op_pool_{524288u};
-    QuadPool cu_pool_{163840u};
-    QuadPool fl_pool_{163840u};
-    QuadPool tr_pool_{98304u};
+    RangePool op_pool_{1048576u};
+    RangePool cu_pool_{262144u};
+    RangePool fl_pool_{262144u};
+    RangePool tr_pool_{131072u};
     std::unordered_map<SectionKey, uint32_t, SectionKeyHash> section_map_;
     std::vector<uint32_t> free_sections_;
 
@@ -253,6 +254,7 @@ private:
     bool shadow_prepared_ = false;
     bool shadow_world_dirty_ = true;
     bool shadow_valid_ = false;
+    float last_shadow_rebuild_sec_ = -10.0f;
     Vec3 last_shadow_eye_{1e9f, 1e9f, 1e9f};
     Vec3 last_shadow_sun_{0.0f, 1.0f, 0.0f};
     Mat4 light_vp_{};

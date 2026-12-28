@@ -43,6 +43,7 @@ namespace ss::gl {
     X(PFNGLCREATEBUFFERSPROC, glCreateBuffers) \
     X(PFNGLNAMEDBUFFERSTORAGEPROC, glNamedBufferStorage) \
     X(PFNGLNAMEDBUFFERSUBDATAPROC, glNamedBufferSubData) \
+    X(PFNGLCOPYNAMEDBUFFERSUBDATAPROC, glCopyNamedBufferSubData) \
     X(PFNGLMAPNAMEDBUFFERRANGEPROC, glMapNamedBufferRange) \
     X(PFNGLUNMAPNAMEDBUFFERPROC, glUnmapNamedBuffer) \
     X(PFNGLDELETEBUFFERSPROC, glDeleteBuffers) \

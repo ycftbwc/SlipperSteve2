@@ -332,7 +332,16 @@ void BlockPalette::enable_full_visuals() {
     set_vis(50, BLK_KIND_CUTOUT, SHAPE_TORCH);   // torch
     set_vis(51, BLK_KIND_CUTOUT, SHAPE_CROSS);   // fire
     set_vis(59, BLK_KIND_CUTOUT, SHAPE_CROSS);   // wheat
-    set_vis(65, BLK_KIND_CUTOUT, SHAPE_CUBE);    // ladder
+    set_vis(65, BLK_KIND_CUTOUT, SHAPE_LADDER);  // ladder
+    set_vis(27, BLK_KIND_CUTOUT, SHAPE_RAIL);    // powered rail
+    set_vis(28, BLK_KIND_CUTOUT, SHAPE_RAIL);    // detector rail
+    set_vis(66, BLK_KIND_CUTOUT, SHAPE_RAIL);    // rail
+    set_vis(157, BLK_KIND_CUTOUT, SHAPE_RAIL);   // activator rail
+    for (int id : {64, 71, 193, 194, 195, 196, 197}) {
+        set_vis(id, BLK_KIND_CUTOUT, SHAPE_DOOR);
+    }
+    set_vis(96, BLK_KIND_CUTOUT, SHAPE_TRAPDOOR);   // wooden trapdoor
+    set_vis(167, BLK_KIND_CUTOUT, SHAPE_TRAPDOOR);  // iron trapdoor
     set_vis(75, BLK_KIND_CUTOUT, SHAPE_TORCH);   // redstone torch off
     set_vis(76, BLK_KIND_CUTOUT, SHAPE_TORCH);   // redstone torch on
     set_vis(83, BLK_KIND_CUTOUT, SHAPE_CROSS);   // sugar cane

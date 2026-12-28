@@ -57,6 +57,8 @@ private:
     std::atomic<uint8_t> ring_[kRingSize]{};
 
     std::vector<int16_t> pcm_[kNumCues];
+    std::vector<std::vector<int16_t>> variants_[kNumCues];
+    uint32_t variant_rr_[kNumCues]{};
     uint64_t last_cue_ns_[kNumCues]{};
     std::mutex wake_mu_;
     std::condition_variable wake_cv_;
