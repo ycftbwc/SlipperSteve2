@@ -160,6 +160,7 @@ struct Config {
     double record_seconds = 5.0;
     uint32_t record_fps = 30;
     bool log_gl_caps = false;
+    bool headless = false;
 };
 
 // Generates a valid offline Minecraft username (3..16 chars, [A-Za-z0-9_]).
@@ -292,6 +293,7 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
         {"--no-fxaa", &Config::fxaa, false},
         {"--orbit", &Config::orbit, true},
         {"--log-gl-caps", &Config::log_gl_caps, true},
+        {"--headless", &Config::headless, true},
     };
 
     bool port_overridden = false;
@@ -396,7 +398,8 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 "  --screenshot PATH       Capture PNG screenshot (with --screenshot-frame N)\n"
                 "  --record PATH           Capture MP4 clip (--record-seconds S --record-fps F)\n"
                 "  --fxaa / --no-fxaa      Toggle post-ACES FXAA pass (default on)\n"
-                "  --log-gl-caps           Log GPU texture/compression/anisotropy caps\n");
+                "  --log-gl-caps           Log GPU texture/compression/anisotropy caps\n"
+                "  --headless              Silent offscreen UHD 605 EGL mode (no window/audio)\n");
             return CliParseStatus::Help;
         }
 
@@ -587,6 +590,9 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
     }
     if (cfg.low_latency) {
         cfg.disable_glthread = true;
+    }
+    if (cfg.headless) {
+        cfg.enable_audio = false;
     }
     return CliParseStatus::Ok;
 }

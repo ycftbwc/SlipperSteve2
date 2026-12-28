@@ -1,4 +1,5 @@
 #include "platform/wayland_window.hpp"
+#include "render/gl_loader.hpp"
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -895,14 +896,73 @@ bool WaylandWindow::create(const Config& cfg) {
         setenv("mesa_glthread", "false", 1);
     }
 
+    headless_ = cfg.headless;
     render_scale_ = cfg.render_scale;
     logical_width_ = cfg.width;
     logical_height_ = cfg.height;
     fb_width_ = cfg.width;
     fb_height_ = cfg.height;
-    want_output_mgr_ = cfg.output_mode.requested;
     cursor_x_ = static_cast<float>(fb_width_) * 0.5f;
     cursor_y_ = static_cast<float>(fb_height_) * 0.5f;
+
+    if (headless_) {
+        using QueryDevicesFn = EGLBoolean (*)(EGLint, void**, EGLint*);
+        using QueryDeviceStrFn = const char* (*)(void*, EGLint);
+        auto fn_query_devs = reinterpret_cast<QueryDevicesFn>(eglGetProcAddress("eglQueryDevicesEXT"));
+        auto fn_query_dev_str = reinterpret_cast<QueryDeviceStrFn>(eglGetProcAddress("eglQueryDeviceStringEXT"));
+        if (!fn_query_devs) {
+            std::fprintf(stderr, "Headless EGL missing eglQueryDevicesEXT\n");
+            return false;
+        }
+        void* devs[8]{};
+        EGLint ndevs = 0;
+        if (!fn_query_devs(8, devs, &ndevs) || ndevs < 1) {
+            std::fprintf(stderr, "Headless EGL found no devices\n");
+            return false;
+        }
+        void* chosen = devs[0];
+        if (fn_query_dev_str) {
+            for (EGLint i = 0; i < ndevs; ++i) {
+                const char* dexts = fn_query_dev_str(devs[i], EGL_EXTENSIONS);
+                if (dexts && std::strstr(dexts, "EGL_MESA_device_software") == nullptr) {
+                    chosen = devs[i];
+                    break;
+                }
+            }
+        }
+        egl_display_ = eglGetPlatformDisplay(0x313F /* EGL_PLATFORM_DEVICE_EXT */, chosen, nullptr);
+        if (egl_display_ == EGL_NO_DISPLAY) {
+            std::fprintf(stderr, "Headless eglGetPlatformDisplay failed: 0x%x\n", eglGetError());
+            return false;
+        }
+        EGLint major = 0, minor = 0;
+        if (!eglInitialize(egl_display_, &major, &minor)) {
+            std::fprintf(stderr, "Headless eglInitialize failed: 0x%x\n", eglGetError());
+            return false;
+        }
+        if (!eglBindAPI(EGL_OPENGL_API)) {
+            std::fprintf(stderr, "Headless eglBindAPI failed\n");
+            return false;
+        }
+        const EGLint ctx_attrs[] = {
+            EGL_CONTEXT_MAJOR_VERSION, 4,
+            EGL_CONTEXT_MINOR_VERSION, 6,
+            EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+            EGL_NONE
+        };
+        egl_context_ = eglCreateContext(egl_display_, nullptr, EGL_NO_CONTEXT, ctx_attrs);
+        if (!egl_context_) {
+            std::fprintf(stderr, "Headless eglCreateContext (GL 4.6 Core) failed: 0x%x\n", eglGetError());
+            return false;
+        }
+        if (!eglMakeCurrent(egl_display_, EGL_NO_SURFACE, EGL_NO_SURFACE, egl_context_)) {
+            std::fprintf(stderr, "Headless eglMakeCurrent failed: 0x%x\n", eglGetError());
+            return false;
+        }
+        return true;
+    }
+
+    want_output_mgr_ = cfg.output_mode.requested;
     interactive_lock_enabled_ = !(cfg.benchmark && cfg.connect_host.empty() && !cfg.start_menu);
     ui_open_ = cfg.start_menu;
     user_paused_unlock_ = false;
@@ -1112,7 +1172,30 @@ bool WaylandWindow::create(const Config& cfg) {
     return true;
 }
 
+bool WaylandWindow::init_headless_fbo() {
+    if (!headless_) return true;
+    gl::glCreateFramebuffers(1, &headless_fbo_);
+    gl::glCreateTextures(GL_TEXTURE_2D, 1, &headless_color_tex_);
+    gl::glTextureStorage2D(headless_color_tex_, 1, GL_RGBA8,
+                           static_cast<GLsizei>(fb_width_), static_cast<GLsizei>(fb_height_));
+    gl::glTextureParameteri(headless_color_tex_, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    gl::glTextureParameteri(headless_color_tex_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    gl::glCreateRenderbuffers(1, &headless_depth_rb_);
+    gl::glNamedRenderbufferStorage(headless_depth_rb_, GL_DEPTH_COMPONENT24,
+                                   static_cast<GLsizei>(fb_width_), static_cast<GLsizei>(fb_height_));
+    gl::glNamedFramebufferTexture(headless_fbo_, GL_COLOR_ATTACHMENT0, headless_color_tex_, 0);
+    gl::glNamedFramebufferRenderbuffer(headless_fbo_, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, headless_depth_rb_);
+    const GLenum st = gl::glCheckNamedFramebufferStatus(headless_fbo_, GL_FRAMEBUFFER);
+    if (st != GL_FRAMEBUFFER_COMPLETE) {
+        std::fprintf(stderr, "Headless FBO incomplete: 0x%x\n", st);
+        return false;
+    }
+    gl::glBindFramebuffer(GL_FRAMEBUFFER, headless_fbo_);
+    return true;
+}
+
 void WaylandWindow::poll_events() {
+    if (headless_) return;
     wl_display_dispatch_pending(display_);
 
     struct pollfd pfd{};
@@ -1132,7 +1215,7 @@ void WaylandWindow::poll_events() {
 }
 
 void WaylandWindow::wait_events_timeout_ms(int timeout_ms) {
-    if (!display_) return;
+    if (headless_ || !display_) return;
     wl_display_flush(display_);
     wl_display_dispatch_pending(display_);
 
@@ -1151,10 +1234,60 @@ void WaylandWindow::wait_events_timeout_ms(int timeout_ms) {
 }
 
 void WaylandWindow::swap_buffers() {
+    if (headless_) {
+        const uint32_t slot = headless_frame_idx_ % 3u;
+        if (headless_fences_[slot]) {
+            gl::glDeleteSync(static_cast<GLsync>(headless_fences_[slot]));
+            headless_fences_[slot] = nullptr;
+        }
+        headless_fences_[slot] = gl::glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl::glFlush();
+        ++headless_frame_idx_;
+        const uint32_t next_slot = headless_frame_idx_ % 3u;
+        if (headless_fences_[next_slot]) {
+            gl::glClientWaitSync(static_cast<GLsync>(headless_fences_[next_slot]),
+                                 GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000ULL);
+            gl::glDeleteSync(static_cast<GLsync>(headless_fences_[next_slot]));
+            headless_fences_[next_slot] = nullptr;
+        }
+        return;
+    }
     eglSwapBuffers(egl_display_, egl_surface_);
 }
 
 void WaylandWindow::destroy() {
+    if (headless_) {
+        if (gl::glDeleteSync) {
+            for (void*& f : headless_fences_) {
+                if (f) {
+                    gl::glDeleteSync(static_cast<GLsync>(f));
+                    f = nullptr;
+                }
+            }
+        }
+        if (headless_fbo_ && gl::glDeleteFramebuffers) {
+            gl::glDeleteFramebuffers(1, &headless_fbo_);
+            headless_fbo_ = 0;
+        }
+        if (headless_color_tex_ && gl::glDeleteTextures) {
+            gl::glDeleteTextures(1, &headless_color_tex_);
+            headless_color_tex_ = 0;
+        }
+        if (headless_depth_rb_ && gl::glDeleteRenderbuffers) {
+            gl::glDeleteRenderbuffers(1, &headless_depth_rb_);
+            headless_depth_rb_ = 0;
+        }
+        if (egl_display_ && egl_display_ != EGL_NO_DISPLAY) {
+            eglMakeCurrent(egl_display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            if (egl_context_) {
+                eglDestroyContext(egl_display_, egl_context_);
+                egl_context_ = nullptr;
+            }
+            eglTerminate(egl_display_);
+            egl_display_ = nullptr;
+        }
+        return;
+    }
     unlock_pointer();
 
     if (output_mode_switched_) {

@@ -67,8 +67,10 @@ public:
     uint32_t current_slot() const { return frame_index_ % kInFlight; }
     RenderFrameMetrics begin_world_pass(
         const Vec3& eye, const Mat4& view_proj, bool occlusion_culling = true,
-        uint64_t* out_t_start = nullptr, float max_render_dist_blocks = 0.0f);
-    bool end_world_pass(RenderFrameMetrics& metrics, uint64_t t_start, bool keep_2d_state = false);
+        uint64_t* out_t_start = nullptr, float max_render_dist_blocks = 0.0f,
+        uint32_t target_fbo = 0);
+    bool end_world_pass(RenderFrameMetrics& metrics, uint64_t t_start,
+                        bool keep_2d_state = false, uint32_t target_fbo = 0);
     void mark_frame_complete();
     RenderFrameMetrics render_frame(
         const Vec3& eye, const Mat4& view_proj, bool occlusion_culling = true,

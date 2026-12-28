@@ -152,6 +152,41 @@ uint16_t ChunkWorld::get_block_state(int wx, int wy, int wz) const {
     return c->get_state(wx & 15, wy, wz & 15);
 }
 
+uint8_t ChunkWorld::get_block_light(int wx, int wy, int wz) const {
+    if (wy < 0 || wy >= 256) return 0u;
+    const ChunkColumn16* c = find_chunk(wx >> 4, wz >> 4);
+    if (!c) return 0u;
+    return c->get_block_light(wx & 15, wy, wz & 15);
+}
+
+uint8_t ChunkWorld::get_sky_light(int wx, int wy, int wz) const {
+    if (wy < 0) return 0u;
+    if (wy >= 256) return 15u;
+    const ChunkColumn16* c = find_chunk(wx >> 4, wz >> 4);
+    if (!c) return 15u;
+    return c->get_sky_light(wx & 15, wy, wz & 15);
+}
+
+uint8_t ChunkWorld::get_biome(int wx, int wz) const {
+    const ChunkColumn16* c = find_chunk(wx >> 4, wz >> 4);
+    if (!c) return 1u;
+    return c->get_biome(wx & 15, wz & 15);
+}
+
+void ChunkWorld::set_block_light(int wx, int wy, int wz, uint8_t v) {
+    if (wy < 0 || wy >= 256) return;
+    get_or_create(wx >> 4, wz >> 4).set_block_light(wx & 15, wy, wz & 15, v);
+}
+
+void ChunkWorld::set_sky_light(int wx, int wy, int wz, uint8_t v) {
+    if (wy < 0 || wy >= 256) return;
+    get_or_create(wx >> 4, wz >> 4).set_sky_light(wx & 15, wy, wz & 15, v);
+}
+
+void ChunkWorld::set_biome(int wx, int wz, uint8_t b) {
+    get_or_create(wx >> 4, wz >> 4).set_biome(wx & 15, wz & 15, b);
+}
+
 bool ChunkWorld::set_block_state(int wx, int wy, int wz, uint16_t state) {
     if (wy < 0 || wy >= 256) return false;
     const int32_t cx = wx >> 4;
@@ -224,6 +259,8 @@ bool ChunkWorld::parse_chunk_column_payload(
         } else if (continuous) {
             if (col.sections[sy]) {
                 col.sections[sy].reset();
+                col.block_light[sy].reset();
+                col.sky_light[sy].reset();
                 col.non_air_count[sy] = 0u;
                 unloaded_sections_.push_back({col.cx, sy, col.cz});
             }
@@ -232,6 +269,37 @@ bool ChunkWorld::parse_chunk_column_payload(
             col.priority_dirty_mask &= static_cast<uint16_t>(~bit);
             air_sections_.push_back({col.cx, sy, col.cz});
         }
+    }
+    // Parse block light nibble arrays (2048 B per present section)
+    for (int sy = 0; sy < 16; ++sy) {
+        if (bitmask & (1u << sy)) {
+            if (col.sections[sy]) {
+                if (!col.block_light[sy]) col.block_light[sy] = std::make_unique<uint8_t[]>(2048);
+                std::memcpy(col.block_light[sy].get(), ptr + offset, 2048u);
+            } else {
+                col.block_light[sy].reset();
+            }
+            offset += 2048u;
+        }
+    }
+    // Parse sky light nibble arrays when present (2048 B per present section)
+    if (has_skylight) {
+        for (int sy = 0; sy < 16; ++sy) {
+            if (bitmask & (1u << sy)) {
+                if (col.sections[sy]) {
+                    if (!col.sky_light[sy]) col.sky_light[sy] = std::make_unique<uint8_t[]>(2048);
+                    std::memcpy(col.sky_light[sy].get(), ptr + offset, 2048u);
+                } else {
+                    col.sky_light[sy].reset();
+                }
+                offset += 2048u;
+            }
+        }
+    }
+    // Parse biome column bytes (256 B when ground_up_continuous)
+    if (continuous) {
+        std::memcpy(col.biomes, ptr + offset, 256u);
+        offset += 256u;
     }
     consumed = needed;
     ++edit_version_;

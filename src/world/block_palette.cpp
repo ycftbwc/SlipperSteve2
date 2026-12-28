@@ -274,6 +274,101 @@ void BlockPalette::init_defaults(bool remove_ground_foliage) {
             state_kind[st] = BLK_KIND_AIR;
         }
     }
+    for (uint16_t st = 0; st < 4096u; ++st) {
+        state_shape[st] = SHAPE_CUBE;
+        for (int f = 0; f < 6; ++f) {
+            face_layer[st][f] = 0xFFFFu;
+            face_flags[st][f] = 0u;
+        }
+    }
+    full_visuals_enabled = false;
+    rebuild_occludes();
+}
+
+void BlockPalette::enable_full_visuals() {
+    full_visuals_enabled = true;
+    auto set_vis = [&](int id, uint8_t kind, uint8_t shape) {
+        for (int m = 0; m < 16; ++m) {
+            const int st = (id << 4) | m;
+            state_kind[st] = kind;
+            state_shape[st] = shape;
+            if (state_color[st] == 0u && kind != BLK_KIND_AIR) {
+                state_color[st] = rgba(160, 160, 160);
+            }
+        }
+    };
+
+    for (int id = 1; id < 198; ++id) {
+        if (state_kind[id << 4] == BLK_KIND_AIR) {
+            state_kind[id << 4] = BLK_KIND_OPAQUE;
+        }
+        for (int m = 0; m < 16; ++m) {
+            state_shape[(id << 4) | m] = SHAPE_CUBE;
+        }
+    }
+    set_vis(0, BLK_KIND_AIR, SHAPE_CUBE);
+
+    // Water & translucent blocks
+    set_vis(8, BLK_KIND_TRANSLUCENT, SHAPE_WATER);
+    set_vis(9, BLK_KIND_TRANSLUCENT, SHAPE_WATER);
+    set_vis(79, BLK_KIND_TRANSLUCENT, SHAPE_CUBE);   // ice
+    set_vis(90, BLK_KIND_TRANSLUCENT, SHAPE_CUBE);   // portal
+    set_vis(95, BLK_KIND_TRANSLUCENT, SHAPE_CUBE);   // stained glass
+    set_vis(160, BLK_KIND_TRANSLUCENT, SHAPE_PANE);  // stained glass pane
+    set_vis(165, BLK_KIND_TRANSLUCENT, SHAPE_CUBE);  // slime
+
+    // Cutout alpha-tested foliage, flora, glass, iron bars, rails, doors, vines
+    set_vis(6, BLK_KIND_CUTOUT, SHAPE_CROSS);    // sapling
+    set_vis(18, BLK_KIND_CUTOUT, SHAPE_CUBE);    // leaves
+    set_vis(161, BLK_KIND_CUTOUT, SHAPE_CUBE);   // leaves2
+    set_vis(20, BLK_KIND_CUTOUT, SHAPE_CUBE);    // clear glass
+    set_vis(30, BLK_KIND_CUTOUT, SHAPE_CROSS);   // cobweb
+    set_vis(31, BLK_KIND_CUTOUT, SHAPE_CROSS);   // tallgrass / fern / deadbush
+    set_vis(32, BLK_KIND_CUTOUT, SHAPE_CROSS);   // deadbush
+    set_vis(37, BLK_KIND_CUTOUT, SHAPE_CROSS);   // dandelion
+    set_vis(38, BLK_KIND_CUTOUT, SHAPE_CROSS);   // poppy / flowers
+    set_vis(39, BLK_KIND_CUTOUT, SHAPE_CROSS);   // brown mushroom
+    set_vis(40, BLK_KIND_CUTOUT, SHAPE_CROSS);   // red mushroom
+    set_vis(50, BLK_KIND_CUTOUT, SHAPE_TORCH);   // torch
+    set_vis(51, BLK_KIND_CUTOUT, SHAPE_CROSS);   // fire
+    set_vis(59, BLK_KIND_CUTOUT, SHAPE_CROSS);   // wheat
+    set_vis(65, BLK_KIND_CUTOUT, SHAPE_CUBE);    // ladder
+    set_vis(75, BLK_KIND_CUTOUT, SHAPE_TORCH);   // redstone torch off
+    set_vis(76, BLK_KIND_CUTOUT, SHAPE_TORCH);   // redstone torch on
+    set_vis(83, BLK_KIND_CUTOUT, SHAPE_CROSS);   // sugar cane
+    set_vis(101, BLK_KIND_CUTOUT, SHAPE_PANE);   // iron bars
+    set_vis(102, BLK_KIND_CUTOUT, SHAPE_PANE);   // glass pane
+    set_vis(106, BLK_KIND_CUTOUT, SHAPE_CROSS);  // vines
+    set_vis(111, BLK_KIND_CUTOUT, SHAPE_LILY);   // lily pad
+    set_vis(175, BLK_KIND_CUTOUT, SHAPE_CROSS);  // double plant
+
+    // Slabs (lower / upper based on meta & 8)
+    for (int id : {44, 126, 182}) {
+        for (int m = 0; m < 16; ++m) {
+            const int st = (id << 4) | m;
+            state_kind[st] = BLK_KIND_OPAQUE;
+            state_shape[st] = (m & 8) ? SHAPE_SLAB_TOP : SHAPE_SLAB_BOTTOM;
+        }
+    }
+    // Stairs
+    for (int id : {53, 67, 108, 109, 114, 128, 134, 135, 136, 156, 163, 164, 180}) {
+        set_vis(id, BLK_KIND_OPAQUE, SHAPE_STAIR);
+    }
+    // Fences & cobblestone wall
+    for (int id : {85, 107, 113, 139, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192}) {
+        set_vis(id, BLK_KIND_OPAQUE, SHAPE_FENCE);
+    }
+    // Carpet & snow layers
+    set_vis(171, BLK_KIND_OPAQUE, SHAPE_CARPET);
+    for (int m = 0; m < 16; ++m) {
+        state_kind[(78 << 4) | m] = BLK_KIND_OPAQUE;
+        state_shape[(78 << 4) | m] = SHAPE_SNOW_LAYER;
+    }
+
+    // Keep full lava opaque emissive
+    set_vis(10, BLK_KIND_OPAQUE, SHAPE_CUBE);
+    set_vis(11, BLK_KIND_OPAQUE, SHAPE_CUBE);
+
     rebuild_occludes();
 }
 

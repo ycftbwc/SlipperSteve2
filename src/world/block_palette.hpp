@@ -9,15 +9,47 @@ enum BlockRenderKind : uint8_t {
     BLK_KIND_AIR = 0,
     BLK_KIND_OPAQUE = 1,
     BLK_KIND_TRANSLUCENT = 2,
+    BLK_KIND_CUTOUT = 3,
+};
+
+enum BlockVisualShape : uint8_t {
+    SHAPE_CUBE = 0,
+    SHAPE_CROSS = 1,
+    SHAPE_SLAB_BOTTOM = 2,
+    SHAPE_SLAB_TOP = 3,
+    SHAPE_STAIR = 4,
+    SHAPE_TORCH = 5,
+    SHAPE_WATER = 6,
+    SHAPE_CARPET = 7,
+    SHAPE_SNOW_LAYER = 8,
+    SHAPE_FENCE = 9,
+    SHAPE_PANE = 10,
+    SHAPE_LILY = 11,
+};
+
+enum TexFlags : uint16_t {
+    TEX_FLAG_BIOME_TINT = 1u << 0,
+    TEX_FLAG_GRASS_SIDE_OVERLAY = 1u << 1,
+    TEX_FLAG_EMISSIVE = 1u << 2,
+    TEX_FLAG_WIND_SWAY = 1u << 3,
+    TEX_FLAG_WATER = 1u << 4,
+    TEX_FLAG_CUTOUT = 1u << 5,
+    TEX_FLAG_TRANSLUCENT = 1u << 6,
+    TEX_FLAG_RAND_ROT = 1u << 7,
 };
 
 struct BlockPalette {
     uint32_t state_color[4096]{};
     uint8_t state_kind[4096]{};
     uint8_t state_occludes[4096]{};
+    uint8_t state_shape[4096]{};
+    uint16_t face_layer[4096][6]{};
+    uint16_t face_flags[4096][6]{};
     uint32_t loaded_pack_textures = 0;
+    bool full_visuals_enabled = false;
 
     void init_defaults(bool remove_ground_foliage = true);
+    void enable_full_visuals();
     void load_from_local_packs(const std::string& pack_dir, const std::string& jar_path, bool remove_ground_foliage);
     void rebuild_occludes();
 
@@ -31,6 +63,18 @@ struct BlockPalette {
 
     bool occludes_for_state(uint16_t state) const {
         return (state < 4096u) ? (state_occludes[state] != 0u) : false;
+    }
+
+    uint8_t shape_for_state(uint16_t state) const {
+        return (state < 4096u) ? state_shape[state] : SHAPE_CUBE;
+    }
+
+    uint16_t layer_for_face(uint16_t state, uint32_t face) const {
+        return (state < 4096u && face < 6u) ? face_layer[state][face] : 0xFFFFu;
+    }
+
+    uint16_t flags_for_face(uint16_t state, uint32_t face) const {
+        return (state < 4096u && face < 6u) ? face_flags[state][face] : 0u;
     }
 };
 

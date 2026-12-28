@@ -63,6 +63,7 @@ public:
     WaylandWindow& operator=(const WaylandWindow&) = delete;
 
     bool create(const Config& cfg);
+    bool init_headless_fbo();
     void destroy();
     static bool list_output_modes();
 
@@ -70,6 +71,8 @@ public:
     void wait_events_timeout_ms(int timeout_ms);
     void swap_buffers();
 
+    bool is_headless() const { return headless_; }
+    uint32_t target_fbo() const { return headless_ ? headless_fbo_ : 0u; }
     bool should_close() const { return should_close_; }
     bool is_focused() const { return !focus_known_ || toplevel_activated_ || keyboard_focused_; }
     uint32_t width() const { return fb_width_; }
@@ -229,6 +232,12 @@ private:
     EGLDisplay egl_display_ = nullptr;
     EGLContext egl_context_ = nullptr;
     EGLSurface egl_surface_ = nullptr;
+    bool headless_ = false;
+    uint32_t headless_fbo_ = 0;
+    uint32_t headless_color_tex_ = 0;
+    uint32_t headless_depth_rb_ = 0;
+    void* headless_fences_[3]{};
+    uint32_t headless_frame_idx_ = 0;
 
     xkb_context* xkb_ctx_ = nullptr;
     xkb_keymap* xkb_keymap_ = nullptr;

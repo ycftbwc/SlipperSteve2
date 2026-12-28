@@ -1755,9 +1755,9 @@ void test_hud_state_and_audio() {
         SS_CHECK(!uv2.tint_fallback && uv1.u0 == uv2.u0 && uv1.v0 == uv2.v0);
 
         unlink(zip_path.c_str());
-        unlink((tmp_cache + "/slippersteve/palette_v2.bin").c_str());
-        unlink((tmp_cache + "/slippersteve/item_atlas_v2.bin").c_str());
-        rmdir((tmp_cache + "/slippersteve").c_str());
+        unlink((tmp_cache + "/slippersteve2/palette_v2.bin").c_str());
+        unlink((tmp_cache + "/slippersteve2/item_atlas_v2.bin").c_str());
+        rmdir((tmp_cache + "/slippersteve2").c_str());
         rmdir(tmp_cache.c_str());
         rmdir(tmp_packs.c_str());
         rmdir(tmp_root.c_str());
@@ -2140,6 +2140,55 @@ void test_optimizations_and_autotool() {
     std::printf("[PASS] test_optimizations_and_autotool\n");
 }
 
+void test_chunk_light_biomes_and_visual_palette() {
+    ss::ByteWriter b;
+    b.write_i32(0);
+    b.write_i32(0);
+    b.write_bool(true);
+    b.write_u16(1u << 4);
+    b.write_varint(8192 + 2048 + 2048 + 256);
+
+    std::vector<uint8_t> sec(8192, 0);
+    sec[0] = static_cast<uint8_t>((1u << 4) & 0xFFu);
+    b.write_bytes(sec.data(), sec.size());
+
+    std::vector<uint8_t> blk_light(2048, 0);
+    blk_light[0] = 0x3E;  // voxel 0 = 14 (torch), voxel 1 = 3
+    b.write_bytes(blk_light.data(), blk_light.size());
+
+    std::vector<uint8_t> sky_light(2048, 0xFF);
+    sky_light[0] = 0x9F;  // voxel 0 = 15, voxel 1 = 9
+    b.write_bytes(sky_light.data(), sky_light.size());
+
+    std::vector<uint8_t> biomes(256, 4);  // Forest
+    biomes[0] = 5;                        // (0,0) = Taiga
+    b.write_bytes(biomes.data(), biomes.size());
+
+    ss::ChunkWorld w;
+    SS_CHECK(w.apply_map_chunk(b.buf.data(), b.buf.size()));
+    SS_CHECK(w.get_block_light(0, 64, 0) == 14);
+    SS_CHECK(w.get_block_light(1, 64, 0) == 3);
+    SS_CHECK(w.get_sky_light(0, 64, 0) == 15);
+    SS_CHECK(w.get_sky_light(1, 64, 0) == 9);
+    SS_CHECK(w.get_biome(0, 0) == 5);
+    SS_CHECK(w.get_biome(1, 0) == 4);
+
+    ss::BlockPalette pal;
+    pal.init_defaults(true);
+    SS_CHECK(pal.kind_for_state(31 << 4) == ss::BLK_KIND_AIR);
+    pal.enable_full_visuals();
+    SS_CHECK(pal.kind_for_state((31 << 4) | 1) == ss::BLK_KIND_CUTOUT);
+    SS_CHECK(pal.shape_for_state((31 << 4) | 1) == ss::SHAPE_CROSS);
+    SS_CHECK(pal.kind_for_state(50 << 4) == ss::BLK_KIND_CUTOUT);
+    SS_CHECK(pal.shape_for_state(50 << 4) == ss::SHAPE_TORCH);
+    SS_CHECK(pal.kind_for_state(9 << 4) == ss::BLK_KIND_TRANSLUCENT);
+    SS_CHECK(pal.shape_for_state(9 << 4) == ss::SHAPE_WATER);
+    SS_CHECK(pal.kind_for_state(53 << 4) == ss::BLK_KIND_OPAQUE);
+    SS_CHECK(pal.shape_for_state(53 << 4) == ss::SHAPE_STAIR);
+
+    std::printf("[PASS] test_chunk_light_biomes_and_visual_palette\n");
+}
+
 }  // namespace
 
 int main() {
@@ -2155,6 +2204,7 @@ int main() {
     test_entities_and_combat();
     test_hud_state_and_audio();
     test_optimizations_and_autotool();
-    std::printf("All SlipperSteve M1-M7 tests passed.\n");
+    test_chunk_light_biomes_and_visual_palette();
+    std::printf("All SlipperSteve2 tests passed.\n");
     return 0;
 }

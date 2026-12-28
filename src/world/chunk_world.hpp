@@ -3,6 +3,7 @@
 #include "render/greedy_mesher.hpp"
 
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -48,10 +49,15 @@ struct SectionKeyHash {
 struct ChunkColumn16 {
     int32_t cx = 0;
     int32_t cz = 0;
-    std::unique_ptr<uint16_t[]> sections[16];  // 4096 uint16 block states (id<<4 | meta) when allocated
+    std::unique_ptr<uint16_t[]> sections[16];     // 4096 uint16 block states (id<<4 | meta) when allocated
+    std::unique_ptr<uint8_t[]> block_light[16];   // 2048 B nibble array per section (4 bits/block)
+    std::unique_ptr<uint8_t[]> sky_light[16];     // 2048 B nibble array per section (4 bits/block)
+    uint8_t biomes[256]{};                        // 16x16 column biomes (default 1 = Plains)
     uint16_t non_air_count[16]{};
     uint16_t dirty_mask = 0;
     uint16_t priority_dirty_mask = 0;
+
+    ChunkColumn16() { std::memset(biomes, 1, sizeof(biomes)); }
 
     static constexpr size_t idx(int lx, int ly, int lz) {
         return static_cast<size_t>((ly * 16 + lz) * 16 + lx);
@@ -63,6 +69,55 @@ struct ChunkColumn16 {
         if (!sections[sy]) return 0u;
         return sections[sy][idx(lx, wy & 15, lz)];
     }
+
+    uint8_t get_block_light(int lx, int wy, int lz) const {
+        if (wy < 0 || wy >= 256) return 0u;
+        const int sy = wy >> 4;
+        if (!block_light[sy]) return 0u;
+        const size_t i = idx(lx, wy & 15, lz);
+        const uint8_t b = block_light[sy][i >> 1];
+        return (i & 1u) ? static_cast<uint8_t>((b >> 4) & 0xFu) : static_cast<uint8_t>(b & 0xFu);
+    }
+
+    uint8_t get_sky_light(int lx, int wy, int lz) const {
+        if (wy < 0) return 0u;
+        if (wy >= 256) return 15u;
+        const int sy = wy >> 4;
+        if (!sky_light[sy]) return 15u;
+        const size_t i = idx(lx, wy & 15, lz);
+        const uint8_t b = sky_light[sy][i >> 1];
+        return (i & 1u) ? static_cast<uint8_t>((b >> 4) & 0xFu) : static_cast<uint8_t>(b & 0xFu);
+    }
+
+    void set_block_light(int lx, int wy, int lz, uint8_t v) {
+        if (wy < 0 || wy >= 256) return;
+        const int sy = wy >> 4;
+        if (!block_light[sy]) {
+            if (v == 0u) return;
+            block_light[sy] = std::make_unique<uint8_t[]>(2048);
+            std::memset(block_light[sy].get(), 0, 2048);
+        }
+        const size_t i = idx(lx, wy & 15, lz);
+        uint8_t& b = block_light[sy][i >> 1];
+        const uint8_t val = static_cast<uint8_t>(v & 0xFu);
+        b = (i & 1u) ? static_cast<uint8_t>((b & 0x0Fu) | (val << 4)) : static_cast<uint8_t>((b & 0xF0u) | val);
+    }
+
+    void set_sky_light(int lx, int wy, int lz, uint8_t v) {
+        if (wy < 0 || wy >= 256) return;
+        const int sy = wy >> 4;
+        if (!sky_light[sy]) {
+            sky_light[sy] = std::make_unique<uint8_t[]>(2048);
+            std::memset(sky_light[sy].get(), 0xFF, 2048);
+        }
+        const size_t i = idx(lx, wy & 15, lz);
+        uint8_t& b = sky_light[sy][i >> 1];
+        const uint8_t val = static_cast<uint8_t>(v & 0xFu);
+        b = (i & 1u) ? static_cast<uint8_t>((b & 0x0Fu) | (val << 4)) : static_cast<uint8_t>((b & 0xF0u) | val);
+    }
+
+    uint8_t get_biome(int lx, int lz) const { return biomes[(lz & 15) * 16 + (lx & 15)]; }
+    void set_biome(int lx, int lz, uint8_t b) { biomes[(lz & 15) * 16 + (lx & 15)] = b; }
 
     // Returns true if the section became all-air and was freed.
     bool set_state(int lx, int wy, int lz, uint16_t state);
@@ -82,6 +137,14 @@ public:
 
     uint16_t get_block_state(int wx, int wy, int wz) const;
     bool set_block_state(int wx, int wy, int wz, uint16_t state);
+    uint8_t get_block_light(int wx, int wy, int wz) const;
+    uint8_t get_sky_light(int wx, int wy, int wz) const;
+    uint8_t get_biome(int wx, int wz) const;
+    void set_block_light(int wx, int wy, int wz, uint8_t v);
+    void set_sky_light(int wx, int wy, int wz, uint8_t v);
+    void set_biome(int wx, int wz, uint8_t b);
+    ChunkColumn16& ensure_chunk(int32_t cx, int32_t cz) { return get_or_create(cx, cz); }
+    const std::unordered_map<ChunkCoord, ChunkColumn16, ChunkCoordHash>& all_chunks() const { return chunks_; }
     const ChunkColumn16* find_chunk(int32_t cx, int32_t cz) const;
 
     // Collects up to `max_jobs` dirty sections, clears their dirty flags, and snapshots

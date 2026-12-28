@@ -1,0 +1,737 @@
+#!/usr/bin/env python3
+"""Compile prioritized realistic texture packs into a streaming .ss2pack (SS2P v1) LabPBR bundle.
+
+Run with: uv run --with pillow --with numpy python3 tools/pack_compiler.py ...
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import struct
+import sys
+import zipfile
+from dataclasses import dataclass
+
+import numpy as np
+from PIL import Image
+
+MAGIC = b"SS2P"
+VERSION = 1
+
+# Must match C++ world/block_palette.hpp
+TEX_FLAG_BIOME_TINT = 1 << 0
+TEX_FLAG_GRASS_SIDE_OVERLAY = 1 << 1
+TEX_FLAG_EMISSIVE = 1 << 2
+TEX_FLAG_WIND_SWAY = 1 << 3
+TEX_FLAG_WATER = 1 << 4
+TEX_FLAG_CUTOUT = 1 << 5
+TEX_FLAG_TRANSLUCENT = 1 << 6
+TEX_FLAG_RAND_ROT = 1 << 7
+
+# Face order: 0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z
+WOOD_18 = ["oak", "spruce", "birch", "jungle", "acacia", "big_oak"]
+WOOD_MOD = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak"]
+COLORS_18 = [
+    "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+    "silver", "cyan", "purple", "blue", "brown", "green", "red", "black",
+]
+COLORS_MOD = [
+    "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+    "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
+]
+RED_FLOWERS_18 = ["rose", "blue_orchid", "allium", "houstonia", "tulip_red", "tulip_orange", "tulip_white", "tulip_pink", "oxeye_daisy"]
+RED_FLOWERS_MOD = ["poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip", "orange_tulip", "white_tulip", "pink_tulip", "oxeye_daisy"]
+
+
+def _c(*names: str) -> list[str]:
+    return list(names)
+
+
+@dataclass
+class FaceSpec:
+    candidates: list[str]
+    flags: int = 0
+    material: str = "matte"  # matte|stone|wood|metal|gem|glass|water|foliage|emissive|sand|dirt|cloth|ice|snow|lava
+    overlay_candidates: list[str] | None = None
+
+
+def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
+    """Returns 6 FaceSpecs (+X,-X,+Y,-Y,+Z,-Z) or empty tuple for air."""
+    def all6(fs: FaceSpec) -> tuple[FaceSpec, ...]:
+        return (fs, fs, fs, fs, fs, fs)
+
+    def top_bot_side(top: FaceSpec, bot: FaceSpec, side: FaceSpec) -> tuple[FaceSpec, ...]:
+        return (side, side, top, bot, side, side)
+
+    def top_side(top: FaceSpec, side: FaceSpec) -> tuple[FaceSpec, ...]:
+        return (side, side, top, top, side, side)
+
+    if bid == 0:
+        return ()
+    if bid == 1:  # stone + variants
+        m = meta % 7
+        tbl = [
+            (_c("stone"), "stone"),
+            (_c("granite", "stone_granite"), "stone"),
+            (_c("polished_granite", "stone_granite_smooth"), "polished"),
+            (_c("diorite", "stone_diorite"), "stone"),
+            (_c("polished_diorite", "stone_diorite_smooth"), "polished"),
+            (_c("andesite", "stone_andesite"), "stone"),
+            (_c("polished_andesite", "stone_andesite_smooth"), "polished"),
+        ]
+        names, mat = tbl[m]
+        return all6(FaceSpec(names, TEX_FLAG_RAND_ROT if m in (0, 1, 3, 5) else 0, mat))
+    if bid == 2:  # grass
+        return top_bot_side(
+            FaceSpec(_c("grass_block_top", "grass_top"), TEX_FLAG_BIOME_TINT | TEX_FLAG_RAND_ROT, "foliage"),
+            FaceSpec(_c("dirt"), TEX_FLAG_RAND_ROT, "dirt"),
+            FaceSpec(_c("grass_block_side", "grass_side"), TEX_FLAG_GRASS_SIDE_OVERLAY, "dirt",
+                     overlay_candidates=_c("grass_block_side_overlay", "grass_side_overlay")),
+        )
+    if bid == 3:  # dirt / coarse_dirt / podzol
+        if meta == 1:
+            return all6(FaceSpec(_c("coarse_dirt", "dirt_coarse"), TEX_FLAG_RAND_ROT, "dirt"))
+        if meta == 2:
+            return top_bot_side(
+                FaceSpec(_c("podzol_top", "dirt_podzol_top"), TEX_FLAG_RAND_ROT, "dirt"),
+                FaceSpec(_c("dirt"), TEX_FLAG_RAND_ROT, "dirt"),
+                FaceSpec(_c("podzol_side", "dirt_podzol_side"), 0, "dirt"),
+            )
+        return all6(FaceSpec(_c("dirt"), TEX_FLAG_RAND_ROT, "dirt"))
+    if bid == 4:
+        return all6(FaceSpec(_c("cobblestone"), 0, "stone"))
+    if bid == 5:  # planks
+        w = meta % 6
+        return all6(FaceSpec(_c(f"{WOOD_MOD[w]}_planks", f"planks_{WOOD_18[w]}"), 0, "wood"))
+    if bid == 6:  # sapling
+        w = meta % 6
+        return all6(FaceSpec(_c(f"{WOOD_MOD[w]}_sapling", f"sapling_{WOOD_18[w]}"), TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 7:
+        return all6(FaceSpec(_c("bedrock"), TEX_FLAG_RAND_ROT, "stone"))
+    if bid in (8, 9):
+        return all6(FaceSpec(_c("water_still"), TEX_FLAG_TRANSLUCENT | TEX_FLAG_WATER | TEX_FLAG_BIOME_TINT, "water"))
+    if bid in (10, 11):
+        return all6(FaceSpec(_c("lava_still"), TEX_FLAG_EMISSIVE, "lava"))
+    if bid == 12:
+        if meta == 1:
+            return all6(FaceSpec(_c("red_sand", "sand_red"), TEX_FLAG_RAND_ROT, "sand"))
+        return all6(FaceSpec(_c("sand"), TEX_FLAG_RAND_ROT, "sand"))
+    if bid == 13:
+        return all6(FaceSpec(_c("gravel"), TEX_FLAG_RAND_ROT, "stone"))
+    if bid == 14:
+        return all6(FaceSpec(_c("gold_ore"), 0, "ore_gold"))
+    if bid == 15:
+        return all6(FaceSpec(_c("iron_ore"), 0, "ore_iron"))
+    if bid == 16:
+        return all6(FaceSpec(_c("coal_ore"), 0, "stone"))
+    if bid == 17:  # log
+        w = meta & 3
+        return top_side(
+            FaceSpec(_c(f"{WOOD_MOD[w]}_log_top", f"log_{WOOD_18[w]}_top"), 0, "wood"),
+            FaceSpec(_c(f"{WOOD_MOD[w]}_log", f"log_{WOOD_18[w]}"), 0, "bark"),
+        )
+    if bid == 18:  # leaves
+        w = meta & 3
+        return all6(FaceSpec(_c(f"{WOOD_MOD[w]}_leaves", f"leaves_{WOOD_18[w]}"), TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 19:
+        return all6(FaceSpec(_c("wet_sponge", "sponge_wet") if (meta & 1) else _c("sponge"), 0, "matte"))
+    if bid == 20:
+        return all6(FaceSpec(_c("glass"), TEX_FLAG_CUTOUT, "glass"))
+    if bid == 21:
+        return all6(FaceSpec(_c("lapis_ore"), 0, "ore_gem"))
+    if bid == 22:
+        return all6(FaceSpec(_c("lapis_block"), 0, "polished"))
+    if bid == 23:  # dispenser
+        return top_bot_side(
+            FaceSpec(_c("furnace_top"), 0, "stone"),
+            FaceSpec(_c("furnace_top"), 0, "stone"),
+            FaceSpec(_c("dispenser_front", "dispenser_front_horizontal"), 0, "stone"),
+        )
+    if bid == 24:  # sandstone
+        top_n = _c("sandstone_top")
+        bot_n = _c("sandstone_bottom")
+        if meta == 1:
+            side_n = _c("chiseled_sandstone", "sandstone_carved")
+        elif meta == 2:
+            side_n = _c("cut_sandstone", "sandstone_smooth")
+        else:
+            side_n = _c("sandstone", "sandstone_normal")
+        return top_bot_side(FaceSpec(top_n, 0, "stone"), FaceSpec(bot_n, 0, "stone"), FaceSpec(side_n, 0, "stone"))
+    if bid == 25:
+        return all6(FaceSpec(_c("note_block", "noteblock"), 0, "wood"))
+    if bid == 26:  # bed
+        return all6(FaceSpec(_c("red_wool", "wool_colored_red"), 0, "cloth"))
+    if bid == 27:
+        return all6(FaceSpec(_c("powered_rail", "rail_golden"), TEX_FLAG_CUTOUT, "metal"))
+    if bid == 28:
+        return all6(FaceSpec(_c("detector_rail", "rail_detector"), TEX_FLAG_CUTOUT, "metal"))
+    if bid in (29, 33):
+        return top_bot_side(
+            FaceSpec(_c("piston_top_sticky" if bid == 29 else "piston_top", "piston_top_normal"), 0, "wood"),
+            FaceSpec(_c("piston_bottom"), 0, "stone"),
+            FaceSpec(_c("piston_side"), 0, "stone"),
+        )
+    if bid == 30:
+        return all6(FaceSpec(_c("cobweb", "web"), TEX_FLAG_CUTOUT, "cloth"))
+    if bid == 31:  # tallgrass
+        if meta == 0:
+            return all6(FaceSpec(_c("dead_bush", "deadbush"), TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
+        if meta == 2:
+            return all6(FaceSpec(_c("fern"), TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
+        return all6(FaceSpec(_c("short_grass", "grass", "tallgrass"), TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 32:
+        return all6(FaceSpec(_c("dead_bush", "deadbush"), TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 35:  # wool
+        c = meta & 15
+        return all6(FaceSpec(_c(f"{COLORS_MOD[c]}_wool", f"wool_colored_{COLORS_18[c]}"), 0, "cloth"))
+    if bid == 37:
+        return all6(FaceSpec(_c("dandelion", "flower_dandelion"), TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 38:
+        idx = meta % len(RED_FLOWERS_MOD)
+        return all6(FaceSpec(_c(RED_FLOWERS_MOD[idx], f"flower_{RED_FLOWERS_18[idx]}"), TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 39:
+        return all6(FaceSpec(_c("brown_mushroom", "mushroom_brown"), TEX_FLAG_CUTOUT, "foliage"))
+    if bid == 40:
+        return all6(FaceSpec(_c("red_mushroom", "mushroom_red"), TEX_FLAG_CUTOUT, "foliage"))
+    if bid == 41:
+        return all6(FaceSpec(_c("gold_block"), 0, "metal_gold"))
+    if bid == 42:
+        return all6(FaceSpec(_c("iron_block"), 0, "metal"))
+    if bid in (43, 44):  # slabs
+        sm = meta & 7
+        if sm == 0:
+            return top_side(FaceSpec(_c("smooth_stone", "stone_slab_top"), 0, "polished"),
+                            FaceSpec(_c("smooth_stone_slab_side", "stone_slab_side"), 0, "stone"))
+        if sm == 1:
+            return top_side(FaceSpec(_c("sandstone_top"), 0, "stone"), FaceSpec(_c("sandstone"), 0, "stone"))
+        if sm == 2:
+            return all6(FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"))
+        if sm == 3:
+            return all6(FaceSpec(_c("cobblestone"), 0, "stone"))
+        if sm == 4:
+            return all6(FaceSpec(_c("bricks", "brick"), 0, "stone"))
+        if sm == 5:
+            return all6(FaceSpec(_c("stone_bricks", "stonebrick"), 0, "stone"))
+        if sm == 6:
+            return all6(FaceSpec(_c("nether_bricks", "nether_brick"), 0, "stone"))
+        return all6(FaceSpec(_c("quartz_block_top"), 0, "polished"))
+    if bid == 45:
+        return all6(FaceSpec(_c("bricks", "brick"), 0, "stone"))
+    if bid == 46:
+        return top_bot_side(FaceSpec(_c("tnt_top"), 0, "matte"), FaceSpec(_c("tnt_bottom"), 0, "matte"), FaceSpec(_c("tnt_side"), 0, "matte"))
+    if bid == 47:
+        return top_side(FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"), FaceSpec(_c("bookshelf"), 0, "wood"))
+    if bid == 48:
+        return all6(FaceSpec(_c("mossy_cobblestone", "cobblestone_mossy"), 0, "stone"))
+    if bid == 49:
+        return all6(FaceSpec(_c("obsidian"), 0, "polished"))
+    if bid == 50:
+        return all6(FaceSpec(_c("torch", "torch_on"), TEX_FLAG_CUTOUT | TEX_FLAG_EMISSIVE, "emissive"))
+    if bid == 51:
+        return all6(FaceSpec(_c("fire_0", "fire_layer_0"), TEX_FLAG_CUTOUT | TEX_FLAG_EMISSIVE | TEX_FLAG_WIND_SWAY, "lava"))
+    if bid == 52:
+        return all6(FaceSpec(_c("spawner", "mob_spawner"), TEX_FLAG_CUTOUT, "metal"))
+    if bid == 53:
+        return all6(FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"))
+    if bid == 54:
+        return top_side(FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"), FaceSpec(_c("oak_log", "log_oak"), 0, "wood"))
+    if bid == 55:
+        return all6(FaceSpec(_c("redstone_dust_line0", "redstone_block"), TEX_FLAG_CUTOUT | TEX_FLAG_EMISSIVE, "emissive"))
+    if bid == 56:
+        return all6(FaceSpec(_c("diamond_ore"), 0, "ore_gem"))
+    if bid == 57:
+        return all6(FaceSpec(_c("diamond_block"), 0, "gem"))
+    if bid == 58:
+        return top_bot_side(
+            FaceSpec(_c("crafting_table_top"), 0, "wood"),
+            FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"),
+            FaceSpec(_c("crafting_table_front", "crafting_table_side"), 0, "wood"),
+        )
+    if bid == 59:
+        stage = min(7, meta)
+        return all6(FaceSpec(_c(f"wheat_stage{stage}", f"wheat_stage_{stage}"), TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 60:
+        return top_bot_side(
+            FaceSpec(_c("farmland_moist", "farmland_wet") if meta > 0 else _c("farmland", "farmland_dry"), 0, "dirt"),
+            FaceSpec(_c("dirt"), 0, "dirt"),
+            FaceSpec(_c("dirt"), 0, "dirt"),
+        )
+    if bid in (61, 62):
+        front = _c("furnace_front_on") if bid == 62 else _c("furnace_front", "furnace_front_off")
+        em = TEX_FLAG_EMISSIVE if bid == 62 else 0
+        return (
+            FaceSpec(_c("furnace_side"), 0, "stone"),
+            FaceSpec(_c("furnace_side"), 0, "stone"),
+            FaceSpec(_c("furnace_top"), 0, "stone"),
+            FaceSpec(_c("furnace_top"), 0, "stone"),
+            FaceSpec(front, em, "emissive" if bid == 62 else "stone"),
+            FaceSpec(_c("furnace_side"), 0, "stone"),
+        )
+    if bid in (63, 68):
+        return all6(FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"))
+    if bid == 64:
+        return all6(FaceSpec(_c("oak_door_bottom", "door_wood_lower"), TEX_FLAG_CUTOUT, "wood"))
+    if bid == 65:
+        return all6(FaceSpec(_c("ladder"), TEX_FLAG_CUTOUT, "wood"))
+    if bid == 66:
+        return all6(FaceSpec(_c("rail", "rail_normal"), TEX_FLAG_CUTOUT, "metal"))
+    if bid == 67:
+        return all6(FaceSpec(_c("cobblestone"), 0, "stone"))
+    if bid == 71:
+        return all6(FaceSpec(_c("iron_door_bottom", "door_iron_lower"), TEX_FLAG_CUTOUT, "metal"))
+    if bid == 73:
+        return all6(FaceSpec(_c("redstone_ore"), 0, "ore_gem"))
+    if bid == 74:
+        return all6(FaceSpec(_c("redstone_ore"), TEX_FLAG_EMISSIVE, "emissive"))
+    if bid == 75:
+        return all6(FaceSpec(_c("redstone_torch_off"), TEX_FLAG_CUTOUT, "wood"))
+    if bid == 76:
+        return all6(FaceSpec(_c("redstone_torch", "redstone_torch_on"), TEX_FLAG_CUTOUT | TEX_FLAG_EMISSIVE, "emissive"))
+    if bid in (78, 80):
+        return all6(FaceSpec(_c("snow"), TEX_FLAG_RAND_ROT, "snow"))
+    if bid == 79:
+        return all6(FaceSpec(_c("ice"), TEX_FLAG_TRANSLUCENT, "ice"))
+    if bid == 81:
+        return top_side(FaceSpec(_c("cactus_top"), 0, "foliage"), FaceSpec(_c("cactus_side"), 0, "foliage"))
+    if bid == 82:
+        return all6(FaceSpec(_c("clay"), TEX_FLAG_RAND_ROT, "dirt"))
+    if bid == 83:
+        return all6(FaceSpec(_c("sugar_cane", "reeds"), TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 84:
+        return top_side(FaceSpec(_c("jukebox_top"), 0, "wood"), FaceSpec(_c("jukebox_side"), 0, "wood"))
+    if bid in (85, 107, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192):
+        wmap = {85: 0, 107: 0, 183: 1, 184: 2, 185: 3, 186: 5, 187: 4, 188: 1, 189: 2, 190: 3, 191: 5, 192: 4}
+        w = wmap.get(bid, 0)
+        return all6(FaceSpec(_c(f"{WOOD_MOD[w]}_planks", f"planks_{WOOD_18[w]}"), 0, "wood"))
+    if bid == 86:
+        return top_side(FaceSpec(_c("pumpkin_top"), 0, "matte"), FaceSpec(_c("pumpkin_side"), 0, "matte"))
+    if bid == 87:
+        return all6(FaceSpec(_c("netherrack"), TEX_FLAG_RAND_ROT, "stone"))
+    if bid == 88:
+        return all6(FaceSpec(_c("soul_sand"), TEX_FLAG_RAND_ROT, "dirt"))
+    if bid == 89:
+        return all6(FaceSpec(_c("glowstone"), TEX_FLAG_EMISSIVE, "emissive"))
+    if bid == 90:
+        return all6(FaceSpec(_c("nether_portal", "portal"), TEX_FLAG_TRANSLUCENT | TEX_FLAG_EMISSIVE, "emissive"))
+    if bid == 91:
+        return top_side(FaceSpec(_c("pumpkin_top"), 0, "matte"), FaceSpec(_c("jack_o_lantern", "pumpkin_face_on"), TEX_FLAG_EMISSIVE, "emissive"))
+    if bid == 95:
+        c = meta & 15
+        return all6(FaceSpec(_c(f"{COLORS_MOD[c]}_stained_glass", f"glass_{COLORS_18[c]}"), TEX_FLAG_TRANSLUCENT, "glass"))
+    if bid == 96:
+        return all6(FaceSpec(_c("oak_trapdoor", "trapdoor"), TEX_FLAG_CUTOUT, "wood"))
+    if bid == 97:
+        return all6(FaceSpec(_c("stone"), 0, "stone"))
+    if bid == 98:
+        tbl = [
+            _c("stone_bricks", "stonebrick"),
+            _c("mossy_stone_bricks", "stonebrick_mossy"),
+            _c("cracked_stone_bricks", "stonebrick_cracked"),
+            _c("chiseled_stone_bricks", "stonebrick_carved"),
+        ]
+        return all6(FaceSpec(tbl[meta & 3], 0, "stone"))
+    if bid == 99:
+        return all6(FaceSpec(_c("brown_mushroom_block", "mushroom_block_skin_brown"), 0, "wood"))
+    if bid == 100:
+        return all6(FaceSpec(_c("red_mushroom_block", "mushroom_block_skin_red"), 0, "matte"))
+    if bid == 101:
+        return all6(FaceSpec(_c("iron_bars"), TEX_FLAG_CUTOUT, "metal"))
+    if bid == 102:
+        return all6(FaceSpec(_c("glass"), TEX_FLAG_CUTOUT, "glass"))
+    if bid == 103:
+        return top_side(FaceSpec(_c("melon_top"), 0, "matte"), FaceSpec(_c("melon_side"), 0, "matte"))
+    if bid == 106:
+        return all6(FaceSpec(_c("vine"), TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 108:
+        return all6(FaceSpec(_c("bricks", "brick"), 0, "stone"))
+    if bid == 109:
+        return all6(FaceSpec(_c("stone_bricks", "stonebrick"), 0, "stone"))
+    if bid == 110:
+        return top_bot_side(
+            FaceSpec(_c("mycelium_top"), TEX_FLAG_RAND_ROT, "dirt"),
+            FaceSpec(_c("dirt"), 0, "dirt"),
+            FaceSpec(_c("mycelium_side"), 0, "dirt"),
+        )
+    if bid == 111:
+        return all6(FaceSpec(_c("lily_pad", "waterlily"), TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT, "foliage"))
+    if bid in (112, 113, 114):
+        return all6(FaceSpec(_c("nether_bricks", "nether_brick"), 0, "stone"))
+    if bid == 116:
+        return top_bot_side(FaceSpec(_c("enchanting_table_top"), 0, "polished"), FaceSpec(_c("obsidian"), 0, "polished"), FaceSpec(_c("enchanting_table_side"), 0, "polished"))
+    if bid == 121:
+        return all6(FaceSpec(_c("end_stone"), TEX_FLAG_RAND_ROT, "stone"))
+    if bid == 123:
+        return all6(FaceSpec(_c("redstone_lamp", "redstone_lamp_off"), 0, "glass"))
+    if bid == 124:
+        return all6(FaceSpec(_c("redstone_lamp_on"), TEX_FLAG_EMISSIVE, "emissive"))
+    if bid in (125, 126):
+        w = (meta & 7) % 6
+        return all6(FaceSpec(_c(f"{WOOD_MOD[w]}_planks", f"planks_{WOOD_18[w]}"), 0, "wood"))
+    if bid == 128:
+        return all6(FaceSpec(_c("sandstone"), 0, "stone"))
+    if bid == 129:
+        return all6(FaceSpec(_c("emerald_ore"), 0, "ore_gem"))
+    if bid == 133:
+        return all6(FaceSpec(_c("emerald_block"), 0, "gem"))
+    if bid in (134, 135, 136, 163, 164):
+        wmap = {134: 1, 135: 2, 136: 3, 163: 4, 164: 5}
+        w = wmap[bid]
+        return all6(FaceSpec(_c(f"{WOOD_MOD[w]}_planks", f"planks_{WOOD_18[w]}"), 0, "wood"))
+    if bid == 139:
+        return all6(FaceSpec(_c("mossy_cobblestone", "cobblestone_mossy") if meta == 1 else _c("cobblestone"), 0, "stone"))
+    if bid == 152:
+        return all6(FaceSpec(_c("redstone_block"), 0, "gem"))
+    if bid == 153:
+        return all6(FaceSpec(_c("nether_quartz_ore", "quartz_ore"), 0, "ore_gem"))
+    if bid == 155:
+        if meta == 1:
+            return top_side(FaceSpec(_c("chiseled_quartz_block_top", "quartz_block_chiseled_top"), 0, "polished"),
+                            FaceSpec(_c("chiseled_quartz_block", "quartz_block_chiseled"), 0, "polished"))
+        if meta == 2:
+            return top_side(FaceSpec(_c("quartz_pillar_top", "quartz_block_lines_top"), 0, "polished"),
+                            FaceSpec(_c("quartz_pillar", "quartz_block_lines"), 0, "polished"))
+        return all6(FaceSpec(_c("quartz_block_top"), 0, "polished"))
+    if bid == 156:
+        return all6(FaceSpec(_c("quartz_block_top"), 0, "polished"))
+    if bid == 159:
+        c = meta & 15
+        return all6(FaceSpec(_c(f"{COLORS_MOD[c]}_terracotta", f"hardened_clay_stained_{COLORS_18[c]}"), 0, "stone"))
+    if bid == 160:
+        c = meta & 15
+        return all6(FaceSpec(_c(f"{COLORS_MOD[c]}_stained_glass", f"glass_{COLORS_18[c]}"), TEX_FLAG_TRANSLUCENT, "glass"))
+    if bid == 161:
+        w = 4 + (meta & 1)
+        return all6(FaceSpec(_c(f"{WOOD_MOD[w]}_leaves", f"leaves_{WOOD_18[w]}"), TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 162:
+        w = 4 + (meta & 1)
+        return top_side(FaceSpec(_c(f"{WOOD_MOD[w]}_log_top", f"log_{WOOD_18[w]}_top"), 0, "wood"),
+                        FaceSpec(_c(f"{WOOD_MOD[w]}_log", f"log_{WOOD_18[w]}"), 0, "bark"))
+    if bid == 165:
+        return all6(FaceSpec(_c("slime_block", "slime"), TEX_FLAG_TRANSLUCENT, "glass"))
+    if bid == 168:
+        if meta == 1:
+            return all6(FaceSpec(_c("prismarine_bricks"), 0, "polished"))
+        if meta == 2:
+            return all6(FaceSpec(_c("dark_prismarine", "prismarine_dark"), 0, "polished"))
+        return all6(FaceSpec(_c("prismarine"), 0, "stone"))
+    if bid == 169:
+        return all6(FaceSpec(_c("sea_lantern"), TEX_FLAG_EMISSIVE, "emissive"))
+    if bid == 170:
+        return top_side(FaceSpec(_c("hay_block_top"), 0, "matte"), FaceSpec(_c("hay_block_side"), 0, "matte"))
+    if bid == 171:
+        c = meta & 15
+        return all6(FaceSpec(_c(f"{COLORS_MOD[c]}_wool", f"wool_colored_{COLORS_18[c]}"), 0, "cloth"))
+    if bid == 172:
+        return all6(FaceSpec(_c("terracotta", "hardened_clay"), 0, "stone"))
+    if bid == 173:
+        return all6(FaceSpec(_c("coal_block"), 0, "stone"))
+    if bid == 174:
+        return all6(FaceSpec(_c("packed_ice", "ice_packed"), 0, "ice"))
+    if bid == 175:
+        return all6(FaceSpec(_c("tall_grass_top", "sunflower_front", "double_plant_grass_top"), TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 179:
+        return top_side(FaceSpec(_c("red_sandstone_top"), 0, "stone"), FaceSpec(_c("red_sandstone", "red_sandstone_normal"), 0, "stone"))
+    if bid in (180, 181, 182):
+        return all6(FaceSpec(_c("red_sandstone", "red_sandstone_normal"), 0, "stone"))
+    # Default safe stone/cobble fallback for obscure redstone/rail/technical blocks so ZERO 1x1 remains
+    return all6(FaceSpec(_c("stone", "cobblestone"), 0, "stone"))
+
+
+class ZipPackIndex:
+    def __init__(self, path: str, label: str):
+        self.path = path
+        self.label = label
+        self.zf = zipfile.ZipFile(path, "r")
+        self.by_stem: dict[str, str] = {}
+        self.normals: dict[str, str] = {}
+        self.specs: dict[str, str] = {}
+        for info in self.zf.infolist():
+            n = info.filename.replace("\\", "/")
+            nl = n.lower()
+            if not nl.endswith(".png"):
+                continue
+            if "/textures/block/" not in nl and "/textures/blocks/" not in nl:
+                continue
+            # Skip mipmap/sub-overlays unless direct name
+            base = os.path.basename(nl)[:-4]
+            if base.endswith("_n"):
+                stem = base[:-2]
+                if stem not in self.normals:
+                    self.normals[stem] = n
+            elif base.endswith("_s"):
+                stem = base[:-2]
+                if stem not in self.specs:
+                    self.specs[stem] = n
+            else:
+                if base not in self.by_stem:
+                    self.by_stem[base] = n
+
+    def read_rgba(self, member: str, crop_square: bool = True) -> np.ndarray:
+        with self.zf.open(member, "r") as fp:
+            img = Image.open(fp).convert("RGBA")
+        if crop_square and img.height > img.width and img.height % img.width == 0:
+            img = img.crop((0, 0, img.width, img.width))
+        elif crop_square and img.height != img.width:
+            side = min(img.width, img.height)
+            img = img.crop((0, 0, side, side))
+        return np.array(img, dtype=np.uint8, copy=True)
+
+
+def resize_rgba(arr: np.ndarray, res: int, is_normal: bool = False) -> np.ndarray:
+    if arr.shape[0] == res and arr.shape[1] == res:
+        return arr.copy()
+    img = Image.fromarray(arr, mode="RGBA")
+    resample = Image.Resampling.NEAREST if (arr.shape[0] <= 16 and res >= 64) else Image.Resampling.LANCZOS
+    # Actually Lanczos looks blurry on 16x16 vanilla fallbacks; use nearest for 16px, Lanczos otherwise!
+    img = img.resize((res, res), resample=resample)
+    out = np.asarray(img, dtype=np.uint8).copy()
+    if is_normal:
+        # Renormalize tangent XY vector
+        nx = (out[:, :, 0].astype(np.float32) / 127.5) - 1.0
+        ny = (out[:, :, 1].astype(np.float32) / 127.5) - 1.0
+        l2 = nx * nx + ny * ny
+        over = l2 > 0.99
+        if np.any(over):
+            inv = 0.99 / np.sqrt(l2[over] + 1e-6)
+            nx[over] *= inv
+            ny[over] *= inv
+            out[:, :, 0] = np.clip((nx + 1.0) * 127.5, 0, 255).astype(np.uint8)
+            out[:, :, 1] = np.clip((ny + 1.0) * 127.5, 0, 255).astype(np.uint8)
+    return out
+
+
+def synthesize_normal_ao_height(albedo: np.ndarray, strength: float = 2.2) -> np.ndarray:
+    rgb = albedo[:, :, :3].astype(np.float32) / 255.0
+    luma = 0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2]
+    # Seamless wrap padding for Sobel derivatives
+    p = np.pad(luma, 1, mode="wrap")
+    gx = (p[:-2, 2:] + 2.0 * p[1:-1, 2:] + p[2:, 2:]) - (p[:-2, :-2] + 2.0 * p[1:-1, :-2] + p[2:, :-2])
+    gy = (p[2:, :-2] + 2.0 * p[2:, 1:-1] + p[2:, 2:]) - (p[:-2, :-2] + 2.0 * p[:-2, 1:-1] + p[:-2, 2:])
+    nx = -gx * strength
+    ny = gy * strength  # OpenGL tangent Y+ up
+    nz = np.ones_like(nx)
+    inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz + 1e-6)
+    nx *= inv_len
+    ny *= inv_len
+    # Local cavity AO from luminance relative to neighborhood mean
+    mean4 = 0.25 * (p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:])
+    ao = np.clip(0.86 + (luma - mean4) * 1.4, 0.35, 1.0)
+    out = np.empty_like(albedo)
+    out[:, :, 0] = np.clip((nx * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
+    out[:, :, 1] = np.clip((ny * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
+    out[:, :, 2] = np.clip(ao * 255.0, 0, 255).astype(np.uint8)
+    out[:, :, 3] = np.clip(luma * 255.0, 0, 255).astype(np.uint8)
+    return out
+
+
+def default_spec_for_material(albedo: np.ndarray, mat: str) -> np.ndarray:
+    h, w, _ = albedo.shape
+    out = np.zeros((h, w, 4), dtype=np.uint8)
+    # Channels: R=smoothness(0..255), G=F0/metal(0..255), B=porosity/SSS, A=emissive_norm(0=none, 255=max)
+    defaults = {
+        "matte":      (35,  10,  20,   0),
+        "dirt":       (28,  10,  40,   0),
+        "sand":       (45,  12,  30,   0),
+        "bark":       (40,  10,  15,   0),
+        "wood":       (65,  12,  10,   0),
+        "stone":      (58,  14,  20,   0),
+        "polished":   (175, 22,   0,   0),
+        "cloth":      (20,  10,  50,   0),
+        "snow":       (110, 14, 140,   0),
+        "ice":        (235, 20,  80,   0),
+        "glass":      (245, 25,   0,   0),
+        "water":      (248, 18,   0,   0),
+        "foliage":    (48,  10, 165,   0),
+        "metal":      (200, 232,  0,   0),
+        "metal_gold": (215, 240,  0,   0),
+        "gem":        (230, 110,  0,   0),
+        "ore_iron":   (70,  18,  15,   0),
+        "ore_gold":   (85,  22,  15,   0),
+        "ore_gem":    (95,  30,  15,   0),
+        "emissive":   (90,  16,   0, 210),
+        "lava":       (120, 14,   0, 245),
+    }
+    r, g, b, a = defaults.get(mat, (45, 10, 20, 0))
+    out[:, :, 0] = r
+    out[:, :, 1] = g
+    out[:, :, 2] = b
+    out[:, :, 3] = a
+    # Subtle micro-variation from albedo luminance for dielectric materials
+    rgb = albedo[:, :, :3].astype(np.float32) / 255.0
+    luma = 0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2]
+    if mat in ("stone", "polished", "wood", "bark", "dirt", "sand"):
+        out[:, :, 0] = np.clip(r + (luma - 0.5) * 40.0, 8, 245).astype(np.uint8)
+    elif mat in ("ore_iron", "ore_gold", "ore_gem"):
+        sat = np.max(rgb, axis=2) - np.min(rgb, axis=2)
+        shiny = (sat > 0.16) | (luma > 0.62)
+        out[shiny, 0] = 210
+        out[shiny, 1] = 235 if mat != "ore_gem" else 90
+        if mat == "ore_gem":
+            out[shiny, 3] = 55
+    elif mat == "emissive":
+        out[:, :, 3] = np.clip((luma ** 1.15) * 255.0, 0, 255).astype(np.uint8)
+    elif mat == "lava":
+        out[:, :, 3] = np.clip((0.55 + luma * 0.65) * 255.0, 110, 255).astype(np.uint8)
+    return out
+
+
+def normalize_labpbr_spec(spec: np.ndarray, mat: str) -> np.ndarray:
+    """Convert LabPBR 1.3 emissive alpha (255 = NO emission, 0..254 = emissive) to 0..255 linear emissive."""
+    out = spec.copy()
+    raw_a = out[:, :, 3]
+    em = np.where(raw_a >= 255, 0, raw_a).astype(np.uint8)
+    if mat in ("lava", "emissive") and np.max(em) < 40:
+        em[:] = 210 if mat == "emissive" else 245
+    out[:, :, 3] = em
+    return out
+
+
+def find_texture(packs: list[ZipPackIndex], candidates: list[str]):
+    for pi, pack in enumerate(packs):
+        for cand in candidates:
+            if cand in pack.by_stem:
+                return pi, pack, cand, pack.by_stem[cand]
+    return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--packs", nargs="+", required=True, help="Prioritized pack zip/jar paths (highest priority first)")
+    parser.add_argument("--res", type=int, default=128, choices=[32, 64, 128, 256, 512])
+    parser.add_argument("--out", required=True, help="Output .ss2pack path")
+    parser.add_argument("--report", default="", help="Optional JSON report path")
+    args = parser.parse_args()
+
+    packs = [ZipPackIndex(p, os.path.basename(p)) for p in args.packs]
+    res = args.res
+
+    # Cache compiled unique layers keyed by (pack_idx, stem, overlay_stem, flags_mask, mat)
+    layer_cache: dict[tuple, int] = {}
+    layers_albedo: list[np.ndarray] = []
+    layers_normal: list[np.ndarray] = []
+    layers_spec: list[np.ndarray] = []
+
+    table = [(0xFFFF, 0)] * (4096 * 6)
+    hit_by_pack = [0] * len(packs)
+    normals_native = 0
+    normals_synth = 0
+    specs_native = 0
+    specs_synth = 0
+    unmapped = 0
+
+    unique_hits_by_pack = [0] * len(packs)
+
+    def get_or_add_layer(fs: FaceSpec) -> tuple[int, int]:
+        nonlocal normals_native, normals_synth, specs_native, specs_synth, unmapped
+        found = find_texture(packs, fs.candidates)
+        if found is None:
+            unmapped += 1
+            return 0, fs.flags
+        pi, pack, stem, member = found
+        hit_by_pack[pi] += 1
+        ov_key = None
+        ov_found = None
+        if fs.overlay_candidates:
+            ov_found = find_texture(packs, fs.overlay_candidates)
+            if ov_found is not None:
+                ov_key = (ov_found[0], ov_found[2])
+        key = (pi, stem, ov_key, fs.flags & (TEX_FLAG_GRASS_SIDE_OVERLAY | TEX_FLAG_CUTOUT), fs.material)
+        if key in layer_cache:
+            return layer_cache[key], fs.flags
+
+        unique_hits_by_pack[pi] += 1
+        albedo = resize_rgba(pack.read_rgba(member, crop_square=True), res, is_normal=False)
+        flags = fs.flags
+
+        # Grass side overlay handling: if overlay exists and texture isn't already baked green, store mask in alpha
+        if (flags & TEX_FLAG_GRASS_SIDE_OVERLAY) != 0:
+            top_strip = albedo[: max(1, res // 3), :, :3].astype(np.float32)
+            already_green = float(np.mean(top_strip[:, :, 1] - top_strip[:, :, 0])) > 14.0
+            if ov_found is not None and not already_green:
+                ov_rgba = resize_rgba(ov_found[1].read_rgba(ov_found[3], crop_square=True), res, is_normal=False)
+                # Keep gray brightness in green? Simpler: encode grass mask in albedo.a (255 = biome grass, 0 = dirt)
+                albedo[:, :, 3] = ov_rgba[:, :, 3]
+            else:
+                # Disable biome tint overlay on pre-colored grass side
+                flags &= ~TEX_FLAG_GRASS_SIDE_OVERLAY
+                albedo[:, :, 3] = 255
+        elif (flags & TEX_FLAG_CUTOUT) == 0 and (flags & TEX_FLAG_TRANSLUCENT) == 0:
+            albedo[:, :, 3] = 255
+
+        # Normal map (_n.png)
+        if stem in pack.normals:
+            nrm = resize_rgba(pack.read_rgba(pack.normals[stem], crop_square=True), res, is_normal=True)
+            normals_native += 1
+        else:
+            strength = 1.6 if fs.material in ("wood", "cloth", "snow") else (2.4 if fs.material in ("stone", "cobble", "bark", "dirt") else 1.2)
+            nrm = synthesize_normal_ao_height(albedo, strength=strength)
+            normals_synth += 1
+
+        # Specular map (_s.png)
+        if stem in pack.specs:
+            spc = resize_rgba(pack.read_rgba(pack.specs[stem], crop_square=True), res, is_normal=False)
+            spc = normalize_labpbr_spec(spc, fs.material)
+            specs_native += 1
+        else:
+            spc = default_spec_for_material(albedo, fs.material)
+            specs_synth += 1
+
+        layer_idx = len(layers_albedo)
+        if layer_idx >= 1024:
+            return layer_cache.get(key, 0), flags
+        layers_albedo.append(albedo)
+        layers_normal.append(nrm)
+        layers_spec.append(spc)
+        layer_cache[key] = layer_idx
+        return layer_idx, flags
+
+    # Populate all 1.8.9 block states (id 0..255, meta 0..15)
+    for bid in range(256):
+        for meta in range(16):
+            state = (bid << 4) | meta
+            specs = block_face_specs(bid, meta)
+            if not specs:
+                continue
+            for f in range(6):
+                lid, fl = get_or_add_layer(specs[f])
+                table[state * 6 + f] = (lid, fl)
+
+    layer_count = len(layers_albedo)
+    os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+    tmp = args.out + ".tmp"
+    with open(tmp, "wb") as fp:
+        fp.write(struct.pack("<4sIII", MAGIC, VERSION, res, layer_count))
+        for lid, fl in table:
+            fp.write(struct.pack("<HH", lid, fl))
+        for i in range(layer_count):
+            fp.write(layers_albedo[i].tobytes())
+            fp.write(layers_normal[i].tobytes())
+            fp.write(layers_spec[i].tobytes())
+    os.replace(tmp, args.out)
+
+    fsize_mb = os.path.getsize(args.out) / 1048576.0
+    summary = {
+        "out": args.out,
+        "res": res,
+        "layers": layer_count,
+        "size_mb": round(fsize_mb, 2),
+        "primary_unique": unique_hits_by_pack[0],
+        "gap_fill_unique": sum(unique_hits_by_pack[1:-1]) if len(packs) > 2 else 0,
+        "vanilla_unique": unique_hits_by_pack[-1] if len(packs) > 1 else 0,
+        "normals_native": normals_native,
+        "normals_synth": normals_synth,
+        "specs_native": specs_native,
+        "specs_synth": specs_synth,
+        "unmapped_faces": unmapped,
+        "packs": [{"label": p.label, "unique_layers": unique_hits_by_pack[i], "face_hits": hit_by_pack[i]} for i, p in enumerate(packs)],
+    }
+    print(json.dumps(summary, indent=2))
+    if args.report:
+        with open(args.report, "w") as rf:
+            json.dump(summary, rf, indent=2)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

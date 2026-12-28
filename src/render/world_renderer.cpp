@@ -646,7 +646,7 @@ void WorldRenderer::wait_next_frame_slot(void (*on_wait_slice)(void*), void* ctx
 
 RenderFrameMetrics WorldRenderer::begin_world_pass(
     const Vec3& eye, const Mat4& view_proj, bool occlusion_culling,
-    uint64_t* out_t_start, float max_render_dist_blocks) {
+    uint64_t* out_t_start, float max_render_dist_blocks, uint32_t target_fbo) {
     const uint64_t t_start = now_ns();
     if (out_t_start) *out_t_start = t_start;
     RenderFrameMetrics out{};
@@ -675,6 +675,9 @@ RenderFrameMetrics WorldRenderer::begin_world_pass(
     if (fbo_ != 0) {
         gl::glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
         gl::glViewport(0, 0, static_cast<GLsizei>(fbo_w_), static_cast<GLsizei>(fbo_h_));
+    } else {
+        gl::glBindFramebuffer(GL_FRAMEBUFFER, target_fbo);
+        gl::glViewport(0, 0, static_cast<GLsizei>(win_w_), static_cast<GLsizei>(win_h_));
     }
     gl::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -1065,12 +1068,13 @@ RenderFrameMetrics WorldRenderer::begin_world_pass(
     return out;
 }
 
-bool WorldRenderer::end_world_pass(RenderFrameMetrics& metrics, uint64_t t_start, bool keep_2d_state) {
+bool WorldRenderer::end_world_pass(RenderFrameMetrics& metrics, uint64_t t_start,
+                                   bool keep_2d_state, uint32_t target_fbo) {
     bool left_2d_state = false;
     if (fbo_ != 0 && color_tex_ != 0 && blit_program_ != 0) {
         const GLenum depth_att = GL_DEPTH_ATTACHMENT;
         gl::glInvalidateNamedFramebufferData(fbo_, 1, &depth_att);
-        gl::glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        gl::glBindFramebuffer(GL_FRAMEBUFFER, target_fbo);
         gl::glViewport(0, 0, static_cast<GLsizei>(win_w_), static_cast<GLsizei>(win_h_));
         gl::glDisable(GL_DEPTH_TEST);
         gl::glDisable(GL_CULL_FACE);
@@ -1087,7 +1091,7 @@ bool WorldRenderer::end_world_pass(RenderFrameMetrics& metrics, uint64_t t_start
             gl::glEnable(GL_CULL_FACE);
             gl::glEnable(GL_DEPTH_TEST);
         }
-    } else {
+    } else if (target_fbo == 0u) {
         const GLenum def_depth = GL_DEPTH;
         gl::glInvalidateNamedFramebufferData(0, 1, &def_depth);
     }

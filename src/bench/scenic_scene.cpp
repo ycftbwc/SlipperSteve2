@@ -1,0 +1,604 @@
+#include "bench/scenic_scene.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <queue>
+
+namespace ss {
+
+namespace {
+
+inline uint16_t blk(int id, int meta = 0) {
+    return static_cast<uint16_t>(((id & 0xFF) << 4) | (meta & 0xF));
+}
+
+inline uint32_t hash2i(int x, int z) {
+    uint32_t h = static_cast<uint32_t>(x) * 374761393u ^ static_cast<uint32_t>(z) * 668265263u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    return h ^ (h >> 16u);
+}
+
+inline float smooth_noise(float x, float z) {
+    return std::sin(x * 0.055f) * std::cos(z * 0.048f) * 4.2f +
+           std::sin((x + z) * 0.028f) * 3.1f +
+           std::cos(x * 0.11f - z * 0.09f) * 1.4f;
+}
+
+inline uint8_t light_emission(uint16_t st) {
+    const int id = st >> 4;
+    switch (id) {
+        case 10: case 11: case 89: case 91: case 124: case 169: return 15;
+        case 50: return 14;
+        case 62: return 13;
+        case 74: return 9;
+        case 76: return 7;
+        default: return 0;
+    }
+}
+
+inline bool is_light_opaque(uint16_t st) {
+    const int id = st >> 4;
+    switch (id) {
+        case 0: case 6: case 20: case 30: case 31: case 32: case 37: case 38:
+        case 39: case 40: case 44: case 50: case 51: case 53: case 59: case 65:
+        case 67: case 75: case 76: case 78: case 83: case 85: case 95: case 101:
+        case 102: case 106: case 107: case 108: case 109: case 111: case 126:
+        case 134: case 135: case 136: case 139: case 160: case 171: case 175:
+            return false;
+        default:
+            return true;
+    }
+}
+
+inline uint8_t light_atten(uint16_t st) {
+    const int id = st >> 4;
+    if (id == 8 || id == 9 || id == 79) return 2;
+    if (id == 18 || id == 161) return 1;
+    if (is_light_opaque(st)) return 15;
+    return 0;
+}
+
+void place_oak_tree(ChunkWorld& w, int wx, int wy, int wz, int height, bool birch) {
+    const uint16_t log_st = birch ? blk(17, 2) : blk(17, 0);
+    const uint16_t leaf_st = birch ? blk(18, 2) : blk(18, 0);
+    for (int y = 0; y < height; ++y) {
+        w.set_block_state(wx, wy + y, wz, log_st);
+    }
+    const int top = wy + height - 1;
+    for (int dy = -2; dy <= 1; ++dy) {
+        const int r = (dy == 1) ? 1 : ((dy == 0) ? 2 : 2);
+        for (int dx = -r; dx <= r; ++dx) {
+            for (int dz = -r; dz <= r; ++dz) {
+                if (std::abs(dx) == r && std::abs(dz) == r && (dy == 1 || (hash2i(wx + dx, wz + dz) & 1u) != 0u)) {
+                    continue;
+                }
+                if (dx == 0 && dz == 0 && dy < 0) continue;
+                const int ly = top + dy;
+                if (w.get_block_state(wx + dx, ly, wz + dz) == 0u) {
+                    w.set_block_state(wx + dx, ly, wz + dz, leaf_st);
+                }
+            }
+        }
+    }
+}
+
+void place_spruce_tree(ChunkWorld& w, int wx, int wy, int wz, int height) {
+    for (int y = 0; y < height; ++y) {
+        w.set_block_state(wx, wy + y, wz, blk(17, 1));
+    }
+    for (int dy = 2; dy <= height; ++dy) {
+        const int r = (dy == height) ? 0 : ((dy % 2 == 0) ? 2 : 1);
+        for (int dx = -r; dx <= r; ++dx) {
+            for (int dz = -r; dz <= r; ++dz) {
+                if (r == 2 && std::abs(dx) == 2 && std::abs(dz) == 2) continue;
+                if (dx == 0 && dz == 0 && dy < height) continue;
+                if (w.get_block_state(wx + dx, wy + dy, wz + dz) == 0u) {
+                    w.set_block_state(wx + dx, wy + dy, wz + dz, blk(18, 1));
+                }
+            }
+        }
+    }
+    w.set_block_state(wx, wy + height + 1, wz, blk(18, 1));
+}
+
+void build_cottage(ChunkWorld& w, int x0, int y0, int z0) {
+    // 11x9 cobblestone foundation + oak plank floor
+    for (int x = x0; x <= x0 + 10; ++x) {
+        for (int z = z0; z <= z0 + 8; ++z) {
+            for (int y = y0 - 4; y <= y0; ++y) {
+                const bool edge = (x == x0 || x == x0 + 10 || z == z0 || z == z0 + 8);
+                if (y == y0) {
+                    const bool moss = ((hash2i(x, z) & 7u) == 0u);
+                    w.set_block_state(x, y, z, edge ? (moss ? blk(48) : blk(4)) : blk(5, 0));
+                } else {
+                    w.set_block_state(x, y, z, blk(4));
+                }
+            }
+            for (int y = y0 + 1; y <= y0 + 9; ++y) {
+                w.set_block_state(x, y, z, 0u);
+            }
+        }
+    }
+
+    // Walls (height 4 above foundation)
+    for (int y = y0 + 1; y <= y0 + 4; ++y) {
+        for (int x = x0; x <= x0 + 10; ++x) {
+            for (int z = z0; z <= z0 + 8; ++z) {
+                const bool on_x = (x == x0 || x == x0 + 10);
+                const bool on_z = (z == z0 || z == z0 + 8);
+                if (!on_x && !on_z) continue;
+                if (on_x && on_z) {
+                    w.set_block_state(x, y, z, blk(17, 0));  // oak log corner pillar
+                } else if (y == y0 + 1) {
+                    w.set_block_state(x, y, z, ((hash2i(x, z) % 5u) == 0u) ? blk(48) : blk(4));
+                } else {
+                    w.set_block_state(x, y, z, blk(5, 0));  // oak planks
+                }
+            }
+        }
+    }
+
+    // Glass windows (front/back/sides)
+    for (int dy : {2, 3}) {
+        w.set_block_state(x0 + 2, y0 + dy, z0, blk(20));
+        w.set_block_state(x0 + 3, y0 + dy, z0, blk(20));
+        w.set_block_state(x0 + 7, y0 + dy, z0, blk(20));
+        w.set_block_state(x0 + 8, y0 + dy, z0, blk(20));
+
+        w.set_block_state(x0 + 3, y0 + dy, z0 + 8, blk(20));
+        w.set_block_state(x0 + 7, y0 + dy, z0 + 8, blk(20));
+
+        w.set_block_state(x0, y0 + dy, z0 + 3, blk(20));
+        w.set_block_state(x0, y0 + dy, z0 + 4, blk(20));
+        w.set_block_state(x0, y0 + dy, z0 + 5, blk(20));
+        w.set_block_state(x0 + 10, y0 + dy, z0 + 3, blk(20));
+        w.set_block_state(x0 + 10, y0 + dy, z0 + 4, blk(20));
+        w.set_block_state(x0 + 10, y0 + dy, z0 + 5, blk(20));
+    }
+
+    // Open doorway facing -Z (toward overview camera)
+    w.set_block_state(x0 + 5, y0 + 1, z0, 0u);
+    w.set_block_state(x0 + 5, y0 + 2, z0, 0u);
+    w.set_block_state(x0 + 4, y0 + 2, z0 - 1, blk(50, 4));
+    w.set_block_state(x0 + 6, y0 + 2, z0 - 1, blk(50, 4));
+
+    // Porch deck & oak fence railings in front (-Z)
+    for (int x = x0; x <= x0 + 10; ++x) {
+        w.set_block_state(x, y0, z0 - 1, blk(5, 1));
+        w.set_block_state(x, y0, z0 - 2, blk(5, 1));
+        w.set_block_state(x, y0 - 1, z0 - 1, blk(4));
+        w.set_block_state(x, y0 - 1, z0 - 2, blk(4));
+        if (x != x0 + 5 && x != x0 + 4 && x != x0 + 6) {
+            w.set_block_state(x, y0 + 1, z0 - 2, blk(85));
+        }
+    }
+    w.set_block_state(x0, y0 + 2, z0 - 2, blk(85));
+    w.set_block_state(x0, y0 + 3, z0 - 2, blk(50, 5));
+    w.set_block_state(x0 + 10, y0 + 2, z0 - 2, blk(85));
+    w.set_block_state(x0 + 10, y0 + 3, z0 - 2, blk(50, 5));
+    w.set_block_state(x0 + 5, y0, z0 - 3, blk(44, 3));  // cobble step down
+
+    // Pitched oak stair roof (ridge along X axis)
+    for (int step = 0; step <= 4; ++step) {
+        const int ry = y0 + 4 + step;
+        for (int x = x0 - 1; x <= x0 + 11; ++x) {
+            w.set_block_state(x, ry, z0 - 1 + step, blk(53, 2));  // facing +Z
+            w.set_block_state(x, ry, z0 + 9 - step, blk(53, 3));  // facing -Z
+        }
+        // Fill gable walls
+        if (step >= 1) {
+            for (int z = z0 + step; z <= z0 + 8 - step; ++z) {
+                w.set_block_state(x0, ry, z, blk(5, 0));
+                w.set_block_state(x0 + 10, ry, z, blk(5, 0));
+            }
+        }
+    }
+    for (int x = x0 - 1; x <= x0 + 11; ++x) {
+        w.set_block_state(x, y0 + 9, z0 + 4, blk(126, 1));  // spruce slab ridge cap
+    }
+
+    // Brick chimney & interior glowing hearth
+    for (int y = y0 + 1; y <= y0 + 11; ++y) {
+        w.set_block_state(x0 + 9, y, z0 + 6, blk(45));
+    }
+    w.set_block_state(x0 + 8, y0 + 1, z0 + 6, blk(62));  // lit furnace
+    w.set_block_state(x0 + 5, y0 + 1, z0 + 7, blk(58));  // crafting table
+    w.set_block_state(x0 + 6, y0 + 1, z0 + 7, blk(47));  // bookshelf
+    w.set_block_state(x0 + 7, y0 + 1, z0 + 7, blk(47));
+    w.set_block_state(x0 + 5, y0 + 4, z0 + 4, blk(89));  // warm glowstone chandelier
+
+    // Garden cobblestone path leading toward pier
+    for (int i = 0; i < 16; ++i) {
+        const int px = x0 + 5 + static_cast<int>(std::sin(i * 0.4f) * 2.0f);
+        const int pz = z0 - 4 - i;
+        w.set_block_state(px, y0, pz, (i & 3) == 0 ? blk(48) : blk(13));
+        w.set_block_state(px + 1, y0, pz, (i & 2) == 0 ? blk(4) : blk(13));
+    }
+
+    // Small fenced wheat farm beside cottage
+    for (int fx = x0 + 13; fx <= x0 + 19; ++fx) {
+        for (int fz = z0 + 1; fz <= z0 + 7; ++fz) {
+            w.set_block_state(fx, y0, fz, (fx == x0 + 16 && fz == z0 + 4) ? blk(9) : blk(60, 7));
+            if (!(fx == x0 + 16 && fz == z0 + 4)) {
+                w.set_block_state(fx, y0 + 1, fz, blk(59, 5 + (hash2i(fx, fz) & 2u)));
+            }
+            const bool border = (fx == x0 + 13 || fx == x0 + 19 || fz == z0 + 1 || fz == z0 + 7);
+            if (border) {
+                w.set_block_state(fx, y0 + 1, fz, blk(85));
+            }
+        }
+    }
+    w.set_block_state(x0 + 13, y0 + 2, z0 + 1, blk(50, 5));
+    w.set_block_state(x0 + 19, y0 + 2, z0 + 7, blk(50, 5));
+}
+
+void propagate_lighting(ChunkWorld& w, int min_x, int max_x, int min_z, int max_z, int min_y, int max_y) {
+    struct Node { int16_t x, y, z; uint8_t l; };
+    std::queue<Node> sky_q;
+    std::queue<Node> blk_q;
+
+    // 1. Initialize sky light from top down
+    for (int x = min_x; x <= max_x; ++x) {
+        for (int z = min_z; z <= max_z; ++z) {
+            uint8_t sky = 15;
+            for (int y = max_y; y >= min_y; --y) {
+                const uint16_t st = w.get_block_state(x, y, z);
+                const uint8_t att = light_atten(st);
+                if (att >= 15) {
+                    sky = 0;
+                    w.set_sky_light(x, y, z, 0);
+                } else {
+                    sky = (sky > att) ? static_cast<uint8_t>(sky - att) : 0;
+                    w.set_sky_light(x, y, z, sky);
+                    if (sky > 1 && att < 15) {
+                        sky_q.push({static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(z), sky});
+                    }
+                }
+                const uint8_t em = light_emission(st);
+                if (em > 0) {
+                    w.set_block_light(x, y, z, em);
+                    blk_q.push({static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(z), em});
+                }
+            }
+        }
+    }
+
+    static constexpr int kDx[6] = {1, -1, 0, 0, 0, 0};
+    static constexpr int kDy[6] = {0, 0, 1, -1, 0, 0};
+    static constexpr int kDz[6] = {0, 0, 0, 0, 1, -1};
+
+    // 2. Flood-fill sky light into caves/under canopies
+    while (!sky_q.empty()) {
+        const Node n = sky_q.front();
+        sky_q.pop();
+        if (n.l <= 1) continue;
+        for (int d = 0; d < 6; ++d) {
+            const int nx = n.x + kDx[d];
+            const int ny = n.y + kDy[d];
+            const int nz = n.z + kDz[d];
+            if (nx < min_x || nx > max_x || nz < min_z || nz > max_z || ny < min_y || ny > max_y) continue;
+            const uint8_t att = light_atten(w.get_block_state(nx, ny, nz));
+            if (att >= 15) continue;
+            const int drop = 1 + static_cast<int>(att);
+            const int nl = static_cast<int>(n.l) - drop;
+            if (nl > static_cast<int>(w.get_sky_light(nx, ny, nz))) {
+                w.set_sky_light(nx, ny, nz, static_cast<uint8_t>(nl));
+                sky_q.push({static_cast<int16_t>(nx), static_cast<int16_t>(ny), static_cast<int16_t>(nz), static_cast<uint8_t>(nl)});
+            }
+        }
+    }
+
+    // 3. Flood-fill block light from torches/lava/glowstone/furnaces/ores
+    while (!blk_q.empty()) {
+        const Node n = blk_q.front();
+        blk_q.pop();
+        if (n.l <= 1) continue;
+        for (int d = 0; d < 6; ++d) {
+            const int nx = n.x + kDx[d];
+            const int ny = n.y + kDy[d];
+            const int nz = n.z + kDz[d];
+            if (nx < min_x || nx > max_x || nz < min_z || nz > max_z || ny < min_y || ny > max_y) continue;
+            const uint8_t att = light_atten(w.get_block_state(nx, ny, nz));
+            if (att >= 15) continue;
+            const int nl = static_cast<int>(n.l) - 1 - static_cast<int>(att);
+            if (nl > static_cast<int>(w.get_block_light(nx, ny, nz))) {
+                w.set_block_light(nx, ny, nz, static_cast<uint8_t>(nl));
+                blk_q.push({static_cast<int16_t>(nx), static_cast<int16_t>(ny), static_cast<int16_t>(nz), static_cast<uint8_t>(nl)});
+            }
+        }
+    }
+}
+
+}  // namespace
+
+void build_scenic_showcase_world(ChunkWorld& world) {
+    world.clear();
+    constexpr int kMinC = -6;
+    constexpr int kMaxC = 5;  // 12x12 = 144 chunks (~192x192 blocks, gorgeous horizon + fast rebuild!)
+    const int min_x = kMinC * 16;
+    const int max_x = (kMaxC + 1) * 16 - 1;
+    const int min_z = kMinC * 16;
+    const int max_z = (kMaxC + 1) * 16 - 1;
+
+    // Pre-allocate chunks
+    for (int cx = kMinC; cx <= kMaxC; ++cx) {
+        for (int cz = kMinC; cz <= kMaxC; ++cz) {
+            world.ensure_chunk(cx, cz);
+        }
+    }
+
+    constexpr int kWaterY = 62;
+
+    // 1. Base terrain, cliffside, river & biomes
+    for (int wx = min_x; wx <= max_x; ++wx) {
+        for (int wz = min_z; wz <= max_z; ++wz) {
+            const float fx = static_cast<float>(wx);
+            const float fz = static_cast<float>(wz);
+
+            // Biome assignment
+            uint8_t biome = 1;  // Plains
+            if (wx > 22 && wz > 12) biome = 5;        // Taiga
+            else if (wx < -10 && wz < -18) biome = 27; // Birch Forest
+            else if (wz > 20) biome = 4;               // Forest
+
+            float h = 65.0f + smooth_noise(fx, fz);
+
+            // Flatten cozy village courtyard around (-2, -4)
+            const float vd = std::hypot(fx - 1.0f, fz + 2.0f);
+            if (vd < 22.0f) {
+                const float t = std::clamp((vd - 10.0f) / 12.0f, 0.0f, 1.0f);
+                const float st = t * t * (3.0f - 2.0f * t);
+                h = 64.0f * (1.0f - st) + h * st;
+            }
+
+            // Dramatic rocky cliff in (-X, +Z) quadrant for waterfall & cave!
+            if (wx < -6 && wz > 4) {
+                const float cx_t = std::clamp((-fx - 6.0f) / 14.0f, 0.0f, 1.0f);
+                const float cz_t = std::clamp((fz - 4.0f) / 14.0f, 0.0f, 1.0f);
+                const float cliff = cx_t * cz_t;
+                h += cliff * cliff * (19.0f + std::sin(fx * 0.17f + fz * 0.13f) * 3.0f);
+            }
+
+            // Winding river + clear lake basin on +X/+Z side
+            const float river_center_x = 18.0f + std::sin(fz * 0.065f) * 9.0f;
+            const float rd = std::fabs(fx - river_center_x);
+            const float lake_d = std::hypot(fx - 20.0f, fz - 14.0f);
+            const float water_dist = std::min(rd, lake_d * 0.72f);
+            if (water_dist < 8.5f) {
+                const float wt = water_dist / 8.5f;
+                const float carve = (1.0f - wt * wt) * 7.5f;
+                h = std::min(h, 64.5f - carve);
+                if (water_dist < 5.0f) biome = 7;  // River
+            }
+
+            const int top_y = std::clamp(static_cast<int>(std::floor(h)), 55, 92);
+            world.set_biome(wx, wz, biome);
+
+            for (int y = 48; y <= top_y; ++y) {
+                uint16_t st = blk(1);  // stone
+                if (y == 48) {
+                    st = blk(7);       // bedrock
+                } else if (y == top_y) {
+                    if (top_y <= kWaterY + 1) {
+                        st = ((hash2i(wx, wz) & 3u) == 0u) ? blk(13) : blk(12);  // gravel/sand bank
+                    } else if (top_y >= 76) {
+                        const uint32_t rh = hash2i(wx, wz) & 7u;
+                        st = (rh == 0) ? blk(1, 5) : ((rh == 1) ? blk(4) : blk(1));  // rocky cliff
+                    } else {
+                        st = (biome == 5 && (hash2i(wx, wz) & 3u) == 0u) ? blk(3, 2) : blk(2);  // podzol / grass
+                    }
+                } else if (y >= top_y - 3) {
+                    st = (top_y <= kWaterY + 1) ? blk(12) : blk(3);
+                } else if (y >= 50 && y <= 80 && top_y >= 72) {
+                    const uint32_t oh = hash2i(wx * 3 + y, wz * 5 - y) & 63u;
+                    if (oh == 0) st = blk(16);       // coal ore
+                    else if (oh == 1) st = blk(15);  // iron ore
+                    else if (oh == 2) st = blk(1, 1);// granite patch
+                    else if (oh == 3) st = blk(1, 3);// diorite patch
+                }
+                world.set_block_state(wx, y, wz, st);
+            }
+
+            if (top_y < kWaterY) {
+                for (int y = top_y + 1; y <= kWaterY; ++y) {
+                    world.set_block_state(wx, y, wz, blk(9));  // still water
+                }
+            }
+        }
+    }
+
+    // 2. Village Cottage & Wheat Farm
+    build_cottage(world, -9, 64, -7);
+
+    // 3. Wooden Lake Dock / Pier with lantern posts
+    for (int x = 10; x <= 20; ++x) {
+        for (int z = 8; z <= 10; ++z) {
+            world.set_block_state(x, 63, z, blk(5, 1));
+            if (x % 4 == 0 && (z == 8 || z == 10)) {
+                for (int y = 57; y <= 63; ++y) world.set_block_state(x, y, z, blk(17, 1));
+            }
+        }
+    }
+    world.set_block_state(20, 64, 8, blk(85));
+    world.set_block_state(20, 65, 8, blk(85));
+    world.set_block_state(20, 66, 8, blk(89));  // pier glowstone lamp
+    world.set_block_state(20, 64, 10, blk(85));
+    world.set_block_state(20, 65, 10, blk(50, 5));
+
+    // 4. Dramatic Waterfall pouring down the rocky cliff into the lake!
+    for (int z = 14; z <= 17; ++z) {
+        for (int x = -18; x <= -11; ++x) {
+            world.set_block_state(x, 78, z, blk(9));
+        }
+    }
+    for (int y = 62; y <= 78; ++y) {
+        for (int z = 14; z <= 16; ++z) {
+            world.set_block_state(-10 + (y < 68 ? 1 : 0), y, z, blk(8));
+        }
+    }
+    // Splash basin feeding into river
+    for (int x = -12; x <= 14; ++x) {
+        for (int z = 13; z <= 18; ++z) {
+            world.set_block_state(x, 62, z, blk(9));
+            world.set_block_state(x, 61, z, blk(9));
+            world.set_block_state(x, 60, z, blk(13));
+            for (int y = 63; y <= 66; ++y) {
+                if (x >= -7 && x <= 10) world.set_block_state(x, y, z, 0u);
+            }
+        }
+    }
+
+    // 5. Recessed Cliff Cave with Exposed Ores, Torches & Lava Pool!
+    for (int x = -28; x <= -11; ++x) {
+        for (int z = 20; z <= 32; ++z) {
+            const float dx = static_cast<float>(x + 19);
+            const float dz = static_cast<float>(z - 26);
+            for (int y = 63; y <= 72; ++y) {
+                const float dy = static_cast<float>(y - 66);
+                const float ell = (dx * dx) / 81.0f + (dz * dz) / 36.0f + (dy * dy) / 22.0f;
+                if (ell < 1.0f || (x >= -15 && z >= 23 && z <= 29 && y >= 64 && y <= 69)) {
+                    world.set_block_state(x, y, z, 0u);
+                } else if (ell < 1.35f) {
+                    const uint32_t h = hash2i(x * 7 + y, z * 11 - y) % 19u;
+                    uint16_t ore = blk(1);
+                    if (h == 0) ore = blk(56);       // diamond ore!
+                    else if (h == 1) ore = blk(14);  // gold ore
+                    else if (h == 2) ore = blk(15);  // iron ore
+                    else if (h == 3) ore = blk(74);  // glowing redstone ore!
+                    else if (h == 4) ore = blk(21);  // lapis ore
+                    else if (h == 5) ore = blk(16);  // coal ore
+                    else if (h == 6) ore = blk(129); // emerald ore
+                    else if (h == 7) ore = blk(4);
+                    world.set_block_state(x, y, z, ore);
+                }
+            }
+        }
+    }
+    // Cave lava pool & warm wall torches
+    for (int x = -25; x <= -19; ++x) {
+        for (int z = 24; z <= 28; ++z) {
+            world.set_block_state(x, 63, z, blk(11));  // lava
+            world.set_block_state(x, 62, z, blk(49));  // obsidian rim
+        }
+    }
+    world.set_block_state(-13, 66, 22, blk(50, 5));
+    world.set_block_state(-13, 66, 30, blk(50, 5));
+    world.set_block_state(-18, 66, 21, blk(50, 5));
+    world.set_block_state(-18, 66, 31, blk(50, 5));
+    world.set_block_state(-24, 67, 26, blk(89));  // glowstone vein
+
+    // 6. Trees, Tall Grass, Flowers, Sugar Cane, Lily Pads
+    for (int wx = min_x + 4; wx <= max_x - 4; ++wx) {
+        for (int wz = min_z + 4; wz <= max_z - 4; ++wz) {
+            // Keep village courtyard, cottage, dock, waterfall & cave entrance clear
+            if (wx >= -14 && wx <= 14 && wz >= -12 && wz <= 14) continue;
+            if (wx >= -18 && wx <= 10 && wz >= 12 && wz <= 30) continue;
+
+            int top_y = 95;
+            while (top_y > 50 && world.get_block_state(wx, top_y, wz) == 0u) --top_y;
+            const uint16_t surf = world.get_block_state(wx, top_y, wz);
+            const uint32_t h = hash2i(wx, wz);
+
+            if (surf == blk(9) && top_y == kWaterY && (h % 47u) == 0u) {
+                world.set_block_state(wx, kWaterY + 1, wz, blk(111));  // lily pad
+                continue;
+            }
+            if (surf == blk(12) && top_y == kWaterY + 1 && (h % 23u) == 0u) {
+                for (int sc = 1; sc <= 2 + static_cast<int>(h & 1u); ++sc) {
+                    world.set_block_state(wx, top_y + sc, wz, blk(83));  // sugar cane
+                }
+                continue;
+            }
+            if (surf != blk(2) && surf != blk(3, 2)) continue;
+
+            const uint8_t bio = world.get_biome(wx, wz);
+            const bool sparse_ok = ((wx & 3) == 0 && (wz & 3) == 0 && (h % 5u) == 0u);
+            if (sparse_ok && top_y > kWaterY + 1 && top_y < 76) {
+                if (bio == 5) {
+                    place_spruce_tree(world, wx, top_y + 1, wz, 6 + static_cast<int>(h & 3u));
+                } else if (bio == 27) {
+                    place_oak_tree(world, wx, top_y + 1, wz, 5 + static_cast<int>(h & 1u), true);
+                } else {
+                    place_oak_tree(world, wx, top_y + 1, wz, 5 + static_cast<int>(h & 1u), (h & 4u) != 0u);
+                }
+                continue;
+            }
+
+            // Lush ground cover
+            const uint32_t fh = hash2i(wx + 97, wz - 53) % 100u;
+            if (fh < 32u) {
+                world.set_block_state(wx, top_y + 1, wz, (bio == 5 && (fh & 1u)) ? blk(31, 2) : blk(31, 1));
+            } else if (fh < 36u) {
+                world.set_block_state(wx, top_y + 1, wz, blk(37));  // dandelion
+            } else if (fh < 40u) {
+                world.set_block_state(wx, top_y + 1, wz, blk(38, static_cast<int>(fh % 9u)));
+            }
+        }
+    }
+
+    // Courtyard flowers & bushes for cozy detail
+    for (int i = 0; i < 40; ++i) {
+        const uint32_t h = hash2i(i * 19, -i * 23);
+        const int fx = -16 + static_cast<int>(h % 32u);
+        const int fz = -18 + static_cast<int>((h >> 8u) % 24u);
+        if (fx >= -10 && fx <= 10 && fz >= -9 && fz <= 2) continue;
+        if (world.get_block_state(fx, 64, fz) == blk(2) && world.get_block_state(fx, 65, fz) == 0u) {
+            world.set_block_state(fx, 65, fz, (i % 4 == 0) ? blk(38, i % 9) : ((i % 4 == 1) ? blk(37) : blk(31, 1)));
+        }
+    }
+
+    // 7. Full BFS Sky Light + Block Light Propagation across the scenic core
+    propagate_lighting(world, min_x, max_x, min_z, max_z, 48, 96);
+}
+
+CameraPreset get_showcase_preset(const std::string& name) {
+    if (name == "village") {
+        // Close-up of cottage, porch, wheat farm, grass, flowers, roof stairs & waterfall behind
+        return {{10.5f, 68.5f, -18.5f}, 42.0f, 7.0f, {-3.0f, 67.5f, -3.0f}, 18.0f, 8.0f};
+    }
+    if (name == "cave") {
+        // Looking directly into recessed cave mouth: ores, torches & glowing lava pool
+        return {{-5.5f, 66.8f, 24.5f}, 96.0f, 4.0f, {-20.0f, 65.5f, 26.0f}, 14.0f, 4.0f};
+    }
+    if (name == "water") {
+        // Across the lake looking toward the waterfall, pier, lily pads & cottage
+        return {{24.0f, 66.8f, 20.0f}, 118.0f, 8.0f, {0.0f, 67.0f, 6.0f}, 24.0f, 9.0f};
+    }
+    if (name == "combat") {
+        // Village courtyard surrounded by 24 fighting entities
+        return {{12.0f, 67.8f, -16.0f}, 36.0f, 8.0f, {0.0f, 65.5f, -10.0f}, 16.0f, 6.0f};
+    }
+    // Default "overview": sweeping golden-angle shot capturing cottage, farm, trees, river, pier, waterfall & cliff
+    return {{26.5f, 77.5f, -27.5f}, 44.0f, 16.5f, {-1.0f, 67.0f, 2.0f}, 32.0f, 15.0f};
+}
+
+void populate_combat_stress_entities(EntityManager& em, float time_sec) {
+    em.clear();
+    static constexpr uint32_t kTeamColors[4] = {0xFFE84040u, 0xFF3E8CFFu, 0xFF44D862u, 0xFFF2C838u};
+    for (int i = 0; i < 24; ++i) {
+        const float ang = static_cast<float>(i) * (6.2831853f / 24.0f) + time_sec * (0.4f + (i & 3) * 0.15f);
+        const float rad = 3.5f + static_cast<float>(i % 4) * 2.2f;
+        const float x = 0.0f + std::cos(ang) * rad;
+        const float z = -13.0f + std::sin(ang) * rad;
+        const float y = 65.0f + std::fabs(std::sin(time_sec * 4.5f + i)) * 0.85f;
+        Entity e{};
+        e.id = 1000 + i;
+        e.kind = (i % 3 == 0) ? Entity::Kind::MOB : Entity::Kind::PLAYER;
+        e.width = 0.6f;
+        e.height = 1.8f;
+        e.x = e.prev_x = e.server_x = x;
+        e.y = e.prev_y = e.server_y = y;
+        e.z = e.prev_z = e.server_z = z;
+        e.yaw = e.prev_yaw = e.head_yaw = (-ang * 57.29578f) + 90.0f;
+        e.pitch = 0.0f;
+        e.team_rgba = kTeamColors[i & 3];
+        e.hurt_ticks = ((static_cast<int>(time_sec * 6.0f) + i) % 9 == 0) ? 8 : 0;
+        e.equipment_id[0] = (i & 1) ? 276 : 261;  // diamond sword / bow
+        e.equipment_id[3] = 311;                  // diamond chestplate
+        e.equipment_id[4] = 310;                  // diamond helmet
+        em.entities[e.id] = e;
+    }
+}
+
+}  // namespace ss
