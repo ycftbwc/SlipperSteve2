@@ -44,6 +44,12 @@ struct TexturedMeshData {
         }
         return cutout.empty() && flora.empty() && translucent.empty();
     }
+    void clear() {
+        for (int f = 0; f < 7; ++f) op_face[f].clear();
+        cutout.clear();
+        flora.clear();
+        translucent.clear();
+    }
 };
 
 struct TexturedMeshOptions {
@@ -185,7 +191,12 @@ public:
     // Optional hook right after begin_hdr_pass to stamp moving entities into the active shadow_fbo_.
     bool begin_entity_shadow_pass(Mat4& out_light_vp);
     void end_entity_shadow_pass();
-    // Draws translucent pass (vertex-interpolated Beer-Lambert water + foam + waterfall) and resolves HDR -> target_fbo.
+    // Draws translucent pass (vertex-interpolated Beer-Lambert water + foam + waterfall) into hdr_fbo_.
+    void draw_translucent_pass(const TexturedFrameParams& p, TexturedRenderStats& stats);
+    // Resolves HDR -> target_fbo (ACES Filmic + mood grading + optional FXAA).
+    void resolve_hdr(const TexturedFrameParams& p, TexturedRenderStats& stats,
+                     uint32_t target_fbo = 0);
+    // Draws translucent pass and resolves HDR -> target_fbo.
     void end_hdr_and_resolve(const TexturedFrameParams& p, TexturedRenderStats& stats,
                              uint32_t target_fbo = 0);
 

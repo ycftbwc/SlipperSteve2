@@ -1670,6 +1670,7 @@ void build_textured_section_mesh(
     const BlockPalette& pal,
     TexturedMeshData& out,
     const TexturedMeshOptions& opts) {
+    out.clear();
     const ChunkColumn16* col = world.find_chunk(cx, cz);
     if (!col || !col->sections[sy]) return;
     const int base_x = cx << 4, base_y = sy << 4, base_z = cz << 4;
@@ -1874,53 +1875,6 @@ void build_textured_section_mesh(
                         q1.uv0[0] = 0.0f; q1.uv0[1] = 0.0f; q1.uv_size[0] = 1.0f; q1.uv_size[1] = 1.0f;
                         out.flora.push_back(q1);
                     }
-                } else if (bid == 65) {
-                    // 3D Ladder (MOD-02): 2 side rails + 4 horizontal rungs
-                    const uint16_t ll = pal.layer_for_face((5u << 4), FACE_POS_Z);
-                    const uint16_t lf = pal.flags_for_face((5u << 4), FACE_POS_Z);
-                    if (ll != 0xFFFFu) {
-                        const uint32_t lt = uniform_light_pack(world.get_sky_light(wx, wy, wz), world.get_block_light(wx, wy, wz));
-                        const uint32_t at = uniform_ao_tint(3, 0xFFFFFFu);
-                        const float fx = static_cast<float>(wx), fy = static_cast<float>(wy), fz = static_cast<float>(wz);
-                        const int meta = st & 0xF;
-                        if (meta == 2 || meta == 3) {
-                            const float z0 = (meta == 2) ? (fz + 0.86f) : fz;
-                            const float z1 = (meta == 2) ? (fz + 1.0f) : (fz + 0.14f);
-                            emit_full_box(out, BLK_KIND_OPAQUE, (5u << 4), fx + 0.10f, fy, z0, fx + 0.22f, fy + 1.0f, z1, pal, lt, at);
-                            emit_full_box(out, BLK_KIND_OPAQUE, (5u << 4), fx + 0.78f, fy, z0, fx + 0.90f, fy + 1.0f, z1, pal, lt, at);
-                            for (int r = 0; r < 4; ++r) {
-                                const float ry = fy + 0.12f + r * 0.24f;
-                                emit_full_box(out, BLK_KIND_OPAQUE, (5u << 4), fx + 0.22f, ry, z0 + 0.02f, fx + 0.78f, ry + 0.08f, z1 - 0.02f, pal, lt, at);
-                            }
-                        } else {
-                            const float x0 = (meta == 4) ? (fx + 0.86f) : fx;
-                            const float x1 = (meta == 4) ? (fx + 1.0f) : (fx + 0.14f);
-                            emit_full_box(out, BLK_KIND_OPAQUE, (5u << 4), x0, fy, fz + 0.10f, x1, fy + 1.0f, fz + 0.22f, pal, lt, at);
-                            emit_full_box(out, BLK_KIND_OPAQUE, (5u << 4), x0, fy, fz + 0.78f, x1, fy + 1.0f, fz + 0.90f, pal, lt, at);
-                            for (int r = 0; r < 4; ++r) {
-                                const float ry = fy + 0.12f + r * 0.24f;
-                                emit_full_box(out, BLK_KIND_OPAQUE, (5u << 4), x0 + 0.02f, ry, fz + 0.22f, x1 - 0.02f, ry + 0.08f, fz + 0.78f, pal, lt, at);
-                            }
-                        }
-                    }
-                    (void)ll; (void)lf;
-                } else if (bid == 66 || bid == 27 || bid == 28) {
-                    // 3D Rails (MOD-02): wooden sleepers + twin iron bars
-                    const uint32_t lt = uniform_light_pack(world.get_sky_light(wx, wy, wz), world.get_block_light(wx, wy, wz));
-                    const uint32_t at = uniform_ao_tint(3, 0xFFFFFFu);
-                    const float fx = static_cast<float>(wx), fy = static_cast<float>(wy), fz = static_cast<float>(wz);
-                    const bool ew = ((st & 0xF) == 1);
-                    if (!ew) {
-                        for (int r = 0; r < 3; ++r)
-                            emit_full_box(out, BLK_KIND_OPAQUE, (5u << 4), fx + 0.12f, fy, fz + 0.12f + r * 0.34f, fx + 0.88f, fy + 0.06f, fz + 0.26f + r * 0.34f, pal, lt, at);
-                        emit_full_box(out, BLK_KIND_OPAQUE, (42u << 4), fx + 0.20f, fy + 0.06f, fz, fx + 0.30f, fy + 0.14f, fz + 1.0f, pal, lt, at);
-                        emit_full_box(out, BLK_KIND_OPAQUE, (42u << 4), fx + 0.70f, fy + 0.06f, fz, fx + 0.80f, fy + 0.14f, fz + 1.0f, pal, lt, at);
-                    } else {
-                        for (int r = 0; r < 3; ++r)
-                            emit_full_box(out, BLK_KIND_OPAQUE, (5u << 4), fx + 0.12f + r * 0.34f, fy, fz + 0.12f, fx + 0.26f + r * 0.34f, fy + 0.06f, fz + 0.88f, pal, lt, at);
-                        emit_full_box(out, BLK_KIND_OPAQUE, (42u << 4), fx, fy + 0.06f, fz + 0.20f, fx + 1.0f, fy + 0.14f, fz + 0.30f, pal, lt, at);
-                        emit_full_box(out, BLK_KIND_OPAQUE, (42u << 4), fx, fy + 0.06f, fz + 0.70f, fx + 1.0f, fy + 0.14f, fz + 0.80f, pal, lt, at);
-                    }
                 }
             }
         }
@@ -2023,7 +1977,28 @@ void build_textured_section_mesh(
                     case SHAPE_CROSS: {
                         const int bid = st >> 4;
                         const bool is_stacked = (bid == 83 || bid == 175);
-                        const bool is_crop = (bid == 59 || bid == 141 || bid == 142 || bid == 115);
+                        const bool is_crop = (bid == 59 || bid == 141 || bid == 142 || bid == 115 || bid == 104 || bid == 105);
+                        uint16_t cross_layer = base_layer;
+                        uint16_t cross_fl = fl;
+                        uint32_t cross_at = at;
+                        if (bid == 175) {
+                            int sub = meta & 7;
+                            const bool is_top = (meta & 8) != 0;
+                            if (is_top && wy > 0) {
+                                const uint16_t below_st = world.get_block_state(wx, wy - 1, wz);
+                                if ((below_st >> 4) == 175) sub = below_st & 7;
+                            }
+                            const uint16_t dp_st = static_cast<uint16_t>((175u << 4) | (is_top ? 8u : 0u) | static_cast<uint16_t>(sub & 7));
+                            const uint16_t dl = pal.layer_for_face(dp_st, FACE_POS_Z);
+                            if (dl != 0xFFFFu) {
+                                cross_layer = dl;
+                                cross_fl = pal.flags_for_face(dp_st, FACE_POS_Z);
+                                const uint32_t dtint = ((cross_fl & TEX_FLAG_BIOME_TINT) != 0u)
+                                    ? sample_biome_tint(world, wx, wz, false, bio_rad)
+                                    : 0xFFFFFFu;
+                                cross_at = uniform_ao_tint(3, dtint);
+                            }
+                        }
                         const uint32_t h = hash_block(wx, is_stacked ? 0 : wy, wz);
                         const float jit = (is_crop || is_stacked) ? 0.0f : 0.22f;
                         const float jx = (static_cast<float>(h & 0xFFu) / 255.0f - 0.5f) * jit;
@@ -2032,21 +2007,21 @@ void build_textured_section_mesh(
                         const float cx0 = fx + pad + jx, cx1 = fx + (1.0f - pad) + jx;
                         const float cz0 = fz + pad + jz, cz1 = fz + (1.0f - pad) + jz;
                         const float y_top = (is_stacked) ? (fy + 1.0f) : (fy + 0.92f);
-                        const uint32_t lf = pack_layer_flags(base_layer, fl, FACE_POS_Z, false, true, false);
-                        auto& dst = (is_stacked || is_crop || bid == 6 || bid == 30 || bid == 51 || bid == 106)
-                            ? out.cutout : out.flora;
+                        const uint32_t lf = pack_layer_flags(cross_layer, cross_fl, FACE_POS_Z, false, true, false);
+                        // World-placed SHAPE_CROSS blocks go to out.cutout so tall grass, flowers, sugar cane & crops never pop out at 44m.
+                        auto& dst = out.cutout;
                         TexturedQuad q1{};
                         q1.p0[0] = cx0; q1.p0[1] = y_top; q1.p0[2] = cz0;
                         q1.du[0] = cx1 - cx0; q1.du[1] = 0; q1.du[2] = cz1 - cz0;
                         q1.dv[0] = 0; q1.dv[1] = -(y_top - fy); q1.dv[2] = 0;
-                        q1.layer_flags = lf; q1.sky_blk = lp; q1.ao_tint = at;
+                        q1.layer_flags = lf; q1.sky_blk = lp; q1.ao_tint = cross_at;
                         q1.uv0[0] = 0; q1.uv0[1] = 0; q1.uv_size[0] = 1; q1.uv_size[1] = 1;
                         dst.push_back(q1);
                         TexturedQuad q2{};
                         q2.p0[0] = cx1; q2.p0[1] = y_top; q2.p0[2] = cz0;
                         q2.du[0] = cx0 - cx1; q2.du[1] = 0; q2.du[2] = cz1 - cz0;
                         q2.dv[0] = 0; q2.dv[1] = -(y_top - fy); q2.dv[2] = 0;
-                        q2.layer_flags = lf; q2.sky_blk = lp; q2.ao_tint = at;
+                        q2.layer_flags = lf; q2.sky_blk = lp; q2.ao_tint = cross_at;
                         q2.uv0[0] = 0; q2.uv0[1] = 0; q2.uv_size[0] = 1; q2.uv_size[1] = 1;
                         dst.push_back(q2);
                         break;
@@ -2060,18 +2035,45 @@ void build_textured_section_mesh(
                     case SHAPE_STAIR: {
                         const bool upside_down = (meta & 4) != 0;
                         const int dir = meta & 3;
-                        if (!upside_down) {
-                            emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 0.5f, fz + 1.0f, pal, lp, at);
-                            if (dir == 0)      emit_full_box(out, kind, st, fx + 0.5f, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
-                            else if (dir == 1) emit_full_box(out, kind, st, fx, fy + 0.5f, fz, fx + 0.5f, fy + 1.0f, fz + 1.0f, pal, lp, at);
-                            else if (dir == 2) emit_full_box(out, kind, st, fx, fy + 0.5f, fz + 0.5f, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
-                            else               emit_full_box(out, kind, st, fx, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 0.5f, pal, lp, at);
-                        } else {
-                            emit_full_box(out, kind, st, fx, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
-                            if (dir == 0)      emit_full_box(out, kind, st, fx + 0.5f, fy, fz, fx + 1.0f, fy + 0.5f, fz + 1.0f, pal, lp, at);
-                            else if (dir == 1) emit_full_box(out, kind, st, fx, fy, fz, fx + 0.5f, fy + 0.5f, fz + 1.0f, pal, lp, at);
-                            else if (dir == 2) emit_full_box(out, kind, st, fx, fy, fz + 0.5f, fx + 1.0f, fy + 0.5f, fz + 1.0f, pal, lp, at);
-                            else               emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 0.5f, fz + 0.5f, pal, lp, at);
+                        const float by0 = upside_down ? (fy + 0.5f) : fy;
+                        const float by1 = upside_down ? (fy + 1.0f) : (fy + 0.5f);
+                        const float uy0 = upside_down ? fy : (fy + 0.5f);
+                        const float uy1 = upside_down ? (fy + 0.5f) : (fy + 1.0f);
+                        emit_full_box(out, kind, st, fx, by0, fz, fx + 1.0f, by1, fz + 1.0f, pal, lp, at);
+
+                        // Quadrant mask: bit0=NW(-X,-Z), bit1=NE(+X,-Z), bit2=SW(-X,+Z), bit3=SE(+X,+Z)
+                        auto dir_mask = [](int d) -> uint8_t {
+                            if (d == 0) return 0xAu;  // +X: NE|SE
+                            if (d == 1) return 0x5u;  // -X: NW|SW
+                            if (d == 2) return 0xCu;  // +Z: SW|SE
+                            return 0x3u;              // -Z: NW|NE
+                        };
+                        auto dir_dx = [](int d) -> int { return d == 0 ? 1 : (d == 1 ? -1 : 0); };
+                        auto dir_dz = [](int d) -> int { return d == 2 ? 1 : (d == 3 ? -1 : 0); };
+                        auto is_perp = [](int a, int b) -> bool { return (a < 2) != (b < 2); };
+
+                        uint8_t qmask = dir_mask(dir);
+                        const uint16_t back_st = world.get_block_state(wx + dir_dx(dir), wy, wz + dir_dz(dir));
+                        const uint16_t front_st = world.get_block_state(wx - dir_dx(dir), wy, wz - dir_dz(dir));
+                        if (pal.shape_for_state(back_st) == SHAPE_STAIR &&
+                            (((back_st & 4) != 0) == upside_down) &&
+                            is_perp(dir, back_st & 3)) {
+                            qmask = static_cast<uint8_t>(qmask & dir_mask(back_st & 3));
+                        } else if (pal.shape_for_state(front_st) == SHAPE_STAIR &&
+                                   (((front_st & 4) != 0) == upside_down) &&
+                                   is_perp(dir, front_st & 3)) {
+                            qmask = static_cast<uint8_t>(qmask | dir_mask(front_st & 3));
+                        }
+
+                        if (qmask == 0xAu)      emit_full_box(out, kind, st, fx + 0.5f, uy0, fz, fx + 1.0f, uy1, fz + 1.0f, pal, lp, at);
+                        else if (qmask == 0x5u) emit_full_box(out, kind, st, fx, uy0, fz, fx + 0.5f, uy1, fz + 1.0f, pal, lp, at);
+                        else if (qmask == 0xCu) emit_full_box(out, kind, st, fx, uy0, fz + 0.5f, fx + 1.0f, uy1, fz + 1.0f, pal, lp, at);
+                        else if (qmask == 0x3u) emit_full_box(out, kind, st, fx, uy0, fz, fx + 1.0f, uy1, fz + 0.5f, pal, lp, at);
+                        else {
+                            if (qmask & 1u) emit_full_box(out, kind, st, fx, uy0, fz, fx + 0.5f, uy1, fz + 0.5f, pal, lp, at);
+                            if (qmask & 2u) emit_full_box(out, kind, st, fx + 0.5f, uy0, fz, fx + 1.0f, uy1, fz + 0.5f, pal, lp, at);
+                            if (qmask & 4u) emit_full_box(out, kind, st, fx, uy0, fz + 0.5f, fx + 0.5f, uy1, fz + 1.0f, pal, lp, at);
+                            if (qmask & 8u) emit_full_box(out, kind, st, fx + 0.5f, uy0, fz + 0.5f, fx + 1.0f, uy1, fz + 1.0f, pal, lp, at);
                         }
                         break;
                     }
@@ -2089,7 +2091,8 @@ void build_textured_section_mesh(
                         emit_full_box(out, kind, st, fx + 0.375f, fy, fz + 0.375f, fx + 0.625f, fy + 1.0f, fz + 0.625f, pal, lp, at);
                         auto conn = [&](int dx, int dz) -> bool {
                             const uint16_t nst = world.get_block_state(wx + dx, wy, wz + dz);
-                            return pal.shape_for_state(nst) == SHAPE_FENCE || pal.occludes_for_state(nst);
+                            const uint8_t ns = pal.shape_for_state(nst);
+                            return ns == SHAPE_FENCE || ns == SHAPE_FENCE_GATE || pal.occludes_for_state(nst);
                         };
                         if (conn(1, 0)) {
                             emit_full_box(out, kind, st, fx + 0.625f, fy + 0.75f, fz + 0.4375f, fx + 1.0f, fy + 0.9375f, fz + 0.5625f, pal, lp, at);
@@ -2106,6 +2109,49 @@ void build_textured_section_mesh(
                         if (conn(0, -1)) {
                             emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.75f, fz, fx + 0.5625f, fy + 0.9375f, fz + 0.375f, pal, lp, at);
                             emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.375f, fz, fx + 0.5625f, fy + 0.5625f, fz + 0.375f, pal, lp, at);
+                        }
+                        break;
+                    }
+                    case SHAPE_WALL: {
+                        emit_full_box(out, kind, st, fx + 0.25f, fy, fz + 0.25f, fx + 0.75f, fy + 1.0f, fz + 0.75f, pal, lp, at);
+                        auto wconn = [&](int dx, int dz) -> bool {
+                            const uint16_t nst = world.get_block_state(wx + dx, wy, wz + dz);
+                            const uint8_t ns = pal.shape_for_state(nst);
+                            return ns == SHAPE_WALL || ns == SHAPE_FENCE_GATE || pal.occludes_for_state(nst);
+                        };
+                        if (wconn(1, 0))  emit_full_box(out, kind, st, fx + 0.75f, fy, fz + 0.3125f, fx + 1.0f, fy + 0.8125f, fz + 0.6875f, pal, lp, at);
+                        if (wconn(-1, 0)) emit_full_box(out, kind, st, fx, fy, fz + 0.3125f, fx + 0.25f, fy + 0.8125f, fz + 0.6875f, pal, lp, at);
+                        if (wconn(0, 1))  emit_full_box(out, kind, st, fx + 0.3125f, fy, fz + 0.75f, fx + 0.6875f, fy + 0.8125f, fz + 1.0f, pal, lp, at);
+                        if (wconn(0, -1)) emit_full_box(out, kind, st, fx + 0.3125f, fy, fz, fx + 0.6875f, fy + 0.8125f, fz + 0.25f, pal, lp, at);
+                        break;
+                    }
+                    case SHAPE_FENCE_GATE: {
+                        const bool open = (meta & 4) != 0;
+                        const bool z_axis = (meta & 1) != 0;
+                        if (!z_axis) {
+                            emit_full_box(out, kind, st, fx, fy + 0.3125f, fz + 0.4375f, fx + 0.125f, fy + 1.0f, fz + 0.5625f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx + 0.875f, fy + 0.3125f, fz + 0.4375f, fx + 1.0f, fy + 1.0f, fz + 0.5625f, pal, lp, at);
+                            if (!open) {
+                                emit_full_box(out, kind, st, fx + 0.125f, fy + 0.375f, fz + 0.4375f, fx + 0.875f, fy + 0.5625f, fz + 0.5625f, pal, lp, at);
+                                emit_full_box(out, kind, st, fx + 0.125f, fy + 0.75f, fz + 0.4375f, fx + 0.875f, fy + 0.9375f, fz + 0.5625f, pal, lp, at);
+                                emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.5625f, fz + 0.4375f, fx + 0.5625f, fy + 0.75f, fz + 0.5625f, pal, lp, at);
+                            } else {
+                                const float dz = ((meta & 2) == 0) ? 0.4375f : 0.0625f;
+                                emit_full_box(out, kind, st, fx, fy + 0.375f, fz + dz, fx + 0.125f, fy + 0.9375f, fz + dz + 0.4375f, pal, lp, at);
+                                emit_full_box(out, kind, st, fx + 0.875f, fy + 0.375f, fz + dz, fx + 1.0f, fy + 0.9375f, fz + dz + 0.4375f, pal, lp, at);
+                            }
+                        } else {
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.3125f, fz, fx + 0.5625f, fy + 1.0f, fz + 0.125f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.3125f, fz + 0.875f, fx + 0.5625f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            if (!open) {
+                                emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.375f, fz + 0.125f, fx + 0.5625f, fy + 0.5625f, fz + 0.875f, pal, lp, at);
+                                emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.75f, fz + 0.125f, fx + 0.5625f, fy + 0.9375f, fz + 0.875f, pal, lp, at);
+                                emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.5625f, fz + 0.4375f, fx + 0.5625f, fy + 0.75f, fz + 0.5625f, pal, lp, at);
+                            } else {
+                                const float dx = ((meta & 2) == 0) ? 0.0625f : 0.4375f;
+                                emit_full_box(out, kind, st, fx + dx, fy + 0.375f, fz, fx + dx + 0.4375f, fy + 0.9375f, fz + 0.125f, pal, lp, at);
+                                emit_full_box(out, kind, st, fx + dx, fy + 0.375f, fz + 0.875f, fx + dx + 0.4375f, fy + 0.9375f, fz + 1.0f, pal, lp, at);
+                            }
                         }
                         break;
                     }
@@ -2129,7 +2175,8 @@ void build_textured_section_mesh(
                         break;
                     }
                     case SHAPE_LADDER: {
-                        // MC 1.8.9 ladder meta: 2=north(-Z face of +Z block), 3=south(+Z), 4=west(-X), 5=east(+X)
+                        // Single crisp cutout quad (cu_prog_ disables culling -> visible from both sides, zero z-fighting!)
+                        // MC 1.8.9 ladder meta: 2=attached to +Z wall, 3=-Z wall, 4=+X wall, 5=-X wall
                         const float t = 0.05f;
                         if (meta == 3)      emit_box_face(out.cutout, fx, fy, fz, fx + 1.0f, fy + 1.0f, fz + t, FACE_POS_Z, base_layer, fl, lp, at, 0, 0, 1, 1);
                         else if (meta == 4) emit_box_face(out.cutout, fx + 1.0f - t, fy, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, FACE_NEG_X, base_layer, fl, lp, at, 0, 0, 1, 1);
@@ -2144,15 +2191,19 @@ void build_textured_section_mesh(
                         q.layer_flags = pack_layer_flags(base_layer, fl, FACE_POS_Y, false, false, false);
                         q.sky_blk = lp; q.ao_tint = at;
                         q.uv0[0] = 0; q.uv0[1] = 0; q.uv_size[0] = 1; q.uv_size[1] = 1;
-                        const int rm = meta & 7;
-                        if (rm == 2) {        // ascending east (+X)
-                            q.p0[0] = fx; q.p0[1] = y_low; q.p0[2] = fz;
-                            q.du[0] = 1.0f; q.du[1] = y_high - y_low; q.du[2] = 0.0f;
-                            q.dv[0] = 0.0f; q.dv[1] = 0.0f; q.dv[2] = 1.0f;
+                        const int rm = meta & 0xF;
+                        if (rm == 1) { // flat E-W (rotate UV 90 deg so rails run along X)
+                            q.p0[0] = fx; q.p0[1] = y_low; q.p0[2] = fz + 1.0f;
+                            q.du[0] = 0.0f; q.du[1] = 0.0f; q.du[2] = -1.0f;
+                            q.dv[0] = 1.0f; q.dv[1] = 0.0f; q.dv[2] = 0.0f;
+                        } else if (rm == 2) { // ascending east (+X)
+                            q.p0[0] = fx; q.p0[1] = y_low; q.p0[2] = fz + 1.0f;
+                            q.du[0] = 0.0f; q.du[1] = 0.0f; q.du[2] = -1.0f;
+                            q.dv[0] = 1.0f; q.dv[1] = y_high - y_low; q.dv[2] = 0.0f;
                         } else if (rm == 3) { // ascending west (-X)
-                            q.p0[0] = fx; q.p0[1] = y_high; q.p0[2] = fz;
-                            q.du[0] = 1.0f; q.du[1] = y_low - y_high; q.du[2] = 0.0f;
-                            q.dv[0] = 0.0f; q.dv[1] = 0.0f; q.dv[2] = 1.0f;
+                            q.p0[0] = fx; q.p0[1] = y_high; q.p0[2] = fz + 1.0f;
+                            q.du[0] = 0.0f; q.du[1] = 0.0f; q.du[2] = -1.0f;
+                            q.dv[0] = 1.0f; q.dv[1] = y_low - y_high; q.dv[2] = 0.0f;
                         } else if (rm == 4) { // ascending north (-Z)
                             q.p0[0] = fx; q.p0[1] = y_high; q.p0[2] = fz;
                             q.du[0] = 1.0f; q.du[1] = 0.0f; q.du[2] = 0.0f;
@@ -2161,7 +2212,19 @@ void build_textured_section_mesh(
                             q.p0[0] = fx; q.p0[1] = y_low; q.p0[2] = fz;
                             q.du[0] = 1.0f; q.du[1] = 0.0f; q.du[2] = 0.0f;
                             q.dv[0] = 0.0f; q.dv[1] = y_high - y_low; q.dv[2] = 1.0f;
-                        } else {
+                        } else if (rm == 7) { // curved SW
+                            q.p0[0] = fx + 1.0f; q.p0[1] = y_low; q.p0[2] = fz;
+                            q.du[0] = 0.0f; q.du[1] = 0.0f; q.du[2] = 1.0f;
+                            q.dv[0] = -1.0f; q.dv[1] = 0.0f; q.dv[2] = 0.0f;
+                        } else if (rm == 8) { // curved NW
+                            q.p0[0] = fx + 1.0f; q.p0[1] = y_low; q.p0[2] = fz + 1.0f;
+                            q.du[0] = -1.0f; q.du[1] = 0.0f; q.du[2] = 0.0f;
+                            q.dv[0] = 0.0f; q.dv[1] = 0.0f; q.dv[2] = -1.0f;
+                        } else if (rm == 9) { // curved NE
+                            q.p0[0] = fx; q.p0[1] = y_low; q.p0[2] = fz + 1.0f;
+                            q.du[0] = 0.0f; q.du[1] = 0.0f; q.du[2] = -1.0f;
+                            q.dv[0] = 1.0f; q.dv[1] = 0.0f; q.dv[2] = 0.0f;
+                        } else { // rm==0 (flat N-S) or rm==6 (curved SE)
                             q.p0[0] = fx; q.p0[1] = y_low; q.p0[2] = fz;
                             q.du[0] = 1.0f; q.du[1] = 0.0f; q.du[2] = 0.0f;
                             q.dv[0] = 0.0f; q.dv[1] = 0.0f; q.dv[2] = 1.0f;
@@ -2170,17 +2233,39 @@ void build_textured_section_mesh(
                         break;
                     }
                     case SHAPE_DOOR: {
-                        const bool is_upper = (meta & 8) != 0;
-                        int low_m = meta;
-                        if (is_upper && wy > 0) low_m = world.get_block_state(wx, wy - 1, wz) & 0xFu;
-                        const bool open = (low_m & 4) != 0;
-                        int facing = low_m & 3;
-                        if (open) facing = (facing + 1) & 3;
+                        // Match collision.cpp exact MC 1.8.9 facing + hinge_right logic
+                        int lower_meta = meta;
+                        int upper_meta = 0;
+                        if ((meta & 8) != 0) {
+                            upper_meta = meta;
+                            if (wy > 0) lower_meta = world.get_block_state(wx, wy - 1, wz) & 0xFu;
+                        } else if (wy < 255) {
+                            upper_meta = world.get_block_state(wx, wy + 1, wz) & 0xFu;
+                        }
+                        const int facing = lower_meta & 3;
+                        const bool is_open = (lower_meta & 4) != 0;
+                        const bool hinge_right = (upper_meta & 1) != 0;
                         const float d = 0.1875f;
-                        if (facing == 0)      emit_full_box(out, kind, st, fx, fy, fz, fx + d, fy + 1.0f, fz + 1.0f, pal, lp, at);
-                        else if (facing == 1) emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 1.0f, fz + d, pal, lp, at);
-                        else if (facing == 2) emit_full_box(out, kind, st, fx + 1.0f - d, fy, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
-                        else                  emit_full_box(out, kind, st, fx, fy, fz + 1.0f - d, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                        if (!is_open) {
+                            if (facing == 0)      emit_full_box(out, kind, st, fx, fy, fz, fx + d, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            else if (facing == 1) emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 1.0f, fz + d, pal, lp, at);
+                            else if (facing == 2) emit_full_box(out, kind, st, fx + 1.0f - d, fy, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            else                  emit_full_box(out, kind, st, fx, fy, fz + 1.0f - d, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                        } else {
+                            if (facing == 0) {
+                                if (!hinge_right) emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 1.0f, fz + d, pal, lp, at);
+                                else              emit_full_box(out, kind, st, fx, fy, fz + 1.0f - d, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            } else if (facing == 1) {
+                                if (!hinge_right) emit_full_box(out, kind, st, fx + 1.0f - d, fy, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                                else              emit_full_box(out, kind, st, fx, fy, fz, fx + d, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            } else if (facing == 2) {
+                                if (!hinge_right) emit_full_box(out, kind, st, fx, fy, fz + 1.0f - d, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                                else              emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 1.0f, fz + d, pal, lp, at);
+                            } else {
+                                if (!hinge_right) emit_full_box(out, kind, st, fx, fy, fz, fx + d, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                                else              emit_full_box(out, kind, st, fx + 1.0f - d, fy, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                            }
+                        }
                         break;
                     }
                     case SHAPE_TRAPDOOR: {
@@ -2199,6 +2284,82 @@ void build_textured_section_mesh(
                         }
                         break;
                     }
+                    case SHAPE_VINE: {
+                        // MC 1.8.9 vine meta bitmask: 1=south(+Z), 2=west(-X), 4=north(-Z), 8=east(+X)
+                        const float t = 0.05f;
+                        if (meta & 1) emit_box_face(out.cutout, fx, fy, fz + 1.0f - t, fx + 1.0f, fy + 1.0f, fz + 1.0f, FACE_NEG_Z, base_layer, fl, lp, at, 0, 0, 1, 1);
+                        if (meta & 2) emit_box_face(out.cutout, fx, fy, fz, fx + t, fy + 1.0f, fz + 1.0f, FACE_POS_X, base_layer, fl, lp, at, 0, 0, 1, 1);
+                        if (meta & 4) emit_box_face(out.cutout, fx, fy, fz, fx + 1.0f, fy + 1.0f, fz + t, FACE_POS_Z, base_layer, fl, lp, at, 0, 0, 1, 1);
+                        if (meta & 8) emit_box_face(out.cutout, fx + 1.0f - t, fy, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, FACE_NEG_X, base_layer, fl, lp, at, 0, 0, 1, 1);
+                        if (meta == 0) emit_box_face(out.cutout, fx, fy + 0.95f, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, FACE_NEG_Y, base_layer, fl, lp, at, 0, 0, 1, 1);
+                        break;
+                    }
+                    case SHAPE_CACTUS:
+                        emit_full_box(out, kind, st, fx + 0.0625f, fy, fz + 0.0625f, fx + 0.9375f, fy + 1.0f, fz + 0.9375f, pal, lp, at);
+                        break;
+                    case SHAPE_FARMLAND:
+                        emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 0.9375f, fz + 1.0f, pal, lp, at);
+                        break;
+                    case SHAPE_CHEST:
+                        emit_full_box(out, kind, st, fx + 0.0625f, fy, fz + 0.0625f, fx + 0.9375f, fy + 0.875f, fz + 0.9375f, pal, lp, at);
+                        break;
+                    case SHAPE_BED:
+                        emit_full_box(out, kind, st, fx, fy + 0.1875f, fz, fx + 1.0f, fy + 0.5625f, fz + 1.0f, pal, lp, at);
+                        emit_full_box(out, kind, (5u << 4), fx, fy, fz, fx + 0.1875f, fy + 0.1875f, fz + 0.1875f, pal, lp, uniform_ao_tint(3, 0xFFFFFFu));
+                        emit_full_box(out, kind, (5u << 4), fx + 0.8125f, fy, fz, fx + 1.0f, fy + 0.1875f, fz + 0.1875f, pal, lp, uniform_ao_tint(3, 0xFFFFFFu));
+                        emit_full_box(out, kind, (5u << 4), fx, fy, fz + 0.8125f, fx + 0.1875f, fy + 0.1875f, fz + 1.0f, pal, lp, uniform_ao_tint(3, 0xFFFFFFu));
+                        emit_full_box(out, kind, (5u << 4), fx + 0.8125f, fy, fz + 0.8125f, fx + 1.0f, fy + 0.1875f, fz + 1.0f, pal, lp, uniform_ao_tint(3, 0xFFFFFFu));
+                        break;
+                    case SHAPE_PRESSURE_PLATE: {
+                        const int bid = st >> 4;
+                        if (bid == 55 || bid == 132) {
+                            emit_box_face(out.cutout, fx, fy, fz, fx + 1.0f, fy + 0.02f, fz + 1.0f, FACE_POS_Y, base_layer, fl, lp, at, 0, 0, 1, 1);
+                        } else {
+                            emit_full_box(out, kind, st, fx + 0.0625f, fy, fz + 0.0625f, fx + 0.9375f, fy + 0.0625f, fz + 0.9375f, pal, lp, at);
+                        }
+                        break;
+                    }
+                    case SHAPE_BUTTON: {
+                        const int bf = meta & 7;
+                        if (bf == 1)      emit_full_box(out, kind, st, fx, fy + 0.375f, fz + 0.3125f, fx + 0.125f, fy + 0.625f, fz + 0.6875f, pal, lp, at);
+                        else if (bf == 2) emit_full_box(out, kind, st, fx + 0.875f, fy + 0.375f, fz + 0.3125f, fx + 1.0f, fy + 0.625f, fz + 0.6875f, pal, lp, at);
+                        else if (bf == 3) emit_full_box(out, kind, st, fx + 0.3125f, fy + 0.375f, fz, fx + 0.6875f, fy + 0.625f, fz + 0.125f, pal, lp, at);
+                        else if (bf == 4) emit_full_box(out, kind, st, fx + 0.3125f, fy + 0.375f, fz + 0.875f, fx + 0.6875f, fy + 0.625f, fz + 1.0f, pal, lp, at);
+                        else if (bf == 0) emit_full_box(out, kind, st, fx + 0.3125f, fy + 0.875f, fz + 0.375f, fx + 0.6875f, fy + 1.0f, fz + 0.625f, pal, lp, at);
+                        else              emit_full_box(out, kind, st, fx + 0.3125f, fy, fz + 0.375f, fx + 0.6875f, fy + 0.125f, fz + 0.625f, pal, lp, at);
+                        break;
+                    }
+                    case SHAPE_ENCHANT_TABLE:
+                        emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 0.75f, fz + 1.0f, pal, lp, at);
+                        break;
+                    case SHAPE_CAKE: {
+                        const float left = static_cast<float>(1 + (meta & 7) * 2) / 16.0f;
+                        emit_full_box(out, kind, st, fx + std::min(left, 0.875f), fy, fz + 0.0625f, fx + 0.9375f, fy + 0.5f, fz + 0.9375f, pal, lp, at);
+                        break;
+                    }
+                    case SHAPE_LOW_SLAB: {
+                        const int bid = st >> 4;
+                        const float h = (bid == 151 || bid == 178) ? 0.375f : 0.125f;
+                        emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + h, fz + 1.0f, pal, lp, at);
+                        break;
+                    }
+                    case SHAPE_ANVIL: {
+                        if ((meta & 1) == 0) {
+                            emit_full_box(out, kind, st, fx + 0.125f, fy, fz + 0.125f, fx + 0.875f, fy + 0.25f, fz + 0.875f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx + 0.25f, fy + 0.25f, fz + 0.1875f, fx + 0.75f, fy + 0.625f, fz + 0.8125f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx + 0.1875f, fy + 0.625f, fz, fx + 0.8125f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                        } else {
+                            emit_full_box(out, kind, st, fx + 0.125f, fy, fz + 0.125f, fx + 0.875f, fy + 0.25f, fz + 0.875f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx + 0.1875f, fy + 0.25f, fz + 0.25f, fx + 0.8125f, fy + 0.625f, fz + 0.75f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx, fy + 0.625f, fz + 0.1875f, fx + 1.0f, fy + 1.0f, fz + 0.8125f, pal, lp, at);
+                        }
+                        break;
+                    }
+                    case SHAPE_HOPPER:
+                        emit_full_box(out, kind, st, fx, fy + 0.625f, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                        emit_full_box(out, kind, st, fx + 0.25f, fy + 0.25f, fz + 0.25f, fx + 0.75f, fy + 0.625f, fz + 0.75f, pal, lp, at);
+                        emit_full_box(out, kind, st, fx + 0.375f, fy, fz + 0.375f, fx + 0.625f, fy + 0.25f, fz + 0.625f, pal, lp, at);
+                        break;
                     case SHAPE_CARPET:
                         emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 0.0625f, fz + 1.0f, pal, lp, at);
                         break;
@@ -3284,13 +3445,11 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
     return stats;
 }
 
-void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
-                                                TexturedRenderStats& stats,
-                                                uint32_t target_fbo) {
+void TexturedWorldRenderer::draw_translucent_pass(const TexturedFrameParams& p,
+                                                  TexturedRenderStats& stats) {
     const uint64_t t0 = now_ns();
     const Vec3 sun_dir = last_light_.sun_dir, sun_col = last_light_.sun_col;
     const Vec3 sky_zen = last_light_.sky_zen, sky_hor = last_light_.sky_hor, ground_col = last_light_.ground_col;
-    const float day_factor = last_light_.day_factor;
     const float fog_inv = last_light_.fog_inv, fog_bias = last_light_.fog_bias, torch_flicker = last_light_.torch_flicker;
 
     // 4. Translucent pass: vertex-interpolated Beer-Lambert water + foam + waterfall + glass (ZERO depth blit!)
@@ -3328,6 +3487,14 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
         gl::glDisable(GL_BLEND);
         gl::glDepthMask(GL_TRUE);
     }
+    stats.cpu_submit_ns += (now_ns() - t0);
+}
+
+void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
+                                        TexturedRenderStats& stats,
+                                        uint32_t target_fbo) {
+    const uint64_t t0 = now_ns();
+    const float day_factor = last_light_.day_factor;
 
     // 5. HDR -> ACES Filmic + Mood Color Grading + Vignette + optional FXAA
     gl::glBindFramebuffer(GL_FRAMEBUFFER, target_fbo);
@@ -3368,6 +3535,13 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
     }
     ++frame_idx_;
     stats.cpu_submit_ns += (now_ns() - t0);
+}
+
+void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
+                                                TexturedRenderStats& stats,
+                                                uint32_t target_fbo) {
+    draw_translucent_pass(p, stats);
+    resolve_hdr(p, stats, target_fbo);
 }
 
 void TexturedWorldRenderer::destroy() {

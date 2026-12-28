@@ -161,7 +161,12 @@ def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
     if bid == 25:
         return all6(FaceSpec(_c("note_block", "noteblock"), 0, "wood"))
     if bid == 26:  # bed
-        return all6(FaceSpec(_c("red_wool", "wool_colored_red"), 0, "cloth"))
+        top_tex = _c("red_wool", "wool_colored_red")
+        return top_bot_side(
+            FaceSpec(top_tex, 0, "cloth"),
+            FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"),
+            FaceSpec(top_tex, 0, "cloth"),
+        )
     if bid == 27:
         return all6(FaceSpec(_c("powered_rail", "rail_golden"), TEX_FLAG_CUTOUT, "metal"))
     if bid == 28:
@@ -271,6 +276,8 @@ def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
     if bid in (63, 68):
         return all6(FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"))
     if bid == 64:
+        if meta & 8:
+            return all6(FaceSpec(_c("oak_door_top", "door_wood_upper"), TEX_FLAG_CUTOUT, "wood"))
         return all6(FaceSpec(_c("oak_door_bottom", "door_wood_lower"), TEX_FLAG_CUTOUT, "wood"))
     if bid == 65:
         return all6(FaceSpec(_c("ladder"), TEX_FLAG_CUTOUT, "wood"))
@@ -278,8 +285,25 @@ def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
         return all6(FaceSpec(_c("rail", "rail_normal"), TEX_FLAG_CUTOUT, "metal"))
     if bid == 67:
         return all6(FaceSpec(_c("cobblestone"), 0, "stone"))
+    if bid == 70:
+        return all6(FaceSpec(_c("stone"), 0, "stone"))
     if bid == 71:
+        if meta & 8:
+            return all6(FaceSpec(_c("iron_door_top", "door_iron_upper"), TEX_FLAG_CUTOUT, "metal"))
         return all6(FaceSpec(_c("iron_door_bottom", "door_iron_lower"), TEX_FLAG_CUTOUT, "metal"))
+    if bid == 72:
+        return all6(FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"))
+    if bid == 77:
+        return all6(FaceSpec(_c("stone"), 0, "stone"))
+    if bid == 92:  # cake
+        return top_bot_side(
+            FaceSpec(_c("cake_top"), 0, "cloth"),
+            FaceSpec(_c("cake_bottom"), 0, "cloth"),
+            FaceSpec(_c("cake_side"), 0, "cloth"),
+        )
+    if bid in (93, 94):
+        return top_side(FaceSpec(_c("repeater_on" if bid == 94 else "repeater", "repeater_off"), 0, "stone"),
+                        FaceSpec(_c("smooth_stone_slab_side", "stone_slab_side"), 0, "stone"))
     if bid == 73:
         return all6(FaceSpec(_c("redstone_ore"), 0, "ore_gem"))
     if bid == 74:
@@ -341,8 +365,15 @@ def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
         return all6(FaceSpec(_c("glass"), TEX_FLAG_CUTOUT, "glass"))
     if bid == 103:
         return top_side(FaceSpec(_c("melon_top"), 0, "matte"), FaceSpec(_c("melon_side"), 0, "matte"))
+    if bid == 104:
+        return all6(FaceSpec(_c("pumpkin_stem", "pumpkin_stem_disconnected"), TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 105:
+        return all6(FaceSpec(_c("melon_stem", "melon_stem_disconnected"), TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
     if bid == 106:
         return all6(FaceSpec(_c("vine"), TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 115:
+        st = min(2, meta)
+        return all6(FaceSpec(_c(f"nether_wart_stage{st}", f"nether_wart_stage_{st}"), TEX_FLAG_CUTOUT, "foliage"))
     if bid == 108:
         return all6(FaceSpec(_c("bricks", "brick"), 0, "stone"))
     if bid == 109:
@@ -380,6 +411,39 @@ def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
         return all6(FaceSpec(_c(f"{WOOD_MOD[w]}_planks", f"planks_{WOOD_18[w]}"), 0, "wood"))
     if bid == 139:
         return all6(FaceSpec(_c("mossy_cobblestone", "cobblestone_mossy") if meta == 1 else _c("cobblestone"), 0, "stone"))
+    if bid == 141:
+        st = min(3, meta >> 1)
+        return all6(FaceSpec(_c(f"carrots_stage{st}", f"carrots_stage_{st}"), TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 142:
+        st = min(3, meta >> 1)
+        return all6(FaceSpec(_c(f"potatoes_stage{st}", f"potatoes_stage_{st}"), TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 143:
+        return all6(FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"))
+    if bid == 145:
+        return top_side(FaceSpec(_c("anvil_top", "anvil_top_damaged_0"), 0, "metal"),
+                        FaceSpec(_c("anvil", "anvil_base"), 0, "metal"))
+    if bid == 147:
+        return all6(FaceSpec(_c("gold_block"), 0, "metal_gold"))
+    if bid == 148:
+        return all6(FaceSpec(_c("iron_block"), 0, "metal"))
+    if bid in (149, 150):
+        return top_side(FaceSpec(_c("comparator_on" if bid == 150 else "comparator", "comparator_off"), 0, "stone"),
+                        FaceSpec(_c("smooth_stone_slab_side", "stone_slab_side"), 0, "stone"))
+    if bid in (151, 178):
+        top_n = _c("daylight_detector_inverted_top") if bid == 178 else _c("daylight_detector_top")
+        return top_side(FaceSpec(top_n, 0, "polished"), FaceSpec(_c("daylight_detector_side"), 0, "wood"))
+    if bid == 154:
+        return top_side(FaceSpec(_c("hopper_top"), 0, "metal"), FaceSpec(_c("hopper_outside"), 0, "metal"))
+    if bid == 157:
+        return all6(FaceSpec(_c("activator_rail", "rail_activator"), TEX_FLAG_CUTOUT, "metal"))
+    if bid == 167:
+        return all6(FaceSpec(_c("iron_trapdoor"), TEX_FLAG_CUTOUT, "metal"))
+    if bid in (193, 194, 195, 196, 197):
+        dmap = {193: 1, 194: 2, 195: 3, 196: 4, 197: 5}
+        w = dmap[bid]
+        part_m = "top" if (meta & 8) else "bottom"
+        part_18 = "upper" if (meta & 8) else "lower"
+        return all6(FaceSpec(_c(f"{WOOD_MOD[w]}_door_{part_m}", f"door_{WOOD_18[w]}_{part_18}"), TEX_FLAG_CUTOUT, "wood"))
     if bid == 152:
         return all6(FaceSpec(_c("redstone_block"), 0, "gem"))
     if bid == 153:
@@ -429,7 +493,25 @@ def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
     if bid == 174:
         return all6(FaceSpec(_c("packed_ice", "ice_packed"), 0, "ice"))
     if bid == 175:
-        return all6(FaceSpec(_c("tall_grass_top", "sunflower_front", "double_plant_grass_top"), TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
+        sub = meta & 7
+        is_top = (meta & 8) != 0
+        if sub == 0:
+            tex = _c("sunflower_front", "sunflower_top", "double_plant_sunflower_front") if is_top else _c("sunflower_bottom", "double_plant_sunflower_bottom")
+            return all6(FaceSpec(tex, TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
+        if sub == 1:
+            tex = _c("lilac_top", "double_plant_syringa_top") if is_top else _c("lilac_bottom", "double_plant_syringa_bottom")
+            return all6(FaceSpec(tex, TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
+        if sub == 3:
+            tex = _c("large_fern_top", "double_plant_fern_top") if is_top else _c("large_fern_bottom", "double_plant_fern_bottom")
+            return all6(FaceSpec(tex, TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
+        if sub == 4:
+            tex = _c("rose_bush_top", "double_plant_rose_top") if is_top else _c("rose_bush_bottom", "double_plant_rose_bottom")
+            return all6(FaceSpec(tex, TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
+        if sub == 5:
+            tex = _c("peony_top", "double_plant_paeonia_top") if is_top else _c("peony_bottom", "double_plant_paeonia_bottom")
+            return all6(FaceSpec(tex, TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
+        tex = _c("tall_grass_top", "double_plant_grass_top") if is_top else _c("tall_grass_bottom", "double_plant_grass_bottom")
+        return all6(FaceSpec(tex, TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
     if bid == 179:
         return top_side(FaceSpec(_c("red_sandstone_top"), 0, "stone"), FaceSpec(_c("red_sandstone", "red_sandstone_normal"), 0, "stone"))
     if bid in (180, 181, 182):

@@ -60,6 +60,7 @@ std::vector<int16_t> generate_cue_pcm(SoundCue cue) {
         case SoundCue::StepWater:  duration_s = 0.088; break;
         case SoundCue::SwordSwing: duration_s = 0.085; break;
         case SoundCue::MenuClick:  duration_s = 0.022; break;
+        default:                   duration_s = 0.045; break;
     }
 
     const size_t active_n = static_cast<size_t>(duration_s * static_cast<double>(kSampleRate));
@@ -133,11 +134,90 @@ std::vector<int16_t> generate_cue_pcm(SoundCue cue) {
                 sig = std::sin(kTwoPi * f * t) * env * 0.28;
                 break;
             }
+            default: {
+                const double f = 440.0 + 180.0 * (1.0 - u);
+                sig = std::sin(kTwoPi * f * t) * env * 0.25;
+                break;
+            }
         }
         const int s = static_cast<int>(std::clamp(sig * 32767.0, -32767.0, 32767.0));
         out[i] = static_cast<int16_t>(s);
     }
     return out;
+}
+
+bool map_mc189_sound_name(std::string_view name, SoundCue& out_cue) {
+    if (name == "dig.wood") { out_cue = SoundCue::Block; return true; }
+    if (name == "dig.grass") { out_cue = SoundCue::DigGrass; return true; }
+    if (name == "dig.stone") { out_cue = SoundCue::DigStone; return true; }
+    if (name == "dig.sand") { out_cue = SoundCue::DigSand; return true; }
+    if (name == "dig.gravel") { out_cue = SoundCue::DigGravel; return true; }
+    if (name == "dig.glass" || name == "random.glass") { out_cue = SoundCue::DigGlass; return true; }
+    if (name == "dig.snow") { out_cue = SoundCue::DigSnow; return true; }
+    if (name == "dig.cloth") { out_cue = SoundCue::DigCloth; return true; }
+    if (name == "step.grass" || name == "step.snow") { out_cue = SoundCue::StepGrass; return true; }
+    if (name == "step.stone" || name == "step.ladder") { out_cue = SoundCue::StepStone; return true; }
+    if (name == "step.wood" || name == "step.cloth") { out_cue = SoundCue::StepWood; return true; }
+    if (name == "step.sand" || name == "step.gravel") { out_cue = SoundCue::StepSand; return true; }
+    if (name == "liquid.splash" || name == "liquid.swim" || name == "game.player.swim" ||
+        name == "game.player.swim.splash" || name == "random.splash") { out_cue = SoundCue::StepWater; return true; }
+    if (name == "game.player.hurt" || name == "game.neutral.hurt" || name == "game.hostile.hurt" ||
+        name == "game.player.hurt.fall.small" || name == "game.player.hurt.fall.big" ||
+        (name.rfind("mob.", 0) == 0 && name.find(".hurt") != std::string_view::npos)) {
+        out_cue = SoundCue::Hurt;
+        return true;
+    }
+    if (name == "damage.hit") { out_cue = SoundCue::Hit; return true; }
+    if (name == "random.bow") { out_cue = SoundCue::Bow; return true; }
+    if (name == "random.bowhit" || name == "random.successful_hit") { out_cue = SoundCue::BowHit; return true; }
+    if (name == "random.pop") { out_cue = SoundCue::Pop; return true; }
+    if (name == "random.orb") { out_cue = SoundCue::Orb; return true; }
+    if (name == "random.levelup") { out_cue = SoundCue::LevelUp; return true; }
+    if (name == "random.eat" || name == "random.burp" || name == "random.drink") { out_cue = SoundCue::Eat; return true; }
+    if (name == "random.explode") { out_cue = SoundCue::Explode; return true; }
+    if (name == "random.chestopen") { out_cue = SoundCue::ChestOpen; return true; }
+    if (name == "random.chestclosed") { out_cue = SoundCue::ChestClose; return true; }
+    if (name == "random.door_open") { out_cue = SoundCue::DoorOpen; return true; }
+    if (name == "random.door_close") { out_cue = SoundCue::DoorClose; return true; }
+    if (name == "random.click" || name == "random.wood_click" || name == "gui.button.press") {
+        out_cue = SoundCue::MenuClick;
+        return true;
+    }
+    if (name == "note.pling") { out_cue = SoundCue::NotePling; return true; }
+    if (name == "note.harp" || name == "note.bass" || name == "note.bassattack" || name == "note.bd" ||
+        name == "note.hat" || name == "note.snare") { out_cue = SoundCue::NoteHarp; return true; }
+    if (name == "random.fizz" || name == "fire.ignite") { out_cue = SoundCue::Fizz; return true; }
+    if (name == "random.break") { out_cue = SoundCue::BreakTool; return true; }
+    return false;
+}
+
+SoundCue dig_cue_for_block(uint16_t block_id) {
+    switch (block_id) {
+        case 2: case 3: case 6: case 18: case 31: case 32: case 37: case 38:
+        case 39: case 40: case 59: case 60: case 81: case 83: case 86: case 91:
+        case 103: case 104: case 105: case 106: case 110: case 111: case 115:
+        case 141: case 142: case 161: case 170: case 175:
+            return SoundCue::DigGrass;
+        case 12: case 88:
+            return SoundCue::DigSand;
+        case 13:
+            return SoundCue::DigGravel;
+        case 20: case 79: case 89: case 95: case 102: case 138: case 160: case 169: case 174:
+            return SoundCue::DigGlass;
+        case 78: case 80:
+            return SoundCue::DigSnow;
+        case 35: case 171:
+            return SoundCue::DigCloth;
+        case 5: case 17: case 25: case 26: case 47: case 53: case 54: case 58:
+        case 63: case 64: case 65: case 68: case 72: case 84: case 85: case 96:
+        case 99: case 100: case 107: case 125: case 126: case 134: case 135: case 136:
+        case 143: case 146: case 162: case 163: case 164: case 176: case 177:
+        case 183: case 184: case 185: case 186: case 187: case 188: case 189:
+        case 190: case 191: case 192: case 193: case 194: case 195: case 196: case 197:
+            return SoundCue::Block;
+        default:
+            return SoundCue::DigStone;
+    }
 }
 
 SoundCueEngine::~SoundCueEngine() {
@@ -200,7 +280,7 @@ void SoundCueEngine::worker_loop() {
             struct Header { char magic[4]; uint32_t version; uint32_t rate; uint32_t num_cues; uint32_t num_entries; } hdr{};
             if (std::fread(&hdr, 1, sizeof(hdr), f) == sizeof(hdr) &&
                 std::memcmp(hdr.magic, "SS2A", 4) == 0 && hdr.version == 1u &&
-                hdr.rate == kSampleRate && hdr.num_entries > 0u && hdr.num_entries <= 256u) {
+                hdr.rate == kSampleRate && hdr.num_entries > 0u && hdr.num_entries <= 512u) {
                 for (uint32_t i = 0; i < hdr.num_entries; ++i) {
                     uint32_t cue_idx = 0, n_samples = 0;
                     if (std::fread(&cue_idx, 1, 4, f) != 4 || std::fread(&n_samples, 1, 4, f) != 4) break;

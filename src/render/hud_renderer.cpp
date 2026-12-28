@@ -432,6 +432,8 @@ void HudRenderer::end_and_draw(uint32_t win_w, uint32_t win_h, bool already_2d_s
         gl::glDisable(GL_CULL_FACE);
     }
     gl::glEnable(GL_BLEND);
+    gl::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    gl::glBindTextureUnit(1, atlas_tex_);
 
     gl::glUseProgram(program_);
     if (win_w != last_win_w_ || win_h != last_win_h_) {

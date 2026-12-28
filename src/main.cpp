@@ -1670,7 +1670,6 @@ int main(int argc, char** argv) {
                             if (me.pressed && window.is_pointer_locked()) {
                                 session.queue_left_click(t_input_now);
                                 swing_anim = 0.01f;
-                                audio.play(ss::SoundCue::SwordSwing);
                             } else if (!me.pressed) {
                                 session.queue_left_release();
                             }
@@ -1770,7 +1769,7 @@ int main(int argc, char** argv) {
 
             if (use_textured_world) {
                 const bool initial_load = (tworld.total_quads() == 0u);
-                const size_t snap_budget = initial_load ? 24u : 2u;
+                const size_t snap_budget = initial_load ? 24u : 6u;
                 const int32_t cam_cx = static_cast<int32_t>(std::floor(eye.x)) >> 4;
                 const int32_t cam_sy = std::clamp(static_cast<int32_t>(std::floor(eye.y)) >> 4, 0, 15);
                 const int32_t cam_cz = static_cast<int32_t>(std::floor(eye.z)) >> 4;
@@ -1778,6 +1777,7 @@ int main(int argc, char** argv) {
                 const ss::TexturedMeshOptions mopts{cfg.biome_blend, cfg.better_snow, cfg.connected_textures};
                 const float now_s = static_cast<float>(static_cast<double>(t_frame_start - t_loop_start) * 1e-9);
                 for (const auto& snap : dirty_snaps) {
+                    tmd_scratch.clear();
                     ss::build_textured_section_mesh(world, snap.key.cx, snap.key.sy, snap.key.cz,
                                                     palette, tmd_scratch, mopts);
                     tworld.upsert_section(snap.key, tmd_scratch, now_s);
@@ -1923,12 +1923,22 @@ int main(int argc, char** argv) {
                     particles.spawn_burst(sp, 8, 1.0f, 0.95f, 0.82f, 2.8f, true);
                 }
             }
-            if (session.consume_block_cue()) {
-                audio.play(ss::SoundCue::Block);
+            {
+                uint16_t cue_bid = 0;
+                if (session.consume_block_cue_id(cue_bid)) {
+                    audio.play(ss::dig_cue_for_block(cue_bid));
+                }
             }
             if (session.consume_hurt_cue()) {
                 audio.play(ss::SoundCue::Hurt);
                 hurt_flash_until_ns = t_frame_start + 140000000ULL;
+            }
+            {
+                std::vector<ss::SoundCue> srv_sounds;
+                session.drain_server_sounds(srv_sounds);
+                for (ss::SoundCue sc : srv_sounds) {
+                    audio.play(sc);
+                }
             }
 
             const bool spawned_now = session.has_spawned;
@@ -2037,13 +2047,15 @@ int main(int argc, char** argv) {
                                cfg.dynamic_lights, fp.dyn_lights, edl, fp.dyn_light_count);
 
             if (online_mode) {
-                entity_renderer.prepare_entities(&tworld.last_frustum(), eye, session.entities, frame_alpha,
+                const ss::Frustum cur_frustum = ss::Frustum::from_view_proj(vp);
+                entity_renderer.prepare_entities(&cur_frustum, eye, session.entities, frame_alpha,
                                                  session.entity_id, online_slot, &world, &palette,
                                                  cfg.entity_culling, cfg.render_distance, t_anim_sec,
                                                  cfg.capes, tworld.last_lighting().day_factor);
             }
             ss::Mat4 lvp{};
-            if (tworld.prepare_shadows(fp, online_mode, lvp)) {
+            const bool want_ent_shadow = online_mode && (entity_renderer.last_box_count() > 0u);
+            if (tworld.prepare_shadows(fp, want_ent_shadow, lvp)) {
                 entity_renderer.draw_shadow(lvp, online_slot);
                 tworld.end_entity_shadow_pass();
             }
@@ -2066,14 +2078,14 @@ int main(int argc, char** argv) {
             particles.update_and_render(vp, eye, cright, cup, &world, active_weather,
                                         wl.day_factor, cfg.effective_particle_level(),
                                         static_cast<float>(dt_s), t_anim_sec, online_slot);
-            tworld.end_hdr_and_resolve(fp, trs, window.target_fbo());
+            tworld.draw_translucent_pass(fp, trs);
             if (online_mode && !switcher_open && !gfx_menu_open && !session.inv.any_window_open()) {
-                ss::gl::glBindFramebuffer(GL_FRAMEBUFFER, window.target_fbo());
                 const ss::ItemStack& held = session.inv.held_item();
                 entity_renderer.render_first_person_hand(
                     window.width(), window.height(), held.id, held.damage, 0u, false,
                     swing_anim, walk_bob_phase, t_anim_sec, online_slot, &elp);
             }
+            tworld.resolve_hdr(fp, trs, window.target_fbo());
             rm.draw_calls = trs.draw_calls;
             rm.visible_sections = trs.visible_sections;
             rm.gpu_elapsed_ns = trs.gpu_elapsed_ns;

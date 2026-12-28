@@ -199,6 +199,7 @@ constexpr int32_t kS_MultiBlockChange = 0x22;
 constexpr int32_t kS_BlockChange = 0x23;
 constexpr int32_t kS_MapChunkBulk = 0x26;
 constexpr int32_t kS_Explosion = 0x27;
+constexpr int32_t kS_SoundEffect = 0x29;
 constexpr int32_t kS_ChangeGameState = 0x2B;
 constexpr int32_t kS_OpenWindow = 0x2D;
 constexpr int32_t kS_CloseWindow = 0x2E;

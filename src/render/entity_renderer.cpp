@@ -438,12 +438,12 @@ void push_humanoid_player(std::vector<EntityPartGPU>& out, const Entity& e,
     // Velocity-driven vanilla 1.8.9 stride: stationary AFK players stand naturally with gentle breathing!
     const float stride = std::sin(limb_swing * 0.6662f) * 1.15f * limb_amt;
     const float stride_mag = std::fabs(stride);
-    const float breathe = std::sin(anim_t * 1.8f + static_cast<float>(e.id) * 0.7f) * 0.032f;
+    const float breathe = std::sin(anim_t * 1.8f + static_cast<float>(e.id) * 0.7f) * 0.018f;
     const float swing = (e.swing_ticks > 0) ? (std::sin(static_cast<float>(e.swing_ticks) / 6.0f * 3.14159f) * 1.25f) : 0.0f;
-    const float rarm_pitch = -stride * 0.72f - swing - (e.equipment_id[0] == 261 ? 1.15f : (e.equipment_id[0] == 50 ? 0.58f : (0.04f + breathe)));
+    const float rarm_pitch = -stride * 0.72f - swing - (e.equipment_id[0] == 261 ? 1.15f : (e.equipment_id[0] == 50 ? 0.58f : breathe));
     const float larm_pitch = stride * 0.72f + breathe;
-    const float rarm_roll = 0.045f + breathe * 0.45f;
-    const float larm_roll = -0.045f - breathe * 0.45f;
+    const float rarm_roll = 0.03f + breathe * 0.4f;
+    const float larm_roll = -0.03f - breathe * 0.4f;
 
     const float head_pitch = std::clamp(e.pitch * kDegToRad, -1.2f, 1.2f) + injured_lean * 0.5f;
     const float rleg_y = 12.0f * kPx;
@@ -1168,11 +1168,13 @@ void EntityRenderer::render_first_person_hand(
     EntityLightParams dl{};
     const EntityLightParams& lp = light ? *light : dl;
 
-    // Clear depth bit not needed: disable depth test against world or clear only via GL_ALWAYS depth override
-    gl::glClear(GL_DEPTH_BUFFER_BIT);
+    // Reversed-Z depth clear MUST write 0.0f (default glClearDepth=1.0 rejects every fragment under GL_GREATER)
+    const float zero_depth = 0.0f;
+    gl::glDisable(GL_BLEND);
+    gl::glDepthMask(GL_TRUE);
+    gl::glClearBufferfv(GL_DEPTH, 0, &zero_depth);
     gl::glEnable(GL_DEPTH_TEST);
     gl::glDepthFunc(GL_GREATER);
-    gl::glDepthMask(GL_TRUE);
     gl::glEnable(GL_CULL_FACE);
     gl::glCullFace(GL_BACK);
     gl::glFrontFace(GL_CCW);

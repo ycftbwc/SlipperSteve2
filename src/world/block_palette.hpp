@@ -29,6 +29,21 @@ enum BlockVisualShape : uint8_t {
     SHAPE_RAIL = 13,
     SHAPE_DOOR = 14,
     SHAPE_TRAPDOOR = 15,
+    SHAPE_VINE = 16,
+    SHAPE_CACTUS = 17,
+    SHAPE_FARMLAND = 18,
+    SHAPE_CHEST = 19,
+    SHAPE_BED = 20,
+    SHAPE_PRESSURE_PLATE = 21,
+    SHAPE_BUTTON = 22,
+    SHAPE_ENCHANT_TABLE = 23,
+    SHAPE_CAKE = 24,
+    SHAPE_LOW_SLAB = 25,
+    SHAPE_WALL = 26,
+    SHAPE_FENCE_GATE = 27,
+    SHAPE_SOUL_SAND = 28,
+    SHAPE_ANVIL = 29,
+    SHAPE_HOPPER = 30,
 };
 
 enum TexFlags : uint16_t {

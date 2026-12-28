@@ -299,57 +299,76 @@ void BlockPalette::enable_full_visuals() {
     };
 
     for (int id = 1; id < 198; ++id) {
-        if (state_kind[id << 4] == BLK_KIND_AIR) {
-            state_kind[id << 4] = BLK_KIND_OPAQUE;
-        }
         for (int m = 0; m < 16; ++m) {
-            state_shape[(id << 4) | m] = SHAPE_CUBE;
+            const int st = (id << 4) | m;
+            state_kind[st] = BLK_KIND_OPAQUE;
+            state_shape[st] = SHAPE_CUBE;
+            if (state_color[st] == 0u) {
+                state_color[st] = rgba(160, 160, 160);
+            }
         }
     }
-    set_vis(0, BLK_KIND_AIR, SHAPE_CUBE);
+    // Truly invisible / technical blocks stay AIR
+    set_vis(0, BLK_KIND_AIR, SHAPE_CUBE);    // air
+    set_vis(36, BLK_KIND_AIR, SHAPE_CUBE);   // piston_extension
+    set_vis(166, BLK_KIND_AIR, SHAPE_CUBE);  // barrier
 
     // Water & translucent blocks
     set_vis(8, BLK_KIND_TRANSLUCENT, SHAPE_WATER);
     set_vis(9, BLK_KIND_TRANSLUCENT, SHAPE_WATER);
+    set_vis(20, BLK_KIND_TRANSLUCENT, SHAPE_CUBE);   // clear glass
     set_vis(79, BLK_KIND_TRANSLUCENT, SHAPE_CUBE);   // ice
     set_vis(90, BLK_KIND_TRANSLUCENT, SHAPE_CUBE);   // portal
     set_vis(95, BLK_KIND_TRANSLUCENT, SHAPE_CUBE);   // stained glass
     set_vis(160, BLK_KIND_TRANSLUCENT, SHAPE_PANE);  // stained glass pane
     set_vis(165, BLK_KIND_TRANSLUCENT, SHAPE_CUBE);  // slime
 
-    // Cutout alpha-tested foliage, flora, glass, iron bars, rails, doors, vines
-    set_vis(6, BLK_KIND_CUTOUT, SHAPE_CROSS);    // sapling
-    set_vis(18, BLK_KIND_CUTOUT, SHAPE_CUBE);    // leaves
-    set_vis(161, BLK_KIND_CUTOUT, SHAPE_CUBE);   // leaves2
-    set_vis(20, BLK_KIND_TRANSLUCENT, SHAPE_CUBE);    // clear glass
-    set_vis(30, BLK_KIND_CUTOUT, SHAPE_CROSS);   // cobweb
-    set_vis(31, BLK_KIND_CUTOUT, SHAPE_CROSS);   // tallgrass / fern / deadbush
-    set_vis(32, BLK_KIND_CUTOUT, SHAPE_CROSS);   // deadbush
-    set_vis(37, BLK_KIND_CUTOUT, SHAPE_CROSS);   // dandelion
-    set_vis(38, BLK_KIND_CUTOUT, SHAPE_CROSS);   // poppy / flowers
-    set_vis(39, BLK_KIND_CUTOUT, SHAPE_CROSS);   // brown mushroom
-    set_vis(40, BLK_KIND_CUTOUT, SHAPE_CROSS);   // red mushroom
-    set_vis(50, BLK_KIND_CUTOUT, SHAPE_TORCH);   // torch
-    set_vis(51, BLK_KIND_CUTOUT, SHAPE_CROSS);   // fire
-    set_vis(59, BLK_KIND_CUTOUT, SHAPE_CROSS);   // wheat
-    set_vis(65, BLK_KIND_CUTOUT, SHAPE_LADDER);  // ladder
-    set_vis(27, BLK_KIND_CUTOUT, SHAPE_RAIL);    // powered rail
-    set_vis(28, BLK_KIND_CUTOUT, SHAPE_RAIL);    // detector rail
-    set_vis(66, BLK_KIND_CUTOUT, SHAPE_RAIL);    // rail
-    set_vis(157, BLK_KIND_CUTOUT, SHAPE_RAIL);   // activator rail
+    // Cutout alpha-tested foliage, flora, crops, signs, hooks, banners
+    set_vis(6, BLK_KIND_CUTOUT, SHAPE_CROSS);     // sapling
+    set_vis(18, BLK_KIND_CUTOUT, SHAPE_CUBE);     // leaves
+    set_vis(161, BLK_KIND_CUTOUT, SHAPE_CUBE);    // leaves2
+    set_vis(30, BLK_KIND_CUTOUT, SHAPE_CROSS);    // cobweb
+    set_vis(31, BLK_KIND_CUTOUT, SHAPE_CROSS);    // tallgrass / fern / deadbush
+    set_vis(32, BLK_KIND_CUTOUT, SHAPE_CROSS);    // deadbush
+    set_vis(37, BLK_KIND_CUTOUT, SHAPE_CROSS);    // dandelion
+    set_vis(38, BLK_KIND_CUTOUT, SHAPE_CROSS);    // poppy / flowers
+    set_vis(39, BLK_KIND_CUTOUT, SHAPE_CROSS);    // brown mushroom
+    set_vis(40, BLK_KIND_CUTOUT, SHAPE_CROSS);    // red mushroom
+    set_vis(50, BLK_KIND_CUTOUT, SHAPE_TORCH);    // torch
+    set_vis(51, BLK_KIND_CUTOUT, SHAPE_CROSS);    // fire
+    set_vis(55, BLK_KIND_CUTOUT, SHAPE_PRESSURE_PLATE);  // redstone wire (flat cutout)
+    set_vis(59, BLK_KIND_CUTOUT, SHAPE_CROSS);    // wheat
+    set_vis(63, BLK_KIND_CUTOUT, SHAPE_CROSS);    // standing sign
+    set_vis(65, BLK_KIND_CUTOUT, SHAPE_LADDER);   // ladder
+    set_vis(68, BLK_KIND_CUTOUT, SHAPE_CROSS);    // wall sign
+    set_vis(69, BLK_KIND_CUTOUT, SHAPE_CROSS);    // lever
+    set_vis(27, BLK_KIND_CUTOUT, SHAPE_RAIL);     // powered rail
+    set_vis(28, BLK_KIND_CUTOUT, SHAPE_RAIL);     // detector rail
+    set_vis(66, BLK_KIND_CUTOUT, SHAPE_RAIL);     // rail
+    set_vis(157, BLK_KIND_CUTOUT, SHAPE_RAIL);    // activator rail
     for (int id : {64, 71, 193, 194, 195, 196, 197}) {
         set_vis(id, BLK_KIND_CUTOUT, SHAPE_DOOR);
     }
     set_vis(96, BLK_KIND_CUTOUT, SHAPE_TRAPDOOR);   // wooden trapdoor
     set_vis(167, BLK_KIND_CUTOUT, SHAPE_TRAPDOOR);  // iron trapdoor
-    set_vis(75, BLK_KIND_CUTOUT, SHAPE_TORCH);   // redstone torch off
-    set_vis(76, BLK_KIND_CUTOUT, SHAPE_TORCH);   // redstone torch on
-    set_vis(83, BLK_KIND_CUTOUT, SHAPE_CROSS);   // sugar cane
-    set_vis(101, BLK_KIND_CUTOUT, SHAPE_PANE);   // iron bars
-    set_vis(102, BLK_KIND_CUTOUT, SHAPE_PANE);   // glass pane
-    set_vis(106, BLK_KIND_CUTOUT, SHAPE_CROSS);  // vines
-    set_vis(111, BLK_KIND_CUTOUT, SHAPE_LILY);   // lily pad
-    set_vis(175, BLK_KIND_CUTOUT, SHAPE_CROSS);  // double plant
+    set_vis(75, BLK_KIND_CUTOUT, SHAPE_TORCH);      // redstone torch off
+    set_vis(76, BLK_KIND_CUTOUT, SHAPE_TORCH);      // redstone torch on
+    set_vis(83, BLK_KIND_CUTOUT, SHAPE_CROSS);      // sugar cane
+    set_vis(101, BLK_KIND_CUTOUT, SHAPE_PANE);      // iron bars
+    set_vis(102, BLK_KIND_CUTOUT, SHAPE_PANE);      // glass pane
+    set_vis(104, BLK_KIND_CUTOUT, SHAPE_CROSS);     // pumpkin stem
+    set_vis(105, BLK_KIND_CUTOUT, SHAPE_CROSS);     // melon stem
+    set_vis(106, BLK_KIND_CUTOUT, SHAPE_VINE);      // vines (wall-mounted)
+    set_vis(111, BLK_KIND_CUTOUT, SHAPE_LILY);      // lily pad
+    set_vis(115, BLK_KIND_CUTOUT, SHAPE_CROSS);     // nether wart
+    set_vis(131, BLK_KIND_CUTOUT, SHAPE_CROSS);     // tripwire hook
+    set_vis(132, BLK_KIND_CUTOUT, SHAPE_PRESSURE_PLATE);  // tripwire
+    set_vis(140, BLK_KIND_CUTOUT, SHAPE_CROSS);     // flower pot
+    set_vis(141, BLK_KIND_CUTOUT, SHAPE_CROSS);     // carrots
+    set_vis(142, BLK_KIND_CUTOUT, SHAPE_CROSS);     // potatoes
+    set_vis(175, BLK_KIND_CUTOUT, SHAPE_CROSS);     // double plant
+    set_vis(176, BLK_KIND_CUTOUT, SHAPE_CROSS);     // standing banner
+    set_vis(177, BLK_KIND_CUTOUT, SHAPE_CROSS);     // wall banner
 
     // Slabs (lower / upper based on meta & 8)
     for (int id : {44, 126, 182}) {
@@ -363,10 +382,38 @@ void BlockPalette::enable_full_visuals() {
     for (int id : {53, 67, 108, 109, 114, 128, 134, 135, 136, 156, 163, 164, 180}) {
         set_vis(id, BLK_KIND_OPAQUE, SHAPE_STAIR);
     }
-    // Fences & cobblestone wall
-    for (int id : {85, 107, 113, 139, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192}) {
+    // Fences, walls & fence gates
+    for (int id : {85, 113, 188, 189, 190, 191, 192}) {
         set_vis(id, BLK_KIND_OPAQUE, SHAPE_FENCE);
     }
+    set_vis(139, BLK_KIND_OPAQUE, SHAPE_WALL);
+    for (int id : {107, 183, 184, 185, 186, 187}) {
+        set_vis(id, BLK_KIND_OPAQUE, SHAPE_FENCE_GATE);
+    }
+    // Non-full solid utility & deco blocks
+    set_vis(26, BLK_KIND_OPAQUE, SHAPE_BED);
+    set_vis(54, BLK_KIND_OPAQUE, SHAPE_CHEST);
+    set_vis(130, BLK_KIND_OPAQUE, SHAPE_CHEST);
+    set_vis(146, BLK_KIND_OPAQUE, SHAPE_CHEST);
+    set_vis(60, BLK_KIND_OPAQUE, SHAPE_FARMLAND);
+    set_vis(70, BLK_KIND_OPAQUE, SHAPE_PRESSURE_PLATE);
+    set_vis(72, BLK_KIND_OPAQUE, SHAPE_PRESSURE_PLATE);
+    set_vis(147, BLK_KIND_OPAQUE, SHAPE_PRESSURE_PLATE);
+    set_vis(148, BLK_KIND_OPAQUE, SHAPE_PRESSURE_PLATE);
+    set_vis(77, BLK_KIND_OPAQUE, SHAPE_BUTTON);
+    set_vis(143, BLK_KIND_OPAQUE, SHAPE_BUTTON);
+    set_vis(81, BLK_KIND_OPAQUE, SHAPE_CACTUS);
+    set_vis(92, BLK_KIND_OPAQUE, SHAPE_CAKE);
+    set_vis(93, BLK_KIND_OPAQUE, SHAPE_LOW_SLAB);
+    set_vis(94, BLK_KIND_OPAQUE, SHAPE_LOW_SLAB);
+    set_vis(149, BLK_KIND_OPAQUE, SHAPE_LOW_SLAB);
+    set_vis(150, BLK_KIND_OPAQUE, SHAPE_LOW_SLAB);
+    set_vis(151, BLK_KIND_OPAQUE, SHAPE_LOW_SLAB);
+    set_vis(178, BLK_KIND_OPAQUE, SHAPE_LOW_SLAB);
+    set_vis(116, BLK_KIND_OPAQUE, SHAPE_ENCHANT_TABLE);
+    set_vis(145, BLK_KIND_OPAQUE, SHAPE_ANVIL);
+    set_vis(154, BLK_KIND_OPAQUE, SHAPE_HOPPER);
+
     // Carpet & snow layers
     set_vis(171, BLK_KIND_OPAQUE, SHAPE_CARPET);
     for (int m = 0; m < 16; ++m) {
@@ -394,6 +441,8 @@ void BlockPalette::rebuild_occludes() {
             case 60:                                        // farmland
             case 64: case 71: case 96: case 167:
             case 193: case 194: case 195: case 196: case 197: // doors/trapdoors
+            case 70: case 72: case 147: case 148:           // pressure plates
+            case 77: case 143:                              // buttons
             case 78:                                        // snow layer
             case 81:                                        // cactus
             case 85: case 107: case 113: case 139:
@@ -401,15 +450,19 @@ void BlockPalette::rebuild_occludes() {
             case 188: case 189: case 190: case 191: case 192: // fences/walls/gates
             case 88:                                        // soul sand
             case 92:                                        // cake
+            case 93: case 94: case 149: case 150:           // repeaters/comparators
             case 116: case 117: case 118: case 120: case 122:
             case 138: case 145: case 151: case 154: case 178: // utility partial blocks
+            case 171:                                       // carpet
                 return false;
             default:
                 return true;
         }
     };
     for (uint16_t st = 0; st < 4096u; ++st) {
-        state_occludes[st] = (state_kind[st] == BLK_KIND_OPAQUE && is_full_occluder_id(st >> 4)) ? 1u : 0u;
+        state_occludes[st] = (state_kind[st] == BLK_KIND_OPAQUE &&
+                              state_shape[st] == SHAPE_CUBE &&
+                              is_full_occluder_id(st >> 4)) ? 1u : 0u;
     }
 }
 

@@ -701,6 +701,9 @@ void populate_combat_stress_entities(EntityManager& em, float time_sec) {
         e.yaw = e.prev_yaw = yaw;
         e.head_yaw = e.prev_head_yaw = (!is_mob && (i == 0 || i == 3 || i == 6)) ? (yaw + 30.0f) : face_cam_yaw;
         e.pitch = std::sin(time_sec * 1.4f + i) * 6.0f;
+        e.limb_swing = time_sec * (is_mob ? 4.2f : 6.4f) + static_cast<float>(i) * 1.15f;
+        e.limb_swing_amount = is_mob ? 0.52f : 0.78f;
+        e.prev_limb_swing_amount = e.limb_swing_amount;
         e.swing_ticks = (!is_mob && (i % 3 == 0)) ? ((static_cast<int>(time_sec * 10.0f) + i) % 7) : 0;
         e.hurt_ticks = (i == 5 || i == 17) ? ((static_cast<int>(time_sec * 6.0f) % 8 == 0) ? 6 : 0) : 0;
 

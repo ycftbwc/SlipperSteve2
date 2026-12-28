@@ -2186,7 +2186,107 @@ void test_chunk_light_biomes_and_visual_palette() {
     SS_CHECK(pal.kind_for_state(53 << 4) == ss::BLK_KIND_OPAQUE);
     SS_CHECK(pal.shape_for_state(53 << 4) == ss::SHAPE_STAIR);
 
+    // Phase 3.2 regression: non-full blocks, invisible barrier, non-occluding shapes, and out.clear()
+    SS_CHECK(pal.shape_for_state(83 << 4) == ss::SHAPE_CROSS);           // sugar cane
+    SS_CHECK(pal.shape_for_state((175 << 4) | 2) == ss::SHAPE_CROSS);    // double tallgrass
+    SS_CHECK(pal.shape_for_state((59 << 4) | 7) == ss::SHAPE_CROSS);     // wheat
+    SS_CHECK(pal.shape_for_state((141 << 4) | 3) == ss::SHAPE_CROSS);    // carrots
+    SS_CHECK(pal.shape_for_state(67 << 4) == ss::SHAPE_STAIR);           // cobble stairs
+    SS_CHECK(pal.shape_for_state((65 << 4) | 2) == ss::SHAPE_LADDER);    // ladder
+    SS_CHECK(pal.shape_for_state((66 << 4) | 1) == ss::SHAPE_RAIL);      // rail
+    SS_CHECK(pal.shape_for_state((64 << 4) | 0) == ss::SHAPE_DOOR);      // door
+    SS_CHECK(pal.shape_for_state((106 << 4) | 4) == ss::SHAPE_VINE);     // vine
+    SS_CHECK(pal.shape_for_state(54 << 4) == ss::SHAPE_CHEST);           // chest
+    SS_CHECK(pal.shape_for_state(26 << 4) == ss::SHAPE_BED);             // bed
+    SS_CHECK(pal.shape_for_state(81 << 4) == ss::SHAPE_CACTUS);          // cactus
+    SS_CHECK(pal.kind_for_state(166 << 4) == ss::BLK_KIND_AIR);          // barrier stays invisible
+    SS_CHECK(!pal.occludes_for_state(83 << 4));
+    SS_CHECK(!pal.occludes_for_state((31 << 4) | 1));
+    SS_CHECK(!pal.occludes_for_state(53 << 4));
+    SS_CHECK(!pal.occludes_for_state((65 << 4) | 2));
+    SS_CHECK(!pal.occludes_for_state(66 << 4));
+    SS_CHECK(!pal.occludes_for_state(64 << 4));
+    SS_CHECK(!pal.occludes_for_state(106 << 4));
+    SS_CHECK(!pal.occludes_for_state(70 << 4));
+
     std::printf("[PASS] test_chunk_light_biomes_and_visual_palette\n");
+}
+
+void test_phase32_streaming_clear_anims_and_vanilla_sounds() {
+    ss::BlockPalette pal;
+    pal.init_defaults(false);
+    pal.enable_full_visuals();
+    for (int st = 0; st < 4096; ++st) {
+        for (int f = 0; f < 6; ++f) {
+            pal.face_layer[st][f] = 0;
+            pal.face_flags[st][f] = 0;
+        }
+    }
+
+    ss::ChunkWorld w;
+    w.set_block_state(2, 64, 2, 83u << 4);          // sugar cane
+    w.set_block_state(3, 64, 2, (31u << 4) | 1u);   // tallgrass
+    w.set_block_state(4, 64, 2, 53u << 4);          // oak stairs
+    w.set_block_state(5, 64, 2, (65u << 4) | 2u);   // ladder
+    w.set_block_state(6, 64, 2, (66u << 4) | 1u);   // rail
+    w.set_block_state(7, 64, 2, 64u << 4);          // door
+    w.set_block_state(8, 64, 2, 166u << 4);         // barrier (should emit 0 quads)
+
+    ss::TexturedMeshData md;
+    ss::build_textured_section_mesh(w, 0, 4, 0, pal, md);
+    SS_CHECK(!md.empty());
+    const size_t q_cut = md.cutout.size();
+    size_t q_op = 0;
+    for (int f = 0; f < 7; ++f) q_op += md.op_face[f].size();
+    SS_CHECK(q_cut > 0u);
+    SS_CHECK(q_op > 0u);
+
+    // Calling again on the SAME TexturedMeshData MUST clear (no O(N^2) doubling!)
+    ss::build_textured_section_mesh(w, 0, 4, 0, pal, md);
+    size_t q_op2 = 0;
+    for (int f = 0; f < 7; ++f) q_op2 += md.op_face[f].size();
+    SS_CHECK(md.cutout.size() == q_cut);
+    SS_CHECK(q_op2 == q_op);
+
+    // Calling on an empty section MUST clear md to empty()
+    ss::build_textured_section_mesh(w, 0, 9, 0, pal, md);
+    SS_CHECK(md.empty());
+
+    // Barrier-only section emits 0 quads
+    ss::ChunkWorld wb;
+    wb.set_block_state(1, 64, 1, 166u << 4);
+    ss::build_textured_section_mesh(wb, 0, 4, 0, pal, md);
+    SS_CHECK(md.empty());
+
+    // Velocity-driven entity animations: AFK decays to 0, moving ramps up
+    ss::EntityManager em;
+    ss::Entity e{};
+    e.id = 42;
+    e.kind = ss::Entity::Kind::PLAYER;
+    e.pos_x = e.prev_x = e.target_x = 0.0;
+    e.pos_y = e.prev_y = e.target_y = 64.0;
+    e.pos_z = e.prev_z = e.target_z = 0.0;
+    e.limb_swing_amount = 0.8f;
+    em.entities[42] = e;
+    for (int t = 0; t < 20; ++t) em.tick();
+    SS_CHECK(em.entities[42].limb_swing_amount == 0.0f);
+    em.entities[42].target_z = 2.0;
+    em.entities[42].lerp_steps = 3;
+    for (int t = 0; t < 3; ++t) em.tick();
+    SS_CHECK(em.entities[42].limb_swing_amount > 0.2f);
+
+    // Vanilla MC 1.8.9 sound name & material dig mapping
+    ss::SoundCue sc{};
+    SS_CHECK(ss::map_mc189_sound_name("dig.stone", sc) && sc == ss::SoundCue::DigStone);
+    SS_CHECK(ss::map_mc189_sound_name("random.orb", sc) && sc == ss::SoundCue::Orb);
+    SS_CHECK(ss::map_mc189_sound_name("random.door_open", sc) && sc == ss::SoundCue::DoorOpen);
+    SS_CHECK(ss::map_mc189_sound_name("mob.zombie.hurt", sc) && sc == ss::SoundCue::Hurt);
+    SS_CHECK(ss::dig_cue_for_block(1) == ss::SoundCue::DigStone);
+    SS_CHECK(ss::dig_cue_for_block(2) == ss::SoundCue::DigGrass);
+    SS_CHECK(ss::dig_cue_for_block(20) == ss::SoundCue::DigGlass);
+    SS_CHECK(ss::dig_cue_for_block(5) == ss::SoundCue::Block);
+
+    std::printf("[PASS] test_phase32_streaming_clear_anims_and_vanilla_sounds\n");
 }
 
 }  // namespace
@@ -2205,6 +2305,7 @@ int main() {
     test_hud_state_and_audio();
     test_optimizations_and_autotool();
     test_chunk_light_biomes_and_visual_palette();
+    test_phase32_streaming_clear_anims_and_vanilla_sounds();
     std::printf("All SlipperSteve2 tests passed.\n");
     return 0;
 }

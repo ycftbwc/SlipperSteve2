@@ -5,6 +5,7 @@
 #include "net/protocol47.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace ss {
@@ -47,8 +48,10 @@ void GameSession::start(const Config& cfg) {
     hud_state.clear();
     pending_hurt_cue = false;
     pending_block_cue = false;
+    pending_block_id_ = 0;
     pending_hit_cue = false;
     pending_crit_cue = false;
+    pending_server_sounds_.clear();
     pending_lmb_clicks_.clear();
     pending_rmb_clicks_ = 0;
     pending_lmb_release_ = false;
@@ -241,6 +244,7 @@ bool GameSession::start_digging_block(const RaycastResult& hit, ChunkWorld& worl
 
     if (gamemode == 1) {
         pending_block_cue = true;
+        pending_block_id_ = bid;
         is_digging = false;
         dig_delay_ticks = 5;
         predict_block_change(world, hit.bx, hit.by, hit.bz, 0u);
@@ -251,6 +255,7 @@ bool GameSession::start_digging_block(const RaycastResult& hit, ChunkWorld& worl
         haste_amp, mining_fatigue_amp);
     if (dmg >= 1.0f) {
         pending_block_cue = true;
+        pending_block_id_ = bid;
         is_digging = false;
         dig_delay_ticks = 0;
         predict_block_change(world, hit.bx, hit.by, hit.bz, 0u);
@@ -562,6 +567,7 @@ RaycastResult GameSession::perform_right_click(
             ++block_places_sent;
             right_click_delay_ticks = 4;
             pending_block_cue = true;
+            pending_block_id_ = static_cast<uint16_t>(held.id > 0 ? held.id : 0);
             if (is_block_item) {
                 const bool complex_multi = (held.id == 26 || held.id == 64 || held.id == 71 ||
                                             (held.id >= 193 && held.id <= 197));
@@ -896,6 +902,26 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             float mx = 0, my = 0, mz = 0;
             if (r.read_f32(mx) && r.read_f32(my) && r.read_f32(mz)) {
                 physics.apply_explosion_motion(mx, my, mz);
+            }
+            break;
+        }
+        case p47::kS_SoundEffect: {
+            std::string sname;
+            int32_t sx = 0, sy = 0, sz = 0;
+            float vol = 1.0f;
+            uint8_t pitch = 63u;
+            if (r.read_string(sname) && r.read_i32(sx) && r.read_i32(sy) && r.read_i32(sz) &&
+                r.read_f32(vol) && r.read_u8(pitch)) {
+                const double dx = static_cast<double>(sx) / 8.0 - physics.pos_x;
+                const double dy = static_cast<double>(sy) / 8.0 - physics.pos_y;
+                const double dz = static_cast<double>(sz) / 8.0 - physics.pos_z;
+                const double max_d = 16.0 * std::max(1.0, static_cast<double>(vol));
+                if (dx * dx + dy * dy + dz * dz <= max_d * max_d && pending_server_sounds_.size() < 8u) {
+                    SoundCue cue{};
+                    if (map_mc189_sound_name(sname, cue)) {
+                        pending_server_sounds_.push_back(cue);
+                    }
+                }
             }
             break;
         }
@@ -1280,6 +1306,7 @@ void GameSession::update(uint64_t now_ns_val, const Config& cfg, const PlayerInp
                                     dig_progress = 0.0f;
                                     dig_delay_ticks = 5;
                                     pending_block_cue = true;
+                                    pending_block_id_ = bid;
                                 }
                             }
                         }

@@ -15,7 +15,7 @@ DEFAULT_ASSETS = Path("/home/user/archive/Minecraft/yenimc/assets")
 DEFAULT_OUT = Path.home() / ".cache/slippersteve2/vanilla_sounds.bin"
 SAMPLE_RATE = 44100
 
-# Matches ss::SoundCue enum order in src/audio/sound_cues.hpp (0..10)
+# Matches ss::SoundCue enum order in src/audio/sound_cues.hpp (0..32)
 CUE_SOURCES: list[tuple[str, list[str], float]] = [
     ("Hit", [
         "minecraft/sounds/damage/hit1.ogg",
@@ -76,13 +76,106 @@ CUE_SOURCES: list[tuple[str, list[str], float]] = [
         "minecraft/sounds/liquid/swim2.ogg",
     ], 0.35),
     ("SwordSwing", [
-        "minecraft/sounds/random/wood_click.ogg",
         "minecraft/sounds/step/cloth1.ogg",
         "minecraft/sounds/step/cloth2.ogg",
-    ], 0.45),
+    ], 0.25),
     ("MenuClick", [
         "minecraft/sounds/random/click.ogg",
     ], 0.65),
+    ("DigGrass", [
+        "minecraft/sounds/dig/grass1.ogg",
+        "minecraft/sounds/dig/grass2.ogg",
+        "minecraft/sounds/dig/grass3.ogg",
+        "minecraft/sounds/dig/grass4.ogg",
+    ], 0.65),
+    ("DigStone", [
+        "minecraft/sounds/dig/stone1.ogg",
+        "minecraft/sounds/dig/stone2.ogg",
+        "minecraft/sounds/dig/stone3.ogg",
+        "minecraft/sounds/dig/stone4.ogg",
+    ], 0.65),
+    ("DigSand", [
+        "minecraft/sounds/dig/sand1.ogg",
+        "minecraft/sounds/dig/sand2.ogg",
+        "minecraft/sounds/dig/sand3.ogg",
+        "minecraft/sounds/dig/sand4.ogg",
+    ], 0.65),
+    ("DigGravel", [
+        "minecraft/sounds/dig/gravel1.ogg",
+        "minecraft/sounds/dig/gravel2.ogg",
+        "minecraft/sounds/dig/gravel3.ogg",
+        "minecraft/sounds/dig/gravel4.ogg",
+    ], 0.65),
+    ("DigGlass", [
+        "minecraft/sounds/random/glass1.ogg",
+        "minecraft/sounds/random/glass2.ogg",
+        "minecraft/sounds/random/glass3.ogg",
+    ], 0.65),
+    ("DigSnow", [
+        "minecraft/sounds/dig/snow1.ogg",
+        "minecraft/sounds/dig/snow2.ogg",
+        "minecraft/sounds/dig/snow3.ogg",
+        "minecraft/sounds/dig/snow4.ogg",
+    ], 0.65),
+    ("DigCloth", [
+        "minecraft/sounds/dig/cloth1.ogg",
+        "minecraft/sounds/dig/cloth2.ogg",
+        "minecraft/sounds/dig/cloth3.ogg",
+        "minecraft/sounds/dig/cloth4.ogg",
+    ], 0.65),
+    ("Bow", [
+        "minecraft/sounds/random/bow.ogg",
+    ], 0.70),
+    ("BowHit", [
+        "minecraft/sounds/random/bowhit1.ogg",
+        "minecraft/sounds/random/bowhit2.ogg",
+        "minecraft/sounds/random/bowhit3.ogg",
+        "minecraft/sounds/random/bowhit4.ogg",
+    ], 0.70),
+    ("Pop", [
+        "minecraft/sounds/random/pop.ogg",
+    ], 0.55),
+    ("Orb", [
+        "minecraft/sounds/random/orb.ogg",
+    ], 0.50),
+    ("LevelUp", [
+        "minecraft/sounds/random/levelup.ogg",
+    ], 0.70),
+    ("Eat", [
+        "minecraft/sounds/random/eat1.ogg",
+        "minecraft/sounds/random/eat2.ogg",
+        "minecraft/sounds/random/eat3.ogg",
+    ], 0.65),
+    ("Explode", [
+        "minecraft/sounds/random/explode1.ogg",
+        "minecraft/sounds/random/explode2.ogg",
+        "minecraft/sounds/random/explode3.ogg",
+        "minecraft/sounds/random/explode4.ogg",
+    ], 0.75),
+    ("ChestOpen", [
+        "minecraft/sounds/random/chestopen.ogg",
+    ], 0.65),
+    ("ChestClose", [
+        "minecraft/sounds/random/chestclosed.ogg",
+    ], 0.65),
+    ("DoorOpen", [
+        "minecraft/sounds/random/door_open.ogg",
+    ], 0.65),
+    ("DoorClose", [
+        "minecraft/sounds/random/door_close.ogg",
+    ], 0.65),
+    ("NotePling", [
+        "minecraft/sounds/note/pling.ogg",
+    ], 0.70),
+    ("NoteHarp", [
+        "minecraft/sounds/note/harp.ogg",
+    ], 0.65),
+    ("Fizz", [
+        "minecraft/sounds/random/fizz.ogg",
+    ], 0.55),
+    ("BreakTool", [
+        "minecraft/sounds/random/break.ogg",
+    ], 0.70),
 ]
 
 

@@ -100,7 +100,7 @@ def read_str_buf(buf: bytes, pos: int):
     return buf[pos:pos + ln].decode("utf-8", "replace"), pos + ln
 
 
-def build_pvp_chunk_section(cx: int, cz: int, sy: int) -> bytearray:
+def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False) -> bytearray:
     """Builds 16x16x16 uint16 LE block-state array (id<<4 | meta) for a test BedWars arena."""
     blocks = bytearray(4096 * 2)
     base_x = cx * 16
@@ -112,6 +112,10 @@ def build_pvp_chunk_section(cx: int, cz: int, sy: int) -> bytearray:
         st = (bid << 4) | meta
         blocks[idx] = st & 0xFF
         blocks[idx + 1] = (st >> 8) & 0xFF
+
+    def set_w(wx: int, wy: int, wz: int, bid: int, meta: int = 0):
+        if base_x <= wx < base_x + 16 and base_y <= wy < base_y + 16 and base_z <= wz < base_z + 16:
+            set_b(wx - base_x, wy - base_y, wz - base_z, bid, meta)
 
     for lz in range(16):
         wz = base_z + lz
@@ -151,16 +155,67 @@ def build_pvp_chunk_section(cx: int, cz: int, sy: int) -> bytearray:
                         for wy in range(64, 67):
                             if base_y <= wy < base_y + 16:
                                 set_b(lx, wy - base_y, lz, 35, meta)
+    if demo_blocks:
+        # Solid grass garden deck directly in front of spawn (0.5, 65.5, -24.5) looking +Z
+        for wz in range(-26, -10):
+            for wx in range(-8, 9):
+                set_w(wx, 62, wz, 1)
+                set_w(wx, 63, wz, 2)
+        # Water pool + sand + 3-tall sugar cane
+        set_w(-5, 63, -17, 9); set_w(-5, 63, -16, 9); set_w(-4, 63, -17, 12); set_w(-4, 63, -16, 12)
+        set_w(-4, 64, -17, 83); set_w(-4, 65, -17, 83); set_w(-4, 66, -17, 83)
+        set_w(-4, 64, -16, 83); set_w(-4, 65, -16, 83)
+        # Tall grass, fern, double tallgrass, wheat, flowers, carrots
+        set_w(-3, 64, -17, 31, 1)
+        set_w(-2, 64, -17, 31, 2)
+        set_w(-1, 64, -17, 175, 2); set_w(-1, 65, -17, 175, 8)
+        set_w(0, 63, -17, 60, 7); set_w(0, 64, -17, 59, 7)
+        set_w(1, 63, -17, 60, 7); set_w(1, 64, -17, 141, 7)
+        set_w(2, 64, -17, 38, 0)
+        set_w(3, 64, -17, 37, 0)
+        # Torch on ground
+        set_w(0, 64, -18, 50, 5)
+        # Stairs (straight + corner), slab, fences, gate, wall, glass panes
+        set_w(-4, 64, -14, 53, 2); set_w(-3, 64, -14, 53, 2); set_w(-3, 64, -15, 53, 0)
+        set_w(-2, 64, -14, 67, 2)
+        set_w(-1, 64, -14, 44, 0)
+        set_w(0, 64, -14, 85, 0); set_w(1, 64, -14, 107, 0); set_w(2, 64, -14, 85, 0)
+        set_w(3, 64, -14, 139, 0)
+        set_w(-5, 64, -14, 102, 0); set_w(-5, 64, -15, 102, 0)
+        # Oak door framed by planks
+        set_w(-2, 64, -15, 5, 0); set_w(-2, 65, -15, 5, 0)
+        set_w(-1, 64, -15, 64, 3); set_w(-1, 65, -15, 64, 8)
+        set_w(0, 64, -15, 5, 0); set_w(0, 65, -15, 5, 0)
+        # Chest, bed, anvil, cactus
+        set_w(1, 64, -15, 54, 0)
+        set_w(2, 64, -15, 26, 0)
+        set_w(3, 63, -15, 12, 0); set_w(3, 64, -15, 81, 0); set_w(3, 65, -15, 81, 0)
+        # Stone pillar with ladder (north face) and vine (west face)
+        for wy in range(64, 67):
+            set_w(4, wy, -15, 4, 0)
+            set_w(4, wy, -16, 65, 2)
+        set_w(3, 65, -16, 106, 8)
+        # Flat + sloped rails
+        set_w(5, 64, -18, 66, 0)
+        set_w(5, 64, -17, 66, 0)
+        set_w(5, 64, -16, 66, 5)
+        set_w(5, 64, -15, 1, 0)
+        # Invisible barrier (must emit 0 quads!)
+        set_w(-6, 65, -17, 166, 0)
+        # Carpet + pressure plate + stone button
+        set_w(-2, 64, -16, 171, 14)
+        set_w(-1, 64, -16, 70, 0)
+        set_w(0, 65, -16, 77, 4)
     return blocks
 
 
-def build_map_chunk_bulk_payload(radius: int) -> bytes:
+def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False) -> bytes:
     cols = []
     data_buf = bytearray()
     for cz in range(-radius, radius + 1):
         for cx in range(-radius, radius + 1):
-            sec3 = build_pvp_chunk_section(cx, cz, 3)
-            sec4 = build_pvp_chunk_section(cx, cz, 4)
+            sec3 = build_pvp_chunk_section(cx, cz, 3, demo_blocks)
+            sec4 = build_pvp_chunk_section(cx, cz, 4, demo_blocks)
             bitmask = 0
             col_blocks = bytearray()
             if any(sec3):
@@ -189,9 +244,10 @@ def build_map_chunk_bulk_payload(radius: int) -> bytes:
 
 
 class ClientSession:
-    def __init__(self, conn: socket.socket, radius: int):
+    def __init__(self, conn: socket.socket, radius: int, demo_blocks: bool = False):
         self.conn = conn
         self.radius = radius
+        self.demo_blocks = demo_blocks
         self.thr = -1
         self.tx_lock = threading.Lock()
         self.alive = True
@@ -263,9 +319,14 @@ class ClientSession:
             # JoinGame
             self.send_packet(0x01, struct.pack(">iBbBB", 1, 0, 0, 1, 20) + pack_str("default") + b"\x00")
             # Stream PvP arena chunks (S26 MapChunkBulk)
-            self.send_packet(0x26, build_map_chunk_bulk_payload(self.radius))
-            # PosLook (spawn overlooking mid)
-            self.send_packet(0x08, struct.pack(">dddffB", 0.5, 66.0, -24.5, 0.0, 12.0, 0))
+            self.send_packet(0x26, build_map_chunk_bulk_payload(self.radius, self.demo_blocks))
+            # PosLook (spawn overlooking mid or demo garden)
+            if self.demo_blocks:
+                self.send_packet(0x08, struct.pack(">dddffB", 0.0, 65.5, -22.5, 0.0, 14.0, 0))
+            else:
+                self.send_packet(0x08, struct.pack(">dddffB", 0.5, 66.0, -24.5, 0.0, 12.0, 0))
+            # Send S29 SoundEffect (real vanilla 1.8.9 sound packet smoke test)
+            self.send_packet(0x29, pack_str("random.orb") + struct.pack(">iiifB", 4, 66 * 8, -24 * 8, 0.5, 63))
             # Send S32 ConfirmTransaction (unaccepted -> client must reply C0F)
             self.send_packet(0x32, struct.pack(">bhB", 0, 101, 0))
             # Send hotbar items (Compass "Game Selector" in slot 36, Diamond Sword 37, Gapples 38)
@@ -287,11 +348,15 @@ class ClientSession:
             self.send_packet(0x3C, pack_str("Mode: Duels") + pack_varint(0) + pack_str("pvp") + pack_varint(2))
             self.send_packet(0x3C, pack_str("Kills: 3") + pack_varint(0) + pack_str("pvp") + pack_varint(1))
             self.send_packet(0x02, pack_str(json.dumps({"text": "Combat Ready"})) + b"\x02")
-            # Spawn opponent BotPvP (eid=200) 2.3 blocks in front + Zombie (eid=201)
-            bx, by, bz = int(round(0.5 * 32)), int(round(66.0 * 32)), int(round(-22.2 * 32))
+            # Spawn opponent BotPvP (eid=200) + Zombie (eid=201)
+            if self.demo_blocks:
+                bx, by, bz = int(round(-6.0 * 32)), int(round(64.0 * 32)), int(round(-19.5 * 32))
+                zx, zy, zz = int(round(6.0 * 32)), int(round(64.0 * 32)), int(round(-19.5 * 32))
+            else:
+                bx, by, bz = int(round(0.5 * 32)), int(round(66.0 * 32)), int(round(-22.2 * 32))
+                zx, zy, zz = int(round(4.0 * 32)), int(round(66.0 * 32)), int(round(-20.0 * 32))
             self.send_packet(0x0C, pack_varint(200) + bot_uuid + struct.pack(">iiibb", bx, by, bz, -128, 0) + struct.pack(">h", 276) + b"\x7f")
             self.send_packet(0x04, pack_varint(200) + struct.pack(">h", 3) + pack_slot(311, 1, 0))
-            zx, zy, zz = int(round(4.0 * 32)), int(round(66.0 * 32)), int(round(-20.0 * 32))
             self.send_packet(0x0F, pack_varint(201) + struct.pack(">Biiibbbhhh", 54, zx, zy, zz, 0, 0, 0, 0, 0, 0) + b"\x7f")
             self.send_chat("Welcome to Mock189! Type /register or /login or /switch.")
 
@@ -410,6 +475,7 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=25569)
     ap.add_argument("--chunks", type=int, default=8)
+    ap.add_argument("--demo-blocks", action="store_true")
     ap.add_argument("--once", action="store_true")
     args = ap.parse_args()
 
@@ -417,11 +483,11 @@ def main():
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((args.host, args.port))
     srv.listen(8)
-    print(f"[mock] Listening on {args.host}:{args.port} (chunks={args.chunks})", flush=True)
+    print(f"[mock] Listening on {args.host}:{args.port} (chunks={args.chunks}, demo={args.demo_blocks})", flush=True)
 
     while True:
         conn, _ = srv.accept()
-        sess = ClientSession(conn, args.chunks)
+        sess = ClientSession(conn, args.chunks, args.demo_blocks)
         if args.once:
             sess.run()
             break

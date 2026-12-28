@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio/sound_cues.hpp"
 #include "core/config.hpp"
 #include "game/combat.hpp"
 #include "game/entities.hpp"
@@ -90,6 +91,16 @@ public:
         pending_block_cue = false;
         return v;
     }
+    bool consume_block_cue_id(uint16_t& out_bid) {
+        const bool v = pending_block_cue;
+        pending_block_cue = false;
+        out_bid = pending_block_id_;
+        return v;
+    }
+    void drain_server_sounds(std::vector<SoundCue>& out) {
+        out.swap(pending_server_sounds_);
+        pending_server_sounds_.clear();
+    }
     bool consume_hit_cue() {
         const bool v = pending_hit_cue;
         pending_hit_cue = false;
@@ -115,8 +126,10 @@ public:
     float thunder_strength = 0.0f;
     bool pending_hurt_cue = false;
     bool pending_block_cue = false;
+    uint16_t pending_block_id_ = 0;
     bool pending_hit_cue = false;
     bool pending_crit_cue = false;
+    std::vector<SoundCue> pending_server_sounds_;
     int haste_amp = -1;
     int mining_fatigue_amp = -1;
 
