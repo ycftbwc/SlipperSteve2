@@ -585,11 +585,11 @@ void populate_combat_stress_entities(EntityManager& em, float time_sec) {
         Entity e{};
         e.id = 1000 + i;
         e.kind = (i % 3 == 0) ? Entity::Kind::MOB : Entity::Kind::PLAYER;
-        e.width = 0.6f;
+        e.half_width = 0.3f;
         e.height = 1.8f;
-        e.x = e.prev_x = e.server_x = x;
-        e.y = e.prev_y = e.server_y = y;
-        e.z = e.prev_z = e.server_z = z;
+        e.pos_x = e.prev_x = e.target_x = x;
+        e.pos_y = e.prev_y = e.target_y = y;
+        e.pos_z = e.prev_z = e.target_z = z;
         e.yaw = e.prev_yaw = e.head_yaw = (-ang * 57.29578f) + 90.0f;
         e.pitch = 0.0f;
         e.team_rgba = kTeamColors[i & 3];

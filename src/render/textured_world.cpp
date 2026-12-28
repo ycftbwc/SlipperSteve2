@@ -29,6 +29,9 @@ namespace {
 #ifndef GL_TEXTURE_MAX_ANISOTROPY
 #define GL_TEXTURE_MAX_ANISOTROPY 0x84FE
 #endif
+#ifndef GL_R11F_G11B10F
+#define GL_R11F_G11B10F 0x8C3A
+#endif
 
 constexpr float kPi = 3.14159265358979323846f;
 
@@ -1575,7 +1578,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         gl::glUniform1f(s_u_time_, p.time_sec);
         gl::glUniform1f(s_u_day_, day_factor);
         gl::glBindVertexArray(dummy_vao_);
-        gl::glDrawArrays(GL_TRIANGLES, 0, 3);
+        gl::glDrawArraysInstanced(GL_TRIANGLES, 0, 3, 1);
         ++stats.draw_calls;
     }
 
@@ -1637,7 +1640,7 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
     gl::glUniform1i(r_u_fxaa_, p.fxaa ? 1 : 0);
     gl::glUniform1f(r_u_exposure_, (day_factor > 0.1f) ? 1.05f : 1.35f);
     gl::glBindVertexArray(dummy_vao_);
-    gl::glDrawArrays(GL_TRIANGLES, 0, 3);
+    gl::glDrawArraysInstanced(GL_TRIANGLES, 0, 3, 1);
     ++stats.draw_calls;
 
     if (query_active_) {
