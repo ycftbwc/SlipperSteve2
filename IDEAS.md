@@ -13,7 +13,7 @@ Generated: `2026-12-28T13:10:00Z` from the full end-to-end Modrinth API scan (**
 | `datapack` | 9,972 | done=1 (16,513 API hits) |
 | `shader` | 1,086 | done=1 (1,168 API hits) |
 
-**Total Ideas Tracked:** `113` - DONE: **18** | PARTIAL: **13** | PLANNED: **75** | OPTIONAL: **6** | DOCUMENTED: **1**
+**Total Ideas Tracked:** `108` - DONE: **19** | PARTIAL: **13** | PLANNED: **69** | OPTIONAL: **6** | DOCUMENTED: **1**
 
 > Living catalog: `slug (type, N dl)` citations mark **niche gems (`<5,000` dl)** and **tiny gems (`<500` dl)** mined across the full long tail.
 
