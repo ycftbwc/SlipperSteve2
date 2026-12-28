@@ -1,0 +1,211 @@
+# SlipperSteve2 - Master Idea Catalog (`IDEAS.md`)
+
+Generated: `2026-12-28T13:10:00Z` from the full end-to-end Modrinth API scan (**171,515** unique projects across all 6 project types, **936** game versions, all `done=1`), exported to compact shards and audited by `codex / gpt-6-luna` across 6 shards (`shaders`, `resourcepack` 1-3, `mod`/`plugin`/`datapack` top/mid/tail, `modpack`). Every Modrinth citation below comes directly from those verified shard audits (zero unverified regex matches carried over).
+
+## Modrinth Scan Coverage
+
+| Project Type | Effective Count | Scan State |
+|---|---:|---|
+| `mod` | 81,718 | done=1 (81,639 API hits) |
+| `resourcepack` | 39,601 | done=1 (40,124 API hits) |
+| `modpack` | 19,665 | done=1 (19,665 API hits) |
+| `plugin` | 19,473 | done=1 (20,587 API hits) |
+| `datapack` | 9,972 | done=1 (16,513 API hits) |
+| `shader` | 1,086 | done=1 (1,168 API hits) |
+
+**Total Ideas Tracked:** `113` - DONE: **18** | PARTIAL: **13** | PLANNED: **75** | OPTIONAL: **6** | DOCUMENTED: **1**
+
+> Living catalog: `slug (type, N dl)` citations mark **niche gems (`<5,000` dl)** and **tiny gems (`<500` dl)** mined across the full long tail.
+
+## 1. Lighting & Shadows
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `LGT-01` | Smooth 4-corner vertex ambient occlusion (AO) with diagonal flip & partial-block contact shade | `sodium-shadowy-path-blocks (mod, 27570738 dl)` | Minecraft / Vintage Story | CPU vertex AO during chunk mesh build (zero GPU cost) | **DONE (Phase 1)** |
+| `LGT-02` | Warm flickering 2700K torch/lava/lantern blocklight without costly dynamic shadow maps | `firelight (mod, 1869 dl)` *(niche)* | Skyrim / Valheim | CPU scalar flicker + `blk^2` falloff in fragment shader | **DONE (Phase 1)** |
+| `LGT-03` | Handheld and moving-source dynamic lights (torches, lanterns, dropped items, emissive entities) | `lambdynamiclights (mod, 68246584 dl)`; `dynamic-light-shader (shader, 18548 dl)` | Skyrim / BotW | Capped 1-2 analytic point lights near eye (~0.1 ms) | **PLANNED (M4)** |
+| `LGT-04` | Colored local lights tinted by source block/material | `just-colored-lighting (shader, 725650 dl)`; `polytone (mod, 21109687 dl)` | Teardown / Terraria | Small capped light palette or 4-bit nibbles; avoid full-scene GI | **PLANNED (M4)** |
+| `LGT-05` | Localized emissive ore flecks, portals & glowing eyes in darkness | `glowing-emissive-ores (resourcepack, 582788 dl)`; `emissive-nether-portals (resourcepack, 1522 dl)` *(niche)*; `eyes-in-the-dark (resourcepack, 1258 dl)` *(niche)*; `oreglowresourcepack (resourcepack, 1 dl)` *(tiny)* | Subnautica / Hytale | LabPBR `spec.a` emissive mask (no extra dynamic lights) | **DONE (Phase 1 ores)** |
+| `LGT-06` | Warm directional sun/moon lighting with soft selectable shadow quality | `bloop-shaders (shader, 2061650 dl)`; `aurelia-shaders (shader, 11834 dl)` | Valheim / BotW | Optional 1024px D16 single-cascade PCF map; off in low preset | **PLANNED (M5)** |
+| `LGT-07` | Light carving small visibility pockets inside dense cave/night fog | `reverie_shader (shader, 499100 dl)`; `variancefog (shader, 277 dl)` *(tiny)* | Outer Wilds / Alan Wake | Single distance/height fog term attenuated by blocklight | **PLANNED (M5)** |
+| `LGT-08` | Soft hemisphere sky/ground bounce light baseline for integrated GPUs | `clear-frame (modpack, 9 dl)` *(tiny)* | Enshrouded / Teardown | Analytic hemisphere fill + BFS sky light | **DONE (Phase 1)** |
+| `LGT-09` | Subsurface scattering (SSS) backlit leaves, grass & foliage | `fastpbr (shader, 2026502 dl)` | BotW / RDR2 | Wrap Lambert + view-backlit `vl^3` term in cutout FS | **DONE (Phase 1)** |
+| `LGT-10` | Torchlit pitch-black darkness mood preset for horror/spelunking | `brokenlegacy (modpack, 11 dl)` *(tiny)* | Vintage Story / Valheim | Exposure, ambient floor & fog curve preset override | **PLANNED (M4)** |
+| `LGT-11` | Moving block/contraption local light accents | `contraption-lights-compat (mod, 1872 dl)` *(niche)* | Source / Teardown | Tiny radius additive pass for dynamic props | **PLANNED (M5)** |
+| `LGT-12` | Eye adaptation / auto-exposure & restrained HDR bloom | `reverie_shader (shader, 499100 dl)` | Source / RDR2 / Skyrim | Fast zero-`pow()` ACES done; add slow skylight exposure lerp & quarter-res bloom | **PARTIAL (Phase 1 ACES)** |
+
+## 2. PBR & Materials
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `PBR-01` | LabPBR 1.3 albedo/normal/AO/smoothness/F0/emissive on DXT5/BC7 texture arrays + warm disk cache | `fastpbr (shader, 2026502 dl)`; `spbr (resourcepack, 976535 dl)`; `seraphic-pbr (resourcepack, 205259 dl)`; `dirt-rt (mod, 187030 dl)`; `transmission_pbr (resourcepack, 5 dl)` *(tiny)* | Enshrouded / Modern AAA | Compressed `GL_TEXTURE_2D_ARRAY`, early-Z opaque FS, disk mip cache | **DONE (Phase 1)** |
+| `PBR-02` | Distance-faded tangent-space normal relief preventing far-field shimmer | `fastpbr (shader, 2026502 dl)` | RDR2 / Modern AAA | `dist2 < 784` (28m) cutoff + linear `nFade` 8..28m | **DONE (Phase 1)** |
+| `PBR-03` | Close-up-only optional parallax occlusion mapping (POM) on stone/brick/planks | `parallax-pbr (resourcepack, 119090 dl)`; `3d-displacement-test-shader (shader, 7442 dl)` | Skyrim / Teardown | 4-6 step optional POM within 10m only (off by default on UHD 605) | **OPTIONAL (M4)** |
+| `PBR-04` | Seamless connected glass, paths, tree stumps & vines eliminating grid seams | `continuity (mod, 84492101 dl)`; `clean-connected-glass (resourcepack, 2286168 dl)`; `connected-paths (resourcepack, 2143252 dl)`; `connected-borderless-glass (resourcepack, 1514 dl)` *(niche)*; `connected-vines (resourcepack, 1287 dl)` *(niche)*; `smooth-glass (resourcepack, 1262 dl)` *(niche)*; `treestumps (resourcepack, 1 dl)` *(tiny)* | Vintage Story / Terraria | Neighbor bitmask atlas selector resolved during chunk meshing | **PLANNED (M3)** |
+| `PBR-05` | Grass-side biome overlay transitions blending dirt edges naturally | `connected-paths (resourcepack, 2143252 dl)` | BotW / Valheim | Biome tint masked by grass-side alpha channel | **DONE (Phase 1)** |
+| `PBR-06` | Animated flipbook block textures (water, lava, fire, furnace, portals, machinery) | `animatica (mod, 22350481 dl)`; `animated-furnace (resourcepack, 1294 dl)` *(niche)* | Minecraft / Hytale | Batched UV/layer frame stepping (water scroll done) | **PARTIAL (Phase 1 water)** |
+| `PBR-07` | Subtle weathering, erosion & worn-surface block variants | `weathering-erosion-plus (modpack, 14 dl)` *(tiny)*; `realistic-craft-modpack (modpack, 4 dl)` *(tiny)* | Source / RDR2 | Deterministic position-hash variant selection in mesher | **PLANNED (M3)** |
+| `PBR-08` | Vanilla-preserving material polish preset keeping familiar readability | `chocolatemodpack (modpack, 112428 dl)` | Minecraft | Toggleable subtle normal/spec blend strength uniform | **PLANNED (M3)** |
+| `PBR-09` | Contextual container & GUI skins matching block materials | `optigui (mod, 29376909 dl)` | Skyrim / Vintage Story | Cached per-container UI atlas variants | **PLANNED (M7)** |
+| `PBR-10` | Material-driven block color, tint & sound metadata maps | `polytone (mod, 21109687 dl)` | Vintage Story | Compact lookup table loaded alongside `.ss2pack` | **PLANNED (M3)** |
+
+## 3. Sky & Atmosphere
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `SKY-01` | Rayleigh/Mie time-of-day sky transitions & distinct dimension palettes | `principal (shader, 9025 dl)`; `ultra-realistic-pbr-shader-pack (shader, 7045 dl)`; `all4 (shader, 206 dl)` *(tiny)*; `nova-end-sky (resourcepack, 3 dl)` *(tiny)* | BotW / RDR2 | Analytic sky FS at reversed-Z 0.0 (overworld done; add Nether/End) | **DONE (Phase 1 overworld)** |
+| `SKY-02` | Pack-authored rotating day/night/storm skybox presets | `skyboxify (mod, 17392280 dl)`; `nuit (mod, 15383836 dl)`; `eveningsky (resourcepack, 496 dl)` *(tiny)*; `realistic-skypack (resourcepack, 487 dl)` *(tiny)*; `storm-sky (resourcepack, 6 dl)` *(tiny)* | Skyrim / Outer Wilds | Low-cost cubemap/panorama blend inside sky pass | **PLANNED (M5)** |
+| `SKY-03` | Soft layered clouds with depth & occasional sun god rays | `better-clouds (mod, 5972004 dl)`; `aurora-fantasy (shader, 249592 dl)`; `galaxys-shaders-zekyoo (shader, 4852 dl)` *(niche)*; `clouds-unbound (mod, 300 dl)` *(tiny)* | TotK / Enshrouded | 2-octave sky clouds done; add layered cloud slabs & quarter-res god rays | **PARTIAL (Phase 1 2-oct clouds)** |
+| `SKY-04` | Rare celestial events: auroras, eclipses, moon phases & Milky Way detail | `aurora-fantasy (shader, 249592 dl)`; `3d-earth-moon (resourcepack, 1389 dl)` *(niche)*; `mxsxc1_moon (resourcepack, 1345 dl)` *(niche)*; `berserkeclipse (shader, 0 dl)` *(tiny)* | Skyrim / The Long Dark / Outer Wilds | Sun/moon disks & stars done; add phases, nebula band & aurora ribbons | **PARTIAL (Phase 1 sun/moon/stars)** |
+| `SKY-05` | Aerial perspective Mie fog & controllable biome distance haze | `atmospherics (mod, 1353046 dl)`; `foggy-fog (resourcepack, 1280 dl)` *(niche)* | BotW / Valheim | Smoothstep distance fog + `m^6` Mie glow in world FS | **DONE (Phase 1 aerial fog)** |
+| `SKY-06` | Depth-weighted cave fog deepening mystery underground | `fogged (mod, 303 dl)` *(tiny)* | Subnautica / Valheim | Y-depth & skylight fog multiplier in existing pass | **PLANNED (M5)** |
+| `SKY-07` | Trailer-inspired & mood-driven atmosphere profiles | `immersed-with-shaders (modpack, 162837 dl)`; `mcte (modpack, 64157 dl)`; `trailer-nostalgic-journey (modpack, 5 dl)` *(tiny)* | RDR2 / BotW | Curated uniform presets (sky/fog/exposure/LUT) | **PLANNED (M5)** |
+
+## 4. Water & Liquids
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `WTR-01` | Animated dual-wave ripple normals, Schlick Fresnel sky reflection & GGX sun glint | `stereos-default-plus (shader, 431220 dl)`; `low-water (shader, 22525 dl)`; `source-water (shader, 3998 dl)` *(niche)* | Subnautica / Valheim / RDR2 | Dedicated `early_fragment_tests` 1-texture `tr_prog_` | **DONE (Phase 1)** |
+| `WTR-02` | Distinct water, lava & underwater motion, color and tint profiles | `stereos-default-plus (shader, 431220 dl)`; `bcl (resourcepack, 4681 dl)` *(niche)*; `lumen_nm (shader, 221 dl)` *(tiny)* | Valheim / Enshrouded | Water UV scroll done; add lava crust flipbook & underwater tint | **PARTIAL (Phase 1)** |
+| `WTR-03` | Adjustable water clarity & Beer-Lambert depth absorption | `more-transparent-fluid (resourcepack, 3 dl)` *(tiny)*; `clearerwater (resourcepack, 2 dl)` *(tiny)* | Subnautica / BotW | Sample `hdr_depth_tex` depth diff below water surface | **PLANNED (M5)** |
+| `WTR-04` | Underwater caustics & bubbles rising to pop at the water surface | `make_bubbles_pop (mod, 14409517 dl)` | Subnautica / BotW | Dual-sin caustics + small pooled bubble particles | **PLANNED (M5)** |
+| `WTR-05` | Waterfall cascades, shoreline foam & flowing-stream visual/audio cues | `particular (mod, 15075129 dl)`; `driftwild (modpack, 5 dl)` *(tiny)*; `elemental-spark (modpack, 5 dl)` *(tiny)* | BotW / Sea of Thieves / Skyrim | Edge depth foam + pooled mist sprites + spatial stream loop | **PLANNED (M5)** |
+
+## 5. Weather & Seasons
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `WTH-01` | Grounded camera-aware rain streaks & surface splash ripples | `particle-rain (mod, 24593217 dl)` | RDR2 / BotW | Instanced stretched streaks spawned near camera & occluded | **PLANNED (M5)** |
+| `WTH-02` | Reactive rain wetness/puddles & upward-facing surface snow accumulation | `snowimagined (shader, 151651 dl)`; `nova-reimagined (shader, 17686 dl)`; `snow-real-magic (mod, 8641111 dl)`; `winter-overhaul-vanilla (resourcepack, 1475 dl)` *(niche)* | RDR2 / Driveclub / Skyrim | Procedural `+Y` wetness/snow noise mask in opaque FS | **PLANNED (M5)** |
+| `WTH-03` | Unified wind direction tilting rain, snow & foliage together | `atmospheric-wind-sway (mod, 304 dl)` *(tiny)* | Ghost of Tsushima / BotW | Single global `uWindVec` uniform shared across shaders & particles | **PLANNED (M5)** |
+| `WTH-04` | Seasonal biome foliage, birch/log & weather palette cycle | `fabric-seasons (mod, 10222782 dl)`; `serene-seasons (mod, 8295000 dl)`; `spring-shaders (shader, 337388 dl)`; `snow-grass (resourcepack, 500 dl)` *(niche)*; `izmaosts-autumnal-birch (resourcepack, 499 dl)` *(tiny)*; `golden-birch-leaves (resourcepack, 493 dl)` *(tiny)*; `all4 (shader, 206 dl)` *(tiny)*; `storm-survival-mentality (modpack, 16 dl)` *(tiny)* | Vintage Story / Forza | Hue-shift LUT uniform over biome tint table (zero rebuild) | **PLANNED (M5)** |
+| `WTH-05` | Cozy winter mood preset (cool light, snow ambience, calm HUD/audio) | `blockfrost-lite (modpack, 14 dl)` *(tiny)* | The Long Dark / Skyrim | One-click atmosphere + palette + precipitation preset | **PLANNED (M5)** |
+| `WTH-06` | Subtle high-contrast outline edge on deceptive powder snow | `fishys-powdersnow (resourcepack, 488 dl)` *(tiny)* | Minecraft | Optional authored texture border variant | **OPTIONAL (M5)** |
+
+## 6. Foliage & Terrain Detail
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `FOL-01` | Coherent wind-swaying grass, flowers & leaves + local player brush-aside | `sway (mod, 690264 dl)`; `fancywind (shader, 6396 dl)`; `knishles-animated-foliage (resourcepack, 1498 dl)` *(niche)*; `tree-shader (shader, 193 dl)` *(tiny)* | BotW / Ghost of Tsushima | Wind sway done in `cu_prog_`; add 4 nearest entity bend uniforms | **PARTIAL (Phase 1 sway)** |
+| `FOL-02` | Bushier multi-plane leaf canopies & richer foliage tones | `bushy-f8thful-leaves (resourcepack, 1292 dl)` *(niche)*; `darker-folliage-leaves-and-woods (resourcepack, 1289 dl)` *(niche)* | BotW / Valheim | Extra angled outer-shell leaf quads culled at distance | **PLANNED (M3)** |
+| `FOL-03` | Varied low-poly 3D flowers, ferns, tall grass, dead bushes & seagrass | `allure-3d-plants (resourcepack, 113313 dl)`; `toastys-fresher-ferns (resourcepack, 1312 dl)` *(niche)*; `cubic-flowers (resourcepack, 1310 dl)` *(niche)*; `montanas-variated-grass (resourcepack, 499 dl)` *(tiny)*; `hyperberrys-fresh-ferns (resourcepack, 2 dl)` *(tiny)*; `dead-bush-variation (resourcepack, 1 dl)` *(tiny)*; `seagrass-variation (resourcepack, 1 dl)` *(tiny)* | Vintage Story / BotW | Deterministic position-hash variant selection from shared meshes | **PLANNED (M3)** |
+| `FOL-04` | Sparse 3D leaf litter, fallen forest branches & randomized moss tufts | `tonis-3d-leaf-litter (resourcepack, 1533 dl)` *(niche)*; `perfect-leaf-litter (resourcepack, 1438 dl)` *(niche)*; `starrys-randomized-moss (resourcepack, 1437 dl)` *(niche)*; `minecraft-more-forest (mod, 306 dl)` *(tiny)* | RDR2 / BotW / Vintage Story | Chunk-baked ground clutter quads culled past 32-48m | **PLANNED (M3)** |
+| `FOL-05` | 3x3 smooth biome tint blending & randomized cross-flora position jitter | `atmospherics (mod, 1353046 dl)` | BotW / Minecraft | Computed once at chunk mesh build (zero runtime GPU cost) | **DONE (Phase 1)** |
+| `FOL-06` | Falling autumn/blossom leaves & glowing meadow fireflies | `fallingleaves (mod, 29280019 dl)`; `add-some-atmosphere (mod, 270 dl)` *(tiny)* | Ghost of Tsushima / BotW | Pooled distance-culled spiraling leaf & firefly sprites | **PLANNED (M6)** |
+| `FOL-07` | Varied landforms, dramatic cliff silhouettes & horizon landmarks | `terralith (mod, 26182370 dl)`; `tectonic (mod, 18703376 dl)` | BotW / Enshrouded | Coarse distant terrain skirt LOD beyond chunk radius | **PLANNED (M3)** |
+
+## 7. 3D Block Models & World Detail
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `MOD-01` | Core fractional shapes: slabs, stairs, fences, panes, carpets, snow layers & lily pads | `3d-default (resourcepack, 1478356 dl)` | Minecraft / Vintage Story | Native emitters in `textured_world.cpp` | **DONE (Phase 1)** |
+| `MOD-02` | Selective vanilla-shaped 3D upgrades (ladders, rails, bookshelves, flower pots, workstations, fences, books) | `rays-3d-ladders (resourcepack, 3009170 dl)`; `3d-default (resourcepack, 1478356 dl)`; `actually-3d-blocks-and-items (resourcepack, 300298 dl)`; `ulticraft-models-3d (resourcepack, 88569 dl)`; `better-rails (resourcepack, 1339 dl)` *(niche)*; `3d-voxel (resourcepack, 1286 dl)` *(niche)*; `3dbookshelves (resourcepack, 1251 dl)` *(niche)*; `zs-workspace (resourcepack, 498 dl)` *(tiny)*; `oaks-flower-pots (resourcepack, 498 dl)` *(tiny)*; `rusticsbooks (resourcepack, 491 dl)` *(tiny)*; `better-fences-architectdev (resourcepack, 2 dl)` *(tiny)* | Minecraft / Hytale | Curated 1.8.9 low-poly box table batched by material | **PLANNED (M3)** |
+| `MOD-03` | Fix tiny hairline seam gaps between adjoining block/item model faces | `modelfix (mod, 34884427 dl)` | Source / Modern AAA | Slight quad UV/vertex epsilon during mesh generation | **PLANNED (M3)** |
+| `MOD-04` | Batched/LOD block-entity meshes & simplified geometry for dense item frames | `ebe (mod, 26639940 dl)`; `simple-item-frames (resourcepack, 486 dl)` *(tiny)* | Sodium / Modern AAA | Static cached meshes + distance LOD simplification | **PLANNED (M3)** |
+| `MOD-05` | Wall-mounted tilted torches & animated furnace/machinery accents | `modern-torches (resourcepack, 1354 dl)` *(niche)*; `animated-furnace (resourcepack, 1294 dl)` *(niche)* | Skyrim / Valheim | Upright torch done; add wall tilt by meta + flickering flame | **PARTIAL (Phase 1 upright)** |
+
+## 8. Entities, Skins, Mobs & Expressions
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `ENT-01` | Articulated humanoid & mob rigs with blinking eyes, eyebrows & head tracking | `entity-model-features (mod, 112668216 dl)`; `fresh-animations (resourcepack, 55502324 dl)`; `fa-player-extension (resourcepack, 5976374 dl)`; `fa-player-extension-plusjust-expressions (resourcepack, 859430 dl)`; `animated-eyes-overhaul (resourcepack, 490 dl)` *(tiny)*; `dynamica (resourcepack, 2 dl)` *(tiny)* | Hytale / BotW | Replace Blobbies capsules with low-bone articulated PBR rigs | **PLANNED (M4)** |
+| `ENT-02` | Emissive creature details & biome-aware mob variants (creepers, zombies, traders, snow golems) | `entitytexturefeatures (mod, 118899654 dl)`; `fresh-animations-emissive (resourcepack, 2106532 dl)`; `more-zombie-variations-plus-fresh-animations (resourcepack, 363652 dl)`; `biomes-wandering-traders-with-fresh-animations (resourcepack, 4945 dl)` *(niche)*; `bettercreeperz (resourcepack, 4426 dl)` *(niche)*; `super-cute-snowman-x-fresh-animations (resourcepack, 1277 dl)` *(niche)*; `biomemobs (resourcepack, 216 dl)` *(tiny)* | RDR2 / Valheim | Stable spawn-time variant selector + emissive mask | **PLANNED (M4)** |
+| `ENT-03` | Raised 3D player skin layers (hat, jacket, sleeves, trousers) | `3dskinlayers (mod, 89867088 dl)` | Minecraft / Hytale | Extruded outer-layer quads on nearby players only | **PLANNED (M4)** |
+| `ENT-04` | Injured creature posture / limp animation showing health diegetically | `thfa (resourcepack, 83859 dl)` | Monster Hunter / RDR2 | State-driven pose blend (zero hitbox/timing change) | **PLANNED (M4)** |
+| `ENT-05` | Refined horse & rideable animal proportions and textures | `natural-horses-3d (resourcepack, 3 dl)` *(tiny)* | RDR2 / Skyrim | Modest bone-count sculpted mesh & pack texture | **PLANNED (M4)** |
+| `ENT-06` | Sparse ambient wildlife & birds making landscapes feel inhabited | `ruffled-feathers (datapack, 252 dl)` *(tiny)*; `driftwild (modpack, 5 dl)` *(tiny)* | RDR2 / BotW / Skyrim | Client-only low-count flapping billboard flocks | **PLANNED (M6)** |
+| `ENT-07` | Expanded 3D worn armor, trim accents & durability-driven battleworn wear | `fyoncles-3d-trims (resourcepack, 1316668 dl)`; `expanded-entity-armor-model (resourcepack, 486 dl)` *(tiny)*; `battleworn-3d (resourcepack, 4 dl)` *(tiny)* | Skyrim / Enshrouded | Cached armor tier states swapped only on durability threshold | **PLANNED (M4)** |
+
+## 9. Procedural Animations & Physics
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `ANM-01` | Layered contextual action, locomotion & sleeping animations | `not-enough-animations (mod, 99797990 dl)`; `fresh-smooth (modpack, 1666408 dl)`; `actions-java (modpack, 69359 dl)`; `faootb (modpack, 42926 dl)`; `bedrock-sleeping-animation (mod, 298 dl)` *(tiny)*; `animated-actions-pack (modpack, 11 dl)` *(tiny)* | Hytale / BotW / RDR2 | Compact pose spring curves; lower update rate at distance | **PLANNED (M4)** |
+| `ANM-02` | Weighty 3D tool/weapon swing arcs + classic 1.7 animation option | `mace-but-3d-resourcepack (resourcepack, 881304 dl)`; `dynamic-gear (resourcepack, 4888 dl)` *(niche)*; `pickaxe-drills (resourcepack, 1507 dl)` *(niche)*; `oam (mod, 296 dl)` *(tiny)* | BotW / Elden Ring / MC 1.7 | Keyframed client viewmodel arc preserving deterministic hit timing | **PLANNED (M4)** |
+| `ANM-03` | Lightweight cosmetic block-break debris & settling physics | `physicsmod (mod, 25302899 dl)`; `physicsinmc (modpack, 4 dl)` *(tiny)* | Teardown / Source | Instanced small tumbling cubes (capped active count, no world RB) | **PLANNED (M6)** |
+| `ANM-04` | Rotating 3D dropped items & optional subtle floor-item outline glow | `mb3d-items-pack (resourcepack, 434331 dl)`; `realistic-3d-book-drops (resourcepack, 1320 dl)` *(niche)*; `item-outlines (mod, 292 dl)` *(tiny)* | Valheim / RDR2 | Instanced low-poly drops + optional tint outline | **PLANNED (M4)** |
+| `ANM-05` | Smooth progressive block-break crack animation | `smooth-breaking-animation (resourcepack, 492 dl)` *(tiny)* | Teardown / Rust | Continuous crack frame progression on existing decal overlay | **PLANNED (M6)** |
+
+## 10. Particles & FX
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `PRT-01` | Context-aware ambient motes, sparks, waterfall mist & visuality bursts | `visuality (mod, 32325895 dl)`; `particular (mod, 15075129 dl)`; `driftwild (modpack, 5 dl)` *(tiny)* | Subnautica / Skyrim | Pooled billboard emitter near camera, culled behind walls | **PLANNED (M6)** |
+| `PRT-02` | Restrained translucent/smaller particles with per-type occlusion & density controls | `particle-core (mod, 20987376 dl)`; `alpha-particles-trasparent-particles (resourcepack, 4944 dl)` *(niche)*; `smaller-particles (resourcepack, 4816 dl)` *(niche)* | Source / Unreal | Hard per-class budgets protecting combat visibility & FPS | **PLANNED (M6)** |
+| `PRT-03` | Distinct crit/hit sparks, fireworks, potion signatures, confetti & spinning star XP orbs | `confetti (mod, 1862 dl)` *(niche)*; `black-red-crit-particles (resourcepack, 1421 dl)` *(niche)*; `better-fireworks-particles (resourcepack, 1407 dl)` *(niche)*; `enhanced-potion-particles (mod, 305 dl)` *(tiny)*; `star-orbs (mod, 300 dl)` *(tiny)* | BotW / Hollow Knight | Low-overdraw pooled sprites with configurable intensity | **PLANNED (M6)** |
+| `PRT-04` | Torch flame flicker billboards & curling chimney/hearth smoke plumes | `modern-torches (resourcepack, 1354 dl)` *(niche)* | Valheim / RDR2 | Additive flame + wind-drifting soft alpha smoke | **PLANNED (M6)** |
+
+## 11. First-Person & Combat Feel
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `CMB-01` | Full-body first-person presence (visible torso/legs when looking down) | `freshfirstperson (mod, 7170 dl)` | Mirror's Edge / Cyberpunk | Offset rig back at high pitch; hide occluded parts | **PLANNED (M6)** |
+| `CMB-02` | Tunable hand/held-item pose, lower fire overlay & lower shield comfort | `held-item-tweaks (mod, 318422 dl)`; `way-lower-shield (resourcepack, 1272 dl)` *(niche)*; `low-fire-overlay (resourcepack, 4 dl)` *(tiny)* | Source / Skyrim | Viewmodel transform uniforms & overlay crop (free) | **PLANNED (M6)** |
+| `CMB-03` | Visible eating bite progression & drinking drain animations | `munch (mod, 1848 dl)` *(niche)* | RDR2 / Zelda | Item texture frame swap during consumption | **PLANNED (M6)** |
+| `CMB-04` | Subtle helmet-specific first-person visor overlay | `helmet-overlay (mod, 1871 dl)` *(niche)* | Halo / Metroid Prime | Optional static 2D alpha frame | **OPTIONAL (M6)** |
+| `CMB-05` | Context-sensitive dynamic crosshair responding to target/interaction | `dynamiccrosshair (mod, 23133793 dl)` | Portal / Source | Tiny UI state quad swap (zero GPU cost) | **PLANNED (M7)** |
+| `CMB-06` | Dedicated crisp PvP mode stripping heavy FX for instant readability | `pvpoptimized (modpack, 81474 dl)`; `killerplayz-pvp-pack (modpack, 7 dl)` *(tiny)* | CS2 / Competitive PvP | One-click profile keeping high clarity & lowest latency | **PLANNED (M6)** |
+| `CMB-07` | VR-inspired sensory feedback & Fresnel hit rim flash on struck entities | `vr-experience-immersion-plus (modpack, 80033 dl)` | BotW / Elden Ring | Hurt tint done; add decaying Fresnel rim flash in entity FS | **PARTIAL (Phase 1 hurt tint)** |
+
+## 12. Camera & Post-Processing
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `CAM-01` | Fast ACES filmic tone-mapping + single-pass 5-tap FXAA | `simply-upscaled (shader, 478340 dl)` | Source / Modern AAA | Zero-`pow()` ACES + FXAA done; add optional RCAS sharpen | **PARTIAL (Phase 1 FXAA)** |
+| `CAM-02` | Vanilla-preserving warm/cool/vivid color-grading LUT presets | `filterlite-shaders (shader, 4529 dl)` *(niche)* | BotW / RDR2 | 3-way lift/gamma/gain uniform inside resolve pass | **PLANNED (M5)** |
+| `CAM-03` | Stable over-the-shoulder & collision-aware third-person camera | `better-third-person (mod, 23508757 dl)`; `shoulder-surfing-reloaded (mod, 13622922 dl)` | RDR2 / Elden Ring | Smooth camera spring + voxel ray collision check | **PLANNED (M6)** |
+| `CAM-04` | Diegetic edge cues for damage, fire, water & status effects | `enhancedvisuals (mod, 20991582 dl)` | Apex / Subnautica | Configurable low-overdraw alpha vignette quads | **PLANNED (M6)** |
+| `CAM-05` | Orbit, freeze-time & photo-mode camera with entity focus | `freeze-time (mod, 301 dl)` *(tiny)*; `fotogenic (mod, 298 dl)` *(tiny)*; `everyday-cinematic (modpack, 13 dl)` *(tiny)* | RDR2 / Cyberpunk | `--orbit` preset built; add in-game hotkey & photo UI | **PARTIAL (Phase 1 orbit)** |
+| `CAM-06` | Optional analog/CRT/VHS/PSX/body-cam/focus art filters | `body-camera-shader (shader, 1548280 dl)`; `ctrvcr (shader, 673004 dl)`; `lost-tape-shader (shader, 4744 dl)` *(niche)*; `osh (shader, 4246 dl)` *(niche)*; `focus-isma204913 (shader, 259 dl)` *(tiny)*; `cinematicminecraft (modpack, 4 dl)` *(tiny)* | Indie Horror / PSX | Single lightweight post-process toggle (off by default; no DoF) | **OPTIONAL (M6)** |
+
+## 13. Spatial Audio, Reverb & Ambience
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `AUD-01` | Wall occlusion, air absorption & dynamic cave/room acoustic reverb | `sound-physics-remastered (mod, 60154166 dl)`; `acoustic-lib (mod, 156 dl)` *(tiny)*; `echo-sound-engine (mod, 152 dl)` *(tiny)* | Source / Half-Life / Metro | 8-ray room-size probe -> single shared low-cost Schroeder/FDN reverb | **PLANNED (M7)** |
+| `AUD-02` | Layered biome soundscapes, river rush & rain/thunder weather beds | `ambientsounds (mod, 43204757 dl)`; `alternative-rain-sounds (resourcepack, 682157 dl)`; `enhanced-audio-ambience (resourcepack, 197709 dl)`; `ambient-sounds (resourcepack, 1431 dl)` *(niche)* | RDR2 / BotW / Valheim | Voice-capped looping stems cross-faded by biome/time/skylight | **PLANNED (M7)** |
+| `AUD-03` | Material-accurate footsteps & distinct cavern/block/disc/UI foley | `presence-footsteps (mod, 43083403 dl)`; `louder-steps (resourcepack, 4536 dl)` *(niche)*; `resident-evil-classic-footsteps (resourcepack, 1355 dl)` *(niche)*; `block-music-disc-sounds (resourcepack, 6 dl)` *(tiny)*; `rich-venture-atmospheric-dungeon-cavern-sfx (resourcepack, 1 dl)` *(tiny)*; `rich-venture-sci-fi-cyber-ui-sounds (resourcepack, 1 dl)` *(tiny)* | RDR2 / Skyrim / Vintage Story | Surface-tagged cached PCM samples via `libpulse-simple` | **PLANNED (M7)** |
+| `AUD-04` | Randomized multi-variant sound pools preventing audible repetition | `patpat-plushie (resourcepack, 5 dl)` *(tiny)* | Source / AAA Foley | Seeded pitch + variant selection with spam limiter | **PLANNED (M7)** |
+| `AUD-05` | Quietness-as-tension & eerie spatial horror audio cues | `a-quiet-place-death-angels (modpack, 41652 dl)`; `creepy-horror-sounds (mod, 1870 dl)` *(niche)* | Horror / Metro | Ambient ducking & sparse directional stingers | **PLANNED (M7)** |
+| `AUD-06` | Optional spatial proximity voice integration | `hoplite-for-lunar-client (modpack, 1105324 dl)`; `svc-for-lunar-client (modpack, 892255 dl)` | Lethal Company / Rust | Distance-attenuated stereo voice plugin with mute hotkey | **OPTIONAL (M8)** |
+
+## 14. HUD, UI & Typography
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `UI-01` | Crisp scalable outline/SDF fonts plus compact & dyslexia-friendly font options | `caxton (mod, 987650 dl)`; `opendyslexicfont (resourcepack, 1568 dl)` *(niche)*; `betterfont (resourcepack, 1483 dl)` *(niche)*; `osmium-sans (resourcepack, 491 dl)` *(tiny)* | BotW / Valheim | Single 512x512 glyph atlas with soft drop shadow | **PLANNED (M7)** |
+| `UI-02` | Calm dark/translucent/compact HUD & unified menu identity | `butterium-mojo (modpack, 53074 dl)`; `dark-hud (resourcepack, 4613 dl)` *(niche)*; `clean-hud (resourcepack, 4274 dl)` *(niche)*; `smoother-hotbar (resourcepack, 1426 dl)` *(niche)*; `transparent-ui-rspack (resourcepack, 498 dl)` *(tiny)*; `minimalistui (resourcepack, 494 dl)` *(tiny)*; `slimhud (resourcepack, 215 dl)` *(tiny)*; `transparent-inventory (resourcepack, 213 dl)` *(tiny)* | Destiny / BotW | Batched 2D flat translucent panels (no heavy full-screen blur) | **PLANNED (M7)** |
+| `UI-03` | Hover-only animated buttons, smooth chat slide/fade & animated HUD pills | `dynamic_island (mod, 1885 dl)` *(niche)*; `fast-animated-xp-bar (resourcepack, 1375 dl)` *(niche)*; `smoothchat (mod, 304 dl)` *(tiny)*; `animated-buttons-for-default-dark-mode (resourcepack, 213 dl)` *(tiny)* | Modern UI / BotW | Simple alpha/offset easing; paused when inactive | **PLANNED (M7)** |
+| `UI-04` | Visual enchantment tooltips & clean human-readable debug view | `betterf3 (mod, 38050042 dl)`; `visual-enchantment-tooltips (resourcepack, 1304 dl)` *(niche)* | Vintage Story / Modern UI | Static icon atlas paired with compact tooltip layout | **PLANNED (M7)** |
+| `UI-05` | Large customizable world-space station/location signage | `big-station-signs (mod, 1861 dl)` *(niche)* | Skyrim / Transit UI | Scaled text quads in world UI pass | **PLANNED (M7)** |
+
+## 15. Immersion, Mood Presets & Storytelling Polish
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `IMM-01` | Trailer-like curated world presentation without gameplay changes | `mcte (modpack, 64157 dl)`; `trailer-visuals-klimmer13631 (modpack, 10 dl)` *(tiny)* | MC Trailers | Layered independent visual presets | **PLANNED (M8)** |
+| `IMM-02` | Legacy console nostalgia visual & palette preset | `wonderland-legacy-edition (modpack, 81718 dl)`; `trailer-nostalgic-journey (modpack, 5 dl)` *(tiny)* | Legacy Console MC | Gamma/saturation/fog/HUD preset | **PLANNED (M8)** |
+| `IMM-03` | Horror-through-restraint mood preset (dark nights, dense fog, sparse cues) | `the-horrors-in-the-fog (modpack, 866867 dl)`; `brokenlegacy (modpack, 11 dl)` *(tiny)* | Silent Hill / Valheim | Fog/exposure/audio preset toggle | **PLANNED (M8)** |
+| `IMM-04` | Cozy hearth glow & seasonal home-building mood | `all-of-create-cozy (modpack, 13 dl)` *(tiny)*; `blockfrost-lite (modpack, 14 dl)` *(tiny)* | Valheim / Skyrim | Warm glowing windows done; add hearth smoke & embers | **PARTIAL (Phase 1 warm windows)** |
+| `IMM-05` | Coherent biome-paired textures, skies, mobs & audio storytelling | `polytone (mod, 21109687 dl)`; `the-familiar-but-updated (modpack, 14 dl)` *(tiny)* | RDR2 / Vintage Story | Shared biome state drives sky/fog/tint/variant/audio | **PLANNED (M8)** |
+| `IMM-06` | Cross-game: BotW/TotK painterly aerial fog & bright horizon readability | `atmospherics (mod, 1353046 dl)` | Zelda BotW / TotK | Sky-matched Mie haze & lifted hemisphere ambient | **DONE (Phase 1)** |
+| `IMM-07` | Cross-game: RDR2 living world (foley, smoke, wildlife, weather transitions) | `ambientsounds (mod, 43204757 dl)`; `presence-footsteps (mod, 43083403 dl)` | RDR2 | Combined M5-M7 weather + particles + foley | **PLANNED (M6-M7)** |
+| `IMM-08` | Cross-game: Subnautica underwater depth clarity, caustics & muffled audio | `make_bubbles_pop (mod, 14409517 dl)` | Subnautica | Depth absorption + caustics + 500 Hz LPF | **PLANNED (M5/M7)** |
+| `IMM-09` | Cross-game: Teardown crisp voxel debris & warm-vs-cool lighting contrast | `physicsmod (mod, 25302899 dl)` | Teardown | Warm torch bounce vs cool sky + tiny break cubes | **PLANNED (M6)** |
+| `IMM-10` | Cross-game: Vintage Story granular geology & crafted material feel | `seraphic-pbr (resourcepack, 205259 dl)` | Vintage Story | Layered LabPBR stone/ore packs; add CTM & 3D clutter | **PARTIAL (Phase 1)** |
+
+## 16. UHD 605 Low-End GPU Performance Tricks
+
+| ID | Idea | Verified Modrinth Citations (Popular + Niche <5k) | Cross-Game Ref | UHD 605 Strategy | Status |
+|---|---|---|---|---|---|
+| `PRF-01` | Reversed-Z `[0,1]` depth buffer + 3 specialized Early-Z shaders (no `discard` on opaque/translucent) | `makeup-ultra-fast-shaders (shader, 15461351 dl)` | Modern AAA | `tworld_op_v3` / `cu_v3` / `tr_v3` with lookup-table TBN (0 spills) | **DONE (Phase 1)** |
+| `PRF-02` | 6-direction CPU opaque face culling + 64m far sub-pixel flora culling | `moreculling (mod, 81516301 dl)`; `cull-leaves (mod, 11618664 dl)` | Sodium / MoreCulling | Cutout/flora split VBOs + per-section eye-side face mask | **DONE (Phase 1)** |
+| `PRF-03` | Chunk-baked geometry, instanced draws & batched immediate UI | `sodium (mod, 270933383 dl)`; `immediatelyfast (mod, 148629153 dl)`; `optimized-mangrove-propagule-models (resourcepack, 1343 dl)` *(niche)* | Sodium / Modern AAA | 64-byte `TexturedQuad` instanced draws + batched `HudRenderer` | **DONE (Phase 1)** |
+| `PRF-04` | Visibility-first entity culling & selective distant-entity range caps | `entityculling (mod, 204603920 dl)`; `selective-entity-removal (mod, 1880 dl)` *(niche)* | Sodium | Voxel DDA culling exists; add per-class range cap for crowded scenes | **PARTIAL (base DDA)** |
+| `PRF-05` | Pre-compressed DXT5/BC7 on-disk GPU mipmap cache & layer-by-layer streaming upload | `modernfix (mod, 88868665 dl)` | FerriteCore / Unreal | ~68 MiB RSS even at **512x**; warm load 1.2-4.5s | **DONE (Phase 1)** |
+| `PRF-06` | Scalable integrated-GPU shader & quality presets | `makeup-ultra-fast-shaders (shader, 15461351 dl)`; `fps (modpack, 1808324 dl)`; `smm-ultra-light-weight-shader (shader, 6326 dl)`; `potatoptimized (modpack, 3 dl)` *(tiny)*; `ryukioptimization (modpack, 2 dl)` *(tiny)* | Console Engines | One-click Low / Balanced / High / PvP presets | **PLANNED (M5)** |
+| `PRF-07` | Half-/quarter-resolution clouds, reflections & bloom passes | `simply-upscaled (shader, 478340 dl)`; `low-water (shader, 22525 dl)`; `filterlite-shaders (shader, 4529 dl)` *(niche)* | Unreal / BotW | Avoid full-res multi-pass blur on UHD 605 | **PLANNED (M5)** |
+| `PRF-08` | Hysteresis-guarded adaptive frame-pacing tuning | `quietframe (mod, 303 dl)` *(tiny)* | Console Engines | Scale only optional FX when rolling p95 exceeds budget | **PLANNED (M8)** |
+| `PRF-09` | Silent hardware headless EGL render-node QA & automated capture harness | *(internal tooling)* | Engine Tooling | `EGL_PLATFORM_DEVICE_EXT` `/dev/dri/renderD128` + `--headless --no-audio` | **DONE (Phase 1)** |
+| `PRF-10` | Ultra-minimal 1x texture fallback mode | `monofast (resourcepack, 6 dl)` *(tiny)* | Retro / Minimal | Optional nearest-filtered 1x preset for ultra-low memory | **OPTIONAL** |
+| `PRF-11` | Avoid default path tracing, voxel RT & dense global displacement on UHD 605 | `soft-voxels-lite (shader, 612176 dl)`; `zephyr-starlight (shader, 21340 dl)`; `3d-displacement-test-shader (shader, 7442 dl)` | Research Notes | Reference only; keep fast raster + analytic approximations default | **DOCUMENTED** |

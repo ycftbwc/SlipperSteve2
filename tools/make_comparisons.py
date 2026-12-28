@@ -80,19 +80,19 @@ def main():
             ],
             cols=3,
             out_path="captures/comparison_packs.png",
-            title="SlipperSteve2 — Realistic Pack Comparison (Intel N5000 / UHD 605, 1024x768, Silent Headless EGL)",
+            title="SlipperSteve2 - Realistic Pack Comparison (Intel N5000 / UHD 605, 1024x768, Silent Headless EGL)",
         )
         make_grid(
             [
-                ("PBR JG 128x — Village", "captures/cmp_pack_pbr_jg_128_village.png"),
-                ("rotrBLOCKS 128x — Village", "captures/cmp_pack_rotrblocks_128_village.png"),
-                ("ModernArch 128x — Village", "captures/cmp_pack_modernarch_128_village.png"),
-                ("LBPR Reload 128x — Village", "captures/cmp_pack_lbpr_reload_128_village.png"),
-                ("Optimum Realism 128x — Village", "captures/cmp_pack_optimum_realism_128_village.png"),
+                ("PBR JG 128x - Village", "captures/cmp_pack_pbr_jg_128_village.png"),
+                ("rotrBLOCKS 128x - Village", "captures/cmp_pack_rotrblocks_128_village.png"),
+                ("ModernArch 128x - Village", "captures/cmp_pack_modernarch_128_village.png"),
+                ("LBPR Reload 128x - Village", "captures/cmp_pack_lbpr_reload_128_village.png"),
+                ("Optimum Realism 128x - Village", "captures/cmp_pack_optimum_realism_128_village.png"),
             ],
             cols=3,
             out_path="captures/comparison_packs_village.png",
-            title="SlipperSteve2 — Village Close-Up Pack Comparison",
+            title="SlipperSteve2 - Village Close-Up Pack Comparison",
         )
 
     if args.mode in ("res", "all"):
@@ -105,7 +105,7 @@ def main():
             ],
             cols=2,
             out_path="captures/comparison_resolutions.png",
-            title="SlipperSteve2 — Resolution Scaling Comparison (PBR JG, Intel N5000 / UHD 605, 1024x768)",
+            title="SlipperSteve2 - Resolution Scaling Comparison (PBR JG, Intel N5000 / UHD 605, 1024x768)",
         )
 
     if args.mode in ("scenes", "all"):
@@ -119,7 +119,7 @@ def main():
             ],
             cols=3,
             out_path="captures/comparison_scenes.png",
-            title="SlipperSteve2 — Lighting, Atmosphere, Water, Cave & Heavy Combat Showcase",
+            title="SlipperSteve2 - Lighting, Atmosphere, Water, Cave & Heavy Combat Showcase",
         )
 
 
