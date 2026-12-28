@@ -833,91 +833,6 @@ inline bool is_rounded_log_at(const ChunkWorld& world, const BlockPalette& pal,
            !pal.occludes_for_state(world.get_block_state(wx, wy, wz - 1));
 }
 
-// Emits a watertight 3D octagonal chamfered vertical log (c=0.22) with 45° bevel normals & continuous bark UV.
-void emit_octagonal_log(const ChunkWorld& world, const BlockPalette& pal,
-                        uint16_t st, int wx, int wy, int wz, TexturedMeshData& out) {
-    const float fx = static_cast<float>(wx);
-    const float fy = static_cast<float>(wy);
-    const float fz = static_cast<float>(wz);
-    constexpr float c = 0.22f;
-    const float x0 = fx, x1 = fx + 1.0f, z0 = fz, z1 = fz + 1.0f;
-    const float xa = fx + c, xb = fx + 1.0f - c;
-    const float za = fz + c, zb = fz + 1.0f - c;
-    const uint16_t side_layer = pal.layer_for_face(st, FACE_POS_Z);
-    const uint16_t side_flags = pal.flags_for_face(st, FACE_POS_Z);
-    if (side_layer == 0xFFFFu) return;
-
-    const float flat_w = 1.0f - 2.0f * c;
-    const float bev_w = c * 1.41421356f;
-    const float inv_perim = 1.0f / (4.0f * flat_w + 4.0f * bev_w);
-
-    auto light_at = [&](int nx, int ny, int nz) -> uint32_t {
-        return uniform_light_pack(world.get_sky_light(wx + nx, wy + ny, wz + nz),
-                                  world.get_block_light(wx + nx, wy + ny, wz + nz));
-    };
-    const uint32_t at = uniform_ao_tint(3, 0xFFFFFFu);
-    const uint32_t lp_px = light_at(1, 0, 0), lp_nx = light_at(-1, 0, 0);
-    const uint32_t lp_pz = light_at(0, 0, 1), lp_nz = light_at(0, 0, -1);
-
-    struct Seg {
-        float px, pz, dux, duz, w;
-        uint32_t dir_bits;
-        bool is_bevel;
-        uint32_t bucket;
-        uint32_t lp;
-    };
-    const Seg segs[8] = {
-        {x1, zb,    0.0f, -flat_w, flat_w, FACE_POS_X, false, 0, lp_px},  // +X
-        {xb, z1,       c,      -c,  bev_w,         0u,  true, 6, lp_px},  // +X,+Z (dir 6)
-        {xa, z1,  flat_w,    0.0f, flat_w, FACE_POS_Z, false, 4, lp_pz},  // +Z
-        {x0, zb,       c,       c,  bev_w,         1u,  true, 6, lp_nx},  // -X,+Z (dir 7)
-        {x0, za,    0.0f,  flat_w, flat_w, FACE_NEG_X, false, 1, lp_nx},  // -X
-        {xa, z0,      -c,       c,  bev_w,         2u,  true, 6, lp_nz},  // -X,-Z (dir 8)
-        {xb, z0, -flat_w,    0.0f, flat_w, FACE_NEG_Z, false, 5, lp_nz},  // -Z
-        {x1, za,      -c,      -c,  bev_w,         3u,  true, 6, lp_px},  // +X,-Z (dir 9)
-    };
-    float u_run = 0.0f;
-    for (int i = 0; i < 8; ++i) {
-        const Seg& s = segs[i];
-        TexturedQuad q{};
-        q.p0[0] = s.px; q.p0[1] = fy + 1.0f; q.p0[2] = s.pz;
-        q.du[0] = s.dux; q.du[1] = 0.0f; q.du[2] = s.duz;
-        q.dv[0] = 0.0f; q.dv[1] = -1.0f; q.dv[2] = 0.0f;
-        q.layer_flags = pack_layer_flags(side_layer, side_flags, s.dir_bits, false, false, false, s.is_bevel);
-        q.sky_blk = s.lp;
-        q.ao_tint = at;
-        const float du_uv = s.w * inv_perim;
-        q.uv0[0] = u_run; q.uv0[1] = 0.0f;
-        q.uv_size[0] = du_uv; q.uv_size[1] = 1.0f;
-        out.op_face[s.bucket].push_back(q);
-        u_run += du_uv;
-    }
-
-    // Watertight octagonal top & bottom caps when not joined to another vertical log
-    const uint16_t top_st = world.get_block_state(wx, wy + 1, wz);
-    if (!is_vertical_log_state(top_st) && !pal.occludes_for_state(top_st)) {
-        const uint16_t tl = pal.layer_for_face(st, FACE_POS_Y);
-        const uint16_t tf = pal.flags_for_face(st, FACE_POS_Y);
-        if (tl != 0xFFFFu) {
-            const uint32_t tlp = light_at(0, 1, 0);
-            emit_box_face(out.op_face[FACE_POS_Y], xa, fy, z0, xb, fy + 1.0f, z1, FACE_POS_Y, tl, tf, tlp, at, c, 0.0f, flat_w, 1.0f);
-            emit_box_face(out.op_face[FACE_POS_Y], x0, fy, za, xa, fy + 1.0f, zb, FACE_POS_Y, tl, tf, tlp, at, 0.0f, c, c, flat_w);
-            emit_box_face(out.op_face[FACE_POS_Y], xb, fy, za, x1, fy + 1.0f, zb, FACE_POS_Y, tl, tf, tlp, at, 1.0f - c, c, c, flat_w);
-        }
-    }
-    const uint16_t bot_st = world.get_block_state(wx, wy - 1, wz);
-    if (!is_vertical_log_state(bot_st) && !pal.occludes_for_state(bot_st)) {
-        const uint16_t bl = pal.layer_for_face(st, FACE_NEG_Y);
-        const uint16_t bf = pal.flags_for_face(st, FACE_NEG_Y);
-        if (bl != 0xFFFFu) {
-            const uint32_t blp = light_at(0, -1, 0);
-            emit_box_face(out.op_face[FACE_NEG_Y], xa, fy, z0, xb, fy + 1.0f, z1, FACE_NEG_Y, bl, bf, blp, at, c, 0.0f, flat_w, 1.0f);
-            emit_box_face(out.op_face[FACE_NEG_Y], x0, fy, za, xa, fy + 1.0f, zb, FACE_NEG_Y, bl, bf, blp, at, 0.0f, c, c, flat_w);
-            emit_box_face(out.op_face[FACE_NEG_Y], xb, fy, za, x1, fy + 1.0f, zb, FACE_NEG_Y, bl, bf, blp, at, 1.0f - c, c, c, flat_w);
-        }
-    }
-}
-
 inline uint32_t hash_block(int x, int y, int z) {
     uint32_t h = static_cast<uint32_t>(x) * 374761393u ^
                  static_cast<uint32_t>(y) * 668265263u ^
@@ -1055,6 +970,91 @@ uint32_t uniform_ao_tint(int ao, uint32_t tint_rgb) {
     const uint32_t a = static_cast<uint32_t>(std::clamp(ao, 0, 3));
     const uint32_t a4 = a | (a << 2u) | (a << 4u) | (a << 6u);
     return a4 | (tint_rgb << 8u);
+}
+
+// Emits a watertight 3D octagonal chamfered vertical log (c=0.22) with 45° bevel normals & continuous bark UV.
+void emit_octagonal_log(const ChunkWorld& world, const BlockPalette& pal,
+                        uint16_t st, int wx, int wy, int wz, TexturedMeshData& out) {
+    const float fx = static_cast<float>(wx);
+    const float fy = static_cast<float>(wy);
+    const float fz = static_cast<float>(wz);
+    constexpr float c = 0.22f;
+    const float x0 = fx, x1 = fx + 1.0f, z0 = fz, z1 = fz + 1.0f;
+    const float xa = fx + c, xb = fx + 1.0f - c;
+    const float za = fz + c, zb = fz + 1.0f - c;
+    const uint16_t side_layer = pal.layer_for_face(st, FACE_POS_Z);
+    const uint16_t side_flags = pal.flags_for_face(st, FACE_POS_Z);
+    if (side_layer == 0xFFFFu) return;
+
+    const float flat_w = 1.0f - 2.0f * c;
+    const float bev_w = c * 1.41421356f;
+    const float inv_perim = 1.0f / (4.0f * flat_w + 4.0f * bev_w);
+
+    auto light_at = [&](int nx, int ny, int nz) -> uint32_t {
+        return uniform_light_pack(world.get_sky_light(wx + nx, wy + ny, wz + nz),
+                                  world.get_block_light(wx + nx, wy + ny, wz + nz));
+    };
+    const uint32_t at = uniform_ao_tint(3, 0xFFFFFFu);
+    const uint32_t lp_px = light_at(1, 0, 0), lp_nx = light_at(-1, 0, 0);
+    const uint32_t lp_pz = light_at(0, 0, 1), lp_nz = light_at(0, 0, -1);
+
+    struct Seg {
+        float px, pz, dux, duz, w;
+        uint32_t dir_bits;
+        bool is_bevel;
+        uint32_t bucket;
+        uint32_t lp;
+    };
+    const Seg segs[8] = {
+        {x1, zb,    0.0f, -flat_w, flat_w, FACE_POS_X, false, 0, lp_px},  // +X
+        {xb, z1,       c,      -c,  bev_w,         0u,  true, 6, lp_px},  // +X,+Z (dir 6)
+        {xa, z1,  flat_w,    0.0f, flat_w, FACE_POS_Z, false, 4, lp_pz},  // +Z
+        {x0, zb,       c,       c,  bev_w,         1u,  true, 6, lp_nx},  // -X,+Z (dir 7)
+        {x0, za,    0.0f,  flat_w, flat_w, FACE_NEG_X, false, 1, lp_nx},  // -X
+        {xa, z0,      -c,       c,  bev_w,         2u,  true, 6, lp_nz},  // -X,-Z (dir 8)
+        {xb, z0, -flat_w,    0.0f, flat_w, FACE_NEG_Z, false, 5, lp_nz},  // -Z
+        {x1, za,      -c,      -c,  bev_w,         3u,  true, 6, lp_px},  // +X,-Z (dir 9)
+    };
+    float u_run = 0.0f;
+    for (int i = 0; i < 8; ++i) {
+        const Seg& s = segs[i];
+        TexturedQuad q{};
+        q.p0[0] = s.px; q.p0[1] = fy + 1.0f; q.p0[2] = s.pz;
+        q.du[0] = s.dux; q.du[1] = 0.0f; q.du[2] = s.duz;
+        q.dv[0] = 0.0f; q.dv[1] = -1.0f; q.dv[2] = 0.0f;
+        q.layer_flags = pack_layer_flags(side_layer, side_flags, s.dir_bits, false, false, false, s.is_bevel);
+        q.sky_blk = s.lp;
+        q.ao_tint = at;
+        const float du_uv = s.w * inv_perim;
+        q.uv0[0] = u_run; q.uv0[1] = 0.0f;
+        q.uv_size[0] = du_uv; q.uv_size[1] = 1.0f;
+        out.op_face[s.bucket].push_back(q);
+        u_run += du_uv;
+    }
+
+    // Watertight octagonal top & bottom caps when not joined to another vertical log
+    const uint16_t top_st = world.get_block_state(wx, wy + 1, wz);
+    if (!is_vertical_log_state(top_st) && !pal.occludes_for_state(top_st)) {
+        const uint16_t tl = pal.layer_for_face(st, FACE_POS_Y);
+        const uint16_t tf = pal.flags_for_face(st, FACE_POS_Y);
+        if (tl != 0xFFFFu) {
+            const uint32_t tlp = light_at(0, 1, 0);
+            emit_box_face(out.op_face[FACE_POS_Y], xa, fy, z0, xb, fy + 1.0f, z1, FACE_POS_Y, tl, tf, tlp, at, c, 0.0f, flat_w, 1.0f);
+            emit_box_face(out.op_face[FACE_POS_Y], x0, fy, za, xa, fy + 1.0f, zb, FACE_POS_Y, tl, tf, tlp, at, 0.0f, c, c, flat_w);
+            emit_box_face(out.op_face[FACE_POS_Y], xb, fy, za, x1, fy + 1.0f, zb, FACE_POS_Y, tl, tf, tlp, at, 1.0f - c, c, c, flat_w);
+        }
+    }
+    const uint16_t bot_st = world.get_block_state(wx, wy - 1, wz);
+    if (!is_vertical_log_state(bot_st) && !pal.occludes_for_state(bot_st)) {
+        const uint16_t bl = pal.layer_for_face(st, FACE_NEG_Y);
+        const uint16_t bf = pal.flags_for_face(st, FACE_NEG_Y);
+        if (bl != 0xFFFFu) {
+            const uint32_t blp = light_at(0, -1, 0);
+            emit_box_face(out.op_face[FACE_NEG_Y], xa, fy, z0, xb, fy + 1.0f, z1, FACE_NEG_Y, bl, bf, blp, at, c, 0.0f, flat_w, 1.0f);
+            emit_box_face(out.op_face[FACE_NEG_Y], x0, fy, za, xa, fy + 1.0f, zb, FACE_NEG_Y, bl, bf, blp, at, 0.0f, c, c, flat_w);
+            emit_box_face(out.op_face[FACE_NEG_Y], xb, fy, za, x1, fy + 1.0f, zb, FACE_NEG_Y, bl, bf, blp, at, 1.0f - c, c, c, flat_w);
+        }
+    }
 }
 
 // Compute 4-corner smooth AO, SkyLight, BlockLight for one face of voxel (wx, wy, wz)
