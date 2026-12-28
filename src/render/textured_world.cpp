@@ -181,10 +181,10 @@ void main() {
     float sss = 0.0;
     float emissive = isEmissiveFlag ? 0.55 : 0.0;
 
-    if (dist2 < 784.0) {
+    if (dist2 < 400.0) {
         vec4 nrmTex = texture(uNormalArray, vUVLayer);
         vec4 spcTex = texture(uSpecArray, vUVLayer);
-        float nFade = clamp(1.0 - (dist - 8.0) * 0.05, 0.0, 1.0);
+        float nFade = clamp(1.0 - (dist - 6.0) * 0.0714286, 0.0, 1.0);
         vec2 tn = (nrmTex.rg * 2.0 - 1.0) * nFade;
         float tz = sqrt(max(0.08, 1.0 - dot(tn, tn)));
         vec3 geomB = cross(geomN, vT);
@@ -505,12 +505,6 @@ layout(location = 5) flat in vec3 vTintLin;
 
 layout(location = 0) out vec4 outColor;
 
-float ggxD(float ndh, float a) {
-    float a2 = a * a;
-    float d = ndh * ndh * (a2 - 1.0) + 1.0;
-    return a2 / max(3.14159265 * d * d, 1e-4);
-}
-
 void main() {
     bool isWater = (vFlags & 16u) != 0u;
     vec3 toEye = uEyePos - vPos;
@@ -524,12 +518,17 @@ void main() {
     if (isWater) {
         vec2 wp = vPos.xz;
         vec2 wuv1 = wp * 0.115 + vec2(uTime * 0.018, uTime * 0.011);
-        vec2 wuv2 = vec2(wp.x * 0.8 - wp.y * 0.6, wp.x * 0.6 + wp.y * 0.8) * 0.071 +
-                    vec2(-uTime * 0.014, uTime * 0.019);
         vec2 g1 = texture(uWaveTex, wuv1).rg * 2.0 - 1.0;
-        vec2 g2 = texture(uWaveTex, wuv2).rg * 2.0 - 1.0;
         float damp = clamp(1.0 - dist * 0.014, 0.16, 1.0);
-        vec2 rg = (g1 * 0.58 + g2 * 0.42) * (0.20 * damp);
+        vec2 rg;
+        if (dist2 < 1024.0) {
+            vec2 wuv2 = vec2(wp.x * 0.8 - wp.y * 0.6, wp.x * 0.6 + wp.y * 0.8) * 0.071 +
+                        vec2(-uTime * 0.014, uTime * 0.019);
+            vec2 g2 = texture(uWaveTex, wuv2).rg * 2.0 - 1.0;
+            rg = (g1 * 0.58 + g2 * 0.42) * (0.20 * damp);
+        } else {
+            rg = g1 * (0.18 * damp);
+        }
         N = normalize(vN + vec3(rg.x, 0.0, rg.y));
         coord.xy += vec2(uTime * 0.012, uTime * 0.007) + rg * 0.12;
     }
@@ -560,7 +559,8 @@ void main() {
         vec3 reflCol = mix(uSkyHorizon * 0.92, uSkyZenith * 1.12, clamp(R.y * 1.2, 0.0, 1.0));
         vec3 H = normalize(uSunDir + V);
         float ndh = max(dot(N, H), 0.0);
-        float sunGlint = ggxD(ndh, 0.115) * 0.22 * ndl * sunVis;
+        float d = ndh * ndh * (0.013225 - 1.0) + 1.0;
+        float sunGlint = (0.00291 / max(d * d, 1e-4)) * ndl * sunVis;
         lit = mix(baseWater, reflCol, wFres) + uSunColor * min(sunGlint, 1.8) + blockCol * 0.12;
         outAlpha = mix(0.60, 0.84, wFres);
     } else {
@@ -656,17 +656,16 @@ void main() {
         }
     }
 
-    // Organic rotated multi-octave domain-warped cumulus clouds (seamless uCloudTex)
+    // Organic rotated multi-octave domain-warped cumulus clouds (2-tap RGBA8 uCloudTex with baked gradients)
     if (dir.y > 0.02) {
         vec2 p = dir.xz / (dir.y + 0.18) * 0.24;
         vec2 uv1 = p + vec2(uTime * 0.0045, uTime * 0.0018);
-        vec2 c1 = texture(uCloudTex, uv1).rg;
+        vec4 c1 = texture(uCloudTex, uv1);
         vec2 rp = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8);
-        vec2 uv2 = rp * 1.65 + (c1 - 0.5) * 0.20 + vec2(uTime * 0.0028, -uTime * 0.0036);
-        vec2 c2 = texture(uCloudTex, uv2).rg;
-        float density = smoothstep(0.43, 0.77, c1.r * 0.62 + c2.r * 0.38 + (c2.g - 0.5) * 0.16);
-        float cSun = texture(uCloudTex, uv1 + L.xz * 0.045).r;
-        float litTop = clamp(0.56 + (c1.r - cSun) * 2.8, 0.0, 1.0);
+        vec2 uv2 = rp * 1.65 + (c1.ra - 0.5) * 0.20 + vec2(uTime * 0.0028, -uTime * 0.0036);
+        vec4 c2 = texture(uCloudTex, uv2);
+        float density = smoothstep(0.43, 0.77, c1.r * 0.62 + c2.r * 0.38 + (c2.a - 0.5) * 0.16);
+        float litTop = clamp(0.58 - dot(c1.gb * 2.0 - 1.0, L.xz) * 1.65 + (c2.r - 0.5) * 0.45, 0.0, 1.0);
         float horizonFade = smoothstep(0.02, 0.25, dir.y);
         vec3 shadowCol = mix(uSkyHorizon * 0.76, uSkyZenith * 0.78 + uSkyHorizon * 0.42, 0.35);
         vec3 brightCol = vec3(1.0, 0.96, 0.91) * (0.12 + 1.15 * uDayFactor);
@@ -1446,32 +1445,26 @@ void build_textured_section_mesh(
                         (world.get_block_state(wx - 1, wy, wz) == 0u) ||
                         (world.get_block_state(wx, wy, wz + 1) == 0u) ||
                         (world.get_block_state(wx, wy, wz - 1) == 0u);
-                    if (is_edge || (h % 5u) == 0u) {
+                    if ((is_edge && (h & 1u) == 0u) || (h % 7u) == 0u) {
                         const float fx = static_cast<float>(wx);
                         const float fy = static_cast<float>(wy + 1);
                         const float fz = static_cast<float>(wz);
-                        const float jx = (static_cast<float>(h & 0xFFu) / 255.0f - 0.5f) * 0.20f;
-                        const float jz = (static_cast<float>((h >> 8u) & 0xFFu) / 255.0f - 0.5f) * 0.20f;
+                        const float ang = static_cast<float>(h & 0xFFu) * (6.2831853f / 256.0f);
+                        const float ca = std::cos(ang) * 0.36f;
+                        const float sa = std::sin(ang) * 0.36f;
+                        const float cx = fx + 0.5f + ((static_cast<float>((h >> 8u) & 0xFu) / 15.0f) - 0.5f) * 0.20f;
+                        const float cz = fz + 0.5f + ((static_cast<float>((h >> 12u) & 0xFu) / 15.0f) - 0.5f) * 0.20f;
                         const float th = 0.34f + static_cast<float>((h >> 16u) & 0xFu) * 0.008f;
-                        const float cx0 = fx + 0.16f + jx, cx1 = fx + 0.84f + jx;
-                        const float cz0 = fz + 0.16f + jz, cz1 = fz + 0.84f + jz;
                         const uint32_t lf = pack_layer_flags(short_grass_layer, short_grass_flags, FACE_POS_Z, false, true, false);
                         const uint32_t lt = uniform_light_pack(world.get_sky_light(wx, wy + 1, wz), world.get_block_light(wx, wy + 1, wz));
                         const uint32_t at = uniform_ao_tint(3, sample_biome_tint(world, wx, wz, false));
                         TexturedQuad q1{};
-                        q1.p0[0] = cx0; q1.p0[1] = fy + th; q1.p0[2] = cz0;
-                        q1.du[0] = cx1 - cx0; q1.du[1] = 0.0f; q1.du[2] = cz1 - cz0;
+                        q1.p0[0] = cx - ca; q1.p0[1] = fy + th; q1.p0[2] = cz - sa;
+                        q1.du[0] = ca * 2.0f; q1.du[1] = 0.0f; q1.du[2] = sa * 2.0f;
                         q1.dv[0] = 0.0f; q1.dv[1] = -th; q1.dv[2] = 0.0f;
                         q1.layer_flags = lf; q1.sky_blk = lt; q1.ao_tint = at;
                         q1.uv0[0] = 0.0f; q1.uv0[1] = 0.0f; q1.uv_size[0] = 1.0f; q1.uv_size[1] = 1.0f;
                         out.flora.push_back(q1);
-                        TexturedQuad q2{};
-                        q2.p0[0] = cx1; q2.p0[1] = fy + th; q2.p0[2] = cz0;
-                        q2.du[0] = cx0 - cx1; q2.du[1] = 0.0f; q2.du[2] = cz1 - cz0;
-                        q2.dv[0] = 0.0f; q2.dv[1] = -th; q2.dv[2] = 0.0f;
-                        q2.layer_flags = lf; q2.sky_blk = lt; q2.ao_tint = at;
-                        q2.uv0[0] = 0.0f; q2.uv0[1] = 0.0f; q2.uv_size[0] = 1.0f; q2.uv_size[1] = 1.0f;
-                        out.flora.push_back(q2);
                     }
                 }
             }
@@ -1646,7 +1639,7 @@ bool TexturedWorldRenderer::create_shaders() {
         u.torch_flicker = gl::glGetUniformLocation(prog, "uTorchFlicker");
     };
 
-    op_prog_ = gl::build_or_load_cached_program("tworld_op_v4", kWorldOpaqueVS, kWorldOpaqueFS);
+    op_prog_ = gl::build_or_load_cached_program("tworld_op_v5", kWorldOpaqueVS, kWorldOpaqueFS);
     if (!op_prog_) return false;
     load_wu(op_prog_, op_u_);
 
@@ -1654,11 +1647,11 @@ bool TexturedWorldRenderer::create_shaders() {
     if (!cu_prog_) return false;
     load_wu(cu_prog_, cu_u_);
 
-    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v4", kWorldTranslucentVS, kWorldTranslucentFS);
+    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v5", kWorldTranslucentVS, kWorldTranslucentFS);
     if (!tr_prog_) return false;
     load_wu(tr_prog_, tr_u_);
 
-    sky_prog_ = gl::build_or_load_cached_program("tworld_sky_v4", kSkyVS, kSkyFS);
+    sky_prog_ = gl::build_or_load_cached_program("tworld_sky_v5", kSkyVS, kSkyFS);
     if (!sky_prog_) return false;
     s_u_inv_vp_ = gl::glGetUniformLocation(sky_prog_, "uInvVP");
     s_u_eye_ = gl::glGetUniformLocation(sky_prog_, "uEyePos");
@@ -1902,29 +1895,47 @@ void TexturedWorldRenderer::create_procedural_textures() {
         return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
     };
 
-    // 1. Seamless 256x256 RG8 cumulus cloud + domain-warp texture
-    std::vector<uint8_t> cloud_px(static_cast<size_t>(N) * N * 2u);
+    // 1. Seamless 256x256 RGBA8 cumulus cloud texture (R=density, GB=finite-diff gradient, A=warp fBM)
+    std::vector<float> r_buf(static_cast<size_t>(N) * N);
+    std::vector<float> a_buf(static_cast<size_t>(N) * N);
     for (int y = 0; y < N; ++y) {
         const float v = static_cast<float>(y) / static_cast<float>(N);
         for (int x = 0; x < N; ++x) {
             const float u = static_cast<float>(x) / static_cast<float>(N);
-            const float r = tile_noise(u, v, 4, 11u) * 0.50f +
-                            tile_noise(u, v, 8, 23u) * 0.27f +
-                            tile_noise(u, v, 16, 37u) * 0.14f +
-                            tile_noise(u, v, 32, 53u) * 0.09f;
-            const float g = tile_noise(u + 0.37f, v + 0.19f, 4, 71u) * 0.48f +
-                            tile_noise(u + 0.13f, v + 0.61f, 8, 89u) * 0.28f +
-                            tile_noise(u, v, 16, 107u) * 0.15f +
-                            tile_noise(u, v, 32, 131u) * 0.09f;
-            const size_t idx = (static_cast<size_t>(y) * N + x) * 2u;
-            cloud_px[idx + 0] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(r * 255.0f)), 0, 255));
-            cloud_px[idx + 1] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(g * 255.0f)), 0, 255));
+            const size_t i = static_cast<size_t>(y) * N + x;
+            r_buf[i] = tile_noise(u, v, 4, 11u) * 0.50f +
+                       tile_noise(u, v, 8, 23u) * 0.27f +
+                       tile_noise(u, v, 16, 37u) * 0.14f +
+                       tile_noise(u, v, 32, 53u) * 0.09f;
+            a_buf[i] = tile_noise(u + 0.37f, v + 0.19f, 4, 71u) * 0.48f +
+                       tile_noise(u + 0.13f, v + 0.61f, 8, 89u) * 0.28f +
+                       tile_noise(u, v, 16, 107u) * 0.15f +
+                       tile_noise(u, v, 32, 131u) * 0.09f;
+        }
+    }
+    auto to_u8 = [](float v) -> uint8_t {
+        return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v * 255.0f)), 0, 255));
+    };
+    std::vector<uint8_t> cloud_px(static_cast<size_t>(N) * N * 4u);
+    for (int y = 0; y < N; ++y) {
+        const int ym = (y - 2) & (N - 1);
+        const int yp = (y + 2) & (N - 1);
+        for (int x = 0; x < N; ++x) {
+            const int xm = (x - 2) & (N - 1);
+            const int xp = (x + 2) & (N - 1);
+            const size_t i = static_cast<size_t>(y) * N + x;
+            const float gx = (r_buf[static_cast<size_t>(y) * N + xp] - r_buf[static_cast<size_t>(y) * N + xm]) * 1.8f + 0.5f;
+            const float gy = (r_buf[static_cast<size_t>(yp) * N + x] - r_buf[static_cast<size_t>(ym) * N + x]) * 1.8f + 0.5f;
+            cloud_px[i * 4u + 0] = to_u8(r_buf[i]);
+            cloud_px[i * 4u + 1] = to_u8(gx);
+            cloud_px[i * 4u + 2] = to_u8(gy);
+            cloud_px[i * 4u + 3] = to_u8(a_buf[i]);
         }
     }
     gl::glCreateTextures(GL_TEXTURE_2D, 1, &cloud_tex_);
-    gl::glTextureStorage2D(cloud_tex_, 6, GL_RG8, N, N);
+    gl::glTextureStorage2D(cloud_tex_, 6, GL_RGBA8, N, N);
     gl::glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    gl::glTextureSubImage2D(cloud_tex_, 0, 0, 0, N, N, GL_RG, GL_UNSIGNED_BYTE, cloud_px.data());
+    gl::glTextureSubImage2D(cloud_tex_, 0, 0, 0, N, N, GL_RGBA, GL_UNSIGNED_BYTE, cloud_px.data());
     gl::glGenerateTextureMipmap(cloud_tex_);
     gl::glTextureParameteri(cloud_tex_, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     gl::glTextureParameteri(cloud_tex_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -2225,7 +2236,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
                 const float dx = sm.bx - p.eye.x;
                 const float dy = sm.by - p.eye.y;
                 const float dz = sm.bz - p.eye.z;
-                if (dx * dx + dy * dy + dz * dz > 3136.0f) continue;
+                if (dx * dx + dy * dy + dz * dz > 1936.0f) continue;
                 gl::glDrawArraysInstancedBaseInstance(
                     GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.fl_count), sm.fl_first);
                 ++stats.draw_calls;
@@ -2313,7 +2324,7 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
     gl::glDisable(GL_DEPTH_TEST);
     gl::glDisable(GL_CULL_FACE);
     gl::glBindTextureUnit(0, hdr_color_tex_);
-    const float exposure = (day_factor > 0.1f) ? 0.80f : 1.28f;
+    const float exposure = 1.22f * (1.0f - day_factor) + 0.63f * day_factor;
     if (p.fxaa) {
         gl::glUseProgram(resolve_fxaa_prog_);
         gl::glUniform2f(r_fxaa_inv_res_, 1.0f / static_cast<float>(win_w_), 1.0f / static_cast<float>(win_h_));

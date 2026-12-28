@@ -216,14 +216,20 @@ void build_cottage(ChunkWorld& w, int x0, int y0, int z0) {
         w.set_block_state(px + 1, y0, pz, (i & 2) == 0 ? blk(4) : blk(13));
     }
 
-    // Small fenced wheat farm beside cottage
+    // Small fenced wheat farm beside cottage (with solid foundation down to lakebed)
     for (int fx = x0 + 13; fx <= x0 + 19; ++fx) {
         for (int fz = z0 + 1; fz <= z0 + 7; ++fz) {
+            const bool border = (fx == x0 + 13 || fx == x0 + 19 || fz == z0 + 1 || fz == z0 + 7);
+            for (int y = y0 - 1; y >= 58; --y) {
+                const uint16_t cur = w.get_block_state(fx, y, fz);
+                if (cur == 0u || (cur >> 4) == 8 || (cur >> 4) == 9) {
+                    w.set_block_state(fx, y, fz, border ? blk(4) : blk(3));
+                }
+            }
             w.set_block_state(fx, y0, fz, (fx == x0 + 16 && fz == z0 + 4) ? blk(9) : blk(60, 7));
             if (!(fx == x0 + 16 && fz == z0 + 4)) {
                 w.set_block_state(fx, y0 + 1, fz, blk(59, 5 + (hash2i(fx, fz) & 2u)));
             }
-            const bool border = (fx == x0 + 13 || fx == x0 + 19 || fz == z0 + 1 || fz == z0 + 7);
             if (border) {
                 w.set_block_state(fx, y0 + 1, fz, blk(85));
             }
@@ -430,21 +436,17 @@ void build_scenic_showcase_world(ChunkWorld& world) {
     world.set_block_state(20, 64, 10, blk(85));
     world.set_block_state(20, 65, 10, blk(50, 5));
 
-    // 4. Dramatic Waterfall tucked cleanly into a recessed rocky cliff cradle!
-    for (int x = -18; x <= -11; ++x) {
+    // 4. Dramatic Waterfall tucked cleanly into a solid grounded cliff backing!
+    for (int x = -18; x <= -12; ++x) {
         for (int z = 13; z <= 17; ++z) {
-            world.set_block_state(x, 74, z, blk(1));
-            world.set_block_state(x, 75, z, blk(1));
+            for (int y = 60; y <= 75; ++y) {
+                world.set_block_state(x, y, z, blk(1));
+            }
         }
     }
     for (int x = -18; x <= -12; ++x) {
         world.set_block_state(x, 76, 13, blk(1));
         world.set_block_state(x, 76, 17, blk(1));
-    }
-    for (int y = 63; y <= 75; ++y) {
-        for (int z = 14; z <= 16; ++z) {
-            world.set_block_state(-12, y, z, blk(1));
-        }
     }
     for (int x = -17; x <= -12; ++x) {
         for (int z = 14; z <= 16; ++z) {
@@ -461,14 +463,14 @@ void build_scenic_showcase_world(ChunkWorld& world) {
             world.set_block_state(-10, y, z, blk(8));
         }
     }
-    // Splash basin feeding into river
-    for (int x = -12; x <= 14; ++x) {
+    // Splash basin feeding cleanly into river (zero floating dirt shelf or isolated pillar)
+    for (int x = -10; x <= 14; ++x) {
         for (int z = 13; z <= 18; ++z) {
             world.set_block_state(x, 62, z, blk(9));
             world.set_block_state(x, 61, z, blk(9));
             world.set_block_state(x, 60, z, blk(13));
-            for (int y = 63; y <= 66; ++y) {
-                if (x >= -7 && x <= 10) world.set_block_state(x, y, z, 0u);
+            for (int y = 63; y <= 71; ++y) {
+                if (x >= -9 && x <= 10) world.set_block_state(x, y, z, 0u);
             }
         }
     }

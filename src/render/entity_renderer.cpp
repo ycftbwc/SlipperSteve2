@@ -52,7 +52,7 @@ layout(location = 9) in uint aFaceId;
 uniform mat4 uViewProj;
 
 layout(location = 0) out vec3 vWorldPos;
-layout(location = 1) out vec3 vNorm;
+layout(location = 1) flat out vec3 vNorm;
 layout(location = 2) out vec3 vUVLayer;
 layout(location = 3) flat out vec3 vTintLin;
 layout(location = 4) flat out float vHurt;
@@ -121,7 +121,7 @@ uniform vec3 uGroundBounce;
 uniform vec2 uFogParams;
 
 layout(location = 0) in vec3 vWorldPos;
-layout(location = 1) in vec3 vNorm;
+layout(location = 1) flat in vec3 vNorm;
 layout(location = 2) in vec3 vUVLayer;
 layout(location = 3) flat in vec3 vTintLin;
 layout(location = 4) flat in float vHurt;
@@ -139,7 +139,7 @@ void main() {
         col = tex.rgb * vTintLin;
     }
 
-    vec3 N = normalize(vNorm);
+    vec3 N = vNorm;
     vec3 toEye = uEyePos - vWorldPos;
     float dist2 = dot(toEye, toEye);
     float invDist = inversesqrt(max(dist2, 1e-6));
@@ -148,8 +148,8 @@ void main() {
 
     float hemi = N.y * 0.5 + 0.5;
     vec3 skyAmb = mix(uGroundBounce * 1.75, uSkyZenith * 1.05 + uSkyHorizon * 0.92, 0.28 + 0.72 * hemi);
-    float wrapNdl = max(0.0, (dot(N, uSunDir) + 0.28) * 0.78125);
-    vec3 lit = col * (skyAmb * 0.90 + vec3(0.032, 0.038, 0.052) + uSunColor * wrapNdl * 0.92);
+    float wrapNdl = max(0.0, (dot(N, uSunDir) + 0.16) * 0.862);
+    vec3 lit = col * (skyAmb * 0.72 + vec3(0.028, 0.034, 0.048) + uSunColor * wrapNdl * 0.78);
     lit = mix(lit, vec3(1.15, 0.14, 0.12), vHurt * 0.62);
 
     float fogFactor = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
@@ -651,7 +651,7 @@ bool EntityRenderer::load_skin_array(const std::string& path) {
 }
 
 bool EntityRenderer::init(const std::string& skin_pack_path) {
-    program_ = gl::build_or_load_cached_program("entity_skinned_v1", kEntityVS, kEntityFS);
+    program_ = gl::build_or_load_cached_program("entity_skinned_v2", kEntityVS, kEntityFS);
     if (!program_) return false;
     u_view_proj_loc_ = gl::glGetUniformLocation(program_, "uViewProj");
     u_eye_loc_ = gl::glGetUniformLocation(program_, "uEyePos");
@@ -850,14 +850,12 @@ void EntityRenderer::render(
     gl::glUniform3f(u_sky_hor_loc_, lp.sky_hor.x, lp.sky_hor.y, lp.sky_hor.z);
     gl::glUniform3f(u_ground_col_loc_, lp.ground_col.x, lp.ground_col.y, lp.ground_col.z);
     gl::glUniform2f(u_fog_params_loc_, lp.fog_inv, lp.fog_bias);
-    gl::glDisable(GL_CULL_FACE);
     gl::glBindTextureUnit(0, skin_tex_);
     gl::glBindVertexArray(vao_);
     gl::glDrawElementsInstancedBaseInstance(
         GL_TRIANGLES, 36, GL_UNSIGNED_BYTE, nullptr,
         static_cast<GLsizei>(count),
         slot * kMaxBoxes);
-    gl::glEnable(GL_CULL_FACE);
 }
 
 }  // namespace ss
