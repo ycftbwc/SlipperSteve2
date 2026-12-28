@@ -24,6 +24,13 @@ inline uint32_t pack_yaw_cs_snorm(float yaw_rad) {
            (static_cast<uint32_t>(static_cast<uint16_t>(is)) << 16u);
 }
 
+struct EntityDynLight {
+    Vec3 pos{};
+    float radius = 8.0f;
+    Vec3 color{1.0f, 0.72f, 0.38f};
+    float intensity = 1.0f;
+};
+
 struct EntityLightParams {
     Vec3 sun_dir{0.35777088f, 0.89442719f, 0.26832816f};
     Vec3 sun_col{2.35f, 2.20f, 1.95f};
@@ -32,6 +39,13 @@ struct EntityLightParams {
     Vec3 ground_col{0.14f, 0.13f, 0.10f};
     float fog_inv = 1.0f / 100.0f;
     float fog_bias = -0.62f / 0.78f;
+    bool shadows_active = false;
+    uint32_t shadow_tex = 0;
+    Mat4 light_vp{};
+    EntityDynLight dyn_lights[4]{};
+    int dyn_light_count = 0;
+    bool capes_enabled = true;
+    float day_factor = 1.0f;
 };
 
 struct alignas(16) EntityPartGPU {
@@ -47,7 +61,9 @@ struct alignas(16) EntityPartGPU {
 };
 static_assert(sizeof(EntityPartGPU) == 64, "EntityPartGPU must be 64 bytes");
 
-/// Single-draw-call instanced articulated Minecraft 1.8.9 skinned entity renderer (Reversed-Z [0,1]).
+/// Single-draw-call instanced articulated Minecraft 1.8.9 skinned entity renderer (Phase 3).
+/// Supports 16-layer SS2S v1 atlas, billowing capes, blinking/emissive eyes, shadow casting/receiving,
+/// 4 dynamic point lights, and a dedicated first-person 3D hand + held item view-space pass.
 class EntityRenderer {
 public:
     EntityRenderer() = default;
@@ -59,6 +75,21 @@ public:
     bool init(const std::string& skin_pack_path = "");
     void destroy();
 
+    // Optional two-step path to cast entity shadows AND render main pass without duplicating CPU pose math.
+    void prepare_entities(
+        const Frustum* frustum, const Vec3& eye,
+        EntityManager& entities, double alpha,
+        int32_t self_eid, uint32_t frame_slot,
+        const ChunkWorld* world = nullptr, const BlockPalette* pal = nullptr,
+        bool entity_culling = true, int render_distance = 8,
+        float anim_time_sec = 0.0f, bool capes_enabled = true, float day_factor = 1.0f);
+
+    void draw_shadow(const Mat4& light_vp, uint32_t frame_slot);
+
+    void draw_prepared(
+        const Mat4& view_proj, const Vec3& eye, uint32_t frame_slot,
+        const EntityLightParams* light = nullptr);
+
     void render(
         const Mat4& view_proj, const Frustum& frustum, const Vec3& eye,
         EntityManager& entities, double alpha, bool blobbies,
@@ -66,6 +97,14 @@ public:
         const ChunkWorld* world = nullptr, const BlockPalette* pal = nullptr,
         bool entity_culling = true, int render_distance = 8,
         const EntityLightParams* light = nullptr, float anim_time_sec = 0.0f);
+
+    // View-space first-person Steve Faithful 64x arm + held sword/pickaxe/torch/block with walk bob & swing arc.
+    void render_first_person_hand(
+        uint32_t win_w, uint32_t win_h,
+        int16_t held_item_id, int16_t held_damage,
+        uint32_t held_dye_rgba, bool enchanted,
+        float swing_progress, float walk_bob, float anim_time_sec,
+        uint32_t frame_slot, const EntityLightParams* light = nullptr);
 
     uint32_t last_box_count() const { return last_box_count_; }
     const std::vector<const Entity*>& visible_nametags() const { return visible_nametags_; }
@@ -75,10 +114,15 @@ private:
 
     static constexpr uint32_t kInFlight = 3;
     static constexpr uint32_t kMaxBoxes = 4096;
+    static constexpr uint32_t kHandBaseOffset = kInFlight * kMaxBoxes;
+    static constexpr uint32_t kMaxHandBoxes = 16;
 
     uint32_t program_ = 0;
+    uint32_t shadow_program_ = 0;
     uint32_t skin_tex_ = 0;
     int32_t u_view_proj_loc_ = -1;
+    int32_t u_light_vp_loc_ = -1;
+    int32_t u_shadow_en_loc_ = -1;
     int32_t u_eye_loc_ = -1;
     int32_t u_sun_dir_loc_ = -1;
     int32_t u_sun_col_loc_ = -1;
@@ -86,6 +130,10 @@ private:
     int32_t u_sky_hor_loc_ = -1;
     int32_t u_ground_col_loc_ = -1;
     int32_t u_fog_params_loc_ = -1;
+    int32_t u_dyn_count_loc_ = -1;
+    int32_t u_dyn_pos_r_loc_ = -1;
+    int32_t u_dyn_col_loc_ = -1;
+    int32_t u_sh_light_vp_loc_ = -1;
 
     uint32_t vao_ = 0;
     uint32_t cube_vbo_ = 0;
@@ -93,6 +141,7 @@ private:
     uint32_t ring_vbo_ = 0;
     EntityPartGPU* ring_ptr_ = nullptr;
     std::vector<EntityPartGPU> staging_;
+    std::vector<EntityPartGPU> hand_staging_;
     std::vector<const Entity*> visible_nametags_;
     uint32_t last_box_count_ = 0;
 };

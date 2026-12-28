@@ -2,20 +2,22 @@
 
 #include "core/types.hpp"
 #include "render/frustum.hpp"
+#include "render/quad_pool.hpp"
 #include "world/block_palette.hpp"
 #include "world/chunk_world.hpp"
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace ss {
 
-// 64-byte hardware-VF-friendly quad supporting greedy cubes, fractional slabs/stairs/torches/fences,
-// diagonal crossed foliage, smooth 4-corner AO + SkyLight + BlockLight, and biome tinting.
+// 64-byte hardware-VF-friendly quad supporting greedy cubes, fractional slabs/stairs/torches/fences/ladders/rails,
+// diagonal crossed foliage, octagonal log bevels, smooth 4-corner AO + SkyLight + BlockLight, and biome tinting.
 struct alignas(16) TexturedQuad {
     float p0[3];           //  0..11: corner (0,0) world pos
-    uint32_t layer_flags;  // 12..15: tex_layer[0..15] | tex_flags[16..23] | face[24..26] | ao_flip[27] | is_cross[28] | is_water_top[29]
+    uint32_t layer_flags;  // 12..15: tex_layer[0..15] | tex_flags[16..23] | face[24..26] | ao_flip[27] | is_cross[28] | is_water_top[29] | is_bevel[30]
     float du[3];           // 16..27: U edge vector (corner (1,0) - corner (0,0))
     uint32_t sky_blk;      // 28..31: sky0..3 (4b each bits 0..15) | blk0..3 (4b each bits 16..31)
     float dv[3];           // 32..43: V edge vector (corner (0,1) - corner (0,0))
@@ -36,6 +38,18 @@ struct TexturedMeshData {
     std::vector<TexturedQuad> cutout;
     std::vector<TexturedQuad> flora;
     std::vector<TexturedQuad> translucent;
+    bool empty() const {
+        for (int f = 0; f < 7; ++f) {
+            if (!op_face[f].empty()) return false;
+        }
+        return cutout.empty() && flora.empty() && translucent.empty();
+    }
+};
+
+struct TexturedMeshOptions {
+    int biome_blend = 1;     // 0=1x1, 1=3x3, 2=5x5
+    bool better_snow = true;
+    bool ctm = true;
 };
 
 struct TexturedSectionMesh {
@@ -46,8 +60,21 @@ struct TexturedSectionMesh {
     uint32_t cu_first = 0, cu_count = 0;
     uint32_t fl_first = 0, fl_count = 0;
     uint32_t tr_first = 0, tr_count = 0;
+    QuadAlloc op_alloc[7]{};
+    QuadAlloc cu_alloc{};
+    QuadAlloc fl_alloc{};
+    QuadAlloc tr_alloc{};
     float bx = 0, by = 0, bz = 0;
     float ex = 8, ey = 8, ez = 8;
+    float spawn_sec = -10.0f;
+    bool alive = true;
+};
+
+struct DynamicLight {
+    Vec3 pos{};
+    float radius = 8.0f;
+    Vec3 color{1.0f, 0.72f, 0.38f};
+    float intensity = 1.0f;
 };
 
 struct WorldLightingState {
@@ -60,6 +87,12 @@ struct WorldLightingState {
     float fog_bias = -0.62f / 0.78f;
     float torch_flicker = 1.0f;
     float day_factor = 1.0f;
+    Mat4 light_vp{};
+    bool shadows_active = false;
+    DynamicLight dyn_lights[4]{};
+    int dyn_light_count = 0;
+    float wetness = 0.0f;
+    bool underwater = false;
 };
 
 struct Ss2PackMeta {
@@ -68,16 +101,14 @@ struct Ss2PackMeta {
     std::string path;
 };
 
-// Loads an SS2P v1 .ss2pack header + face table into `pal` and streams layers directly to GL texture arrays.
 bool load_ss2pack_meta(const std::string& path, BlockPalette& pal, Ss2PackMeta& out_meta);
 
-// Builds textured quads (opaque, cutout, translucent) for one 16x16x16 section with smooth AO,
-// 4-corner SkyLight/BlockLight, 3x3 biome tint blending, and non-cube shapes (cross, slab, stair, torch, water, carpet, snow, fence, pane, lily).
 void build_textured_section_mesh(
     const ChunkWorld& world,
     int32_t cx, int32_t sy, int32_t cz,
     const BlockPalette& pal,
-    TexturedMeshData& out);
+    TexturedMeshData& out,
+    const TexturedMeshOptions& opts = {});
 
 struct TexturedRenderStats {
     uint32_t draw_calls = 0;
@@ -85,15 +116,28 @@ struct TexturedRenderStats {
     uint64_t quads_drawn = 0;
     uint64_t gpu_elapsed_ns = 0;
     uint64_t cpu_submit_ns = 0;
+    bool shadow_rebuilt = false;
 };
 
 struct TexturedFrameParams {
     Vec3 eye{};
     Mat4 view_proj{};
     float time_sec = 0.0f;
-    float time_of_day = 1800.0f;  // MC ticks 0..24000
+    float time_of_day = 1800.0f;
     float render_dist_blocks = 128.0f;
+    float near_plane = 0.05f;
+    float far_plane = 512.0f;
     bool fxaa = true;
+    bool clouds_enabled = true;
+    bool fog_enabled = true;
+    int shadow_res = 768;
+    int dimension = 0;         // 0=Overworld, -1=Nether, 1=End
+    int mood_id = 0;           // 0=Natural, 1=Vibrant, 2=Cinematic, 3=Nostalgia, 4=Horror
+    float wetness = 0.0f;      // 0..1 rain puddle gloss
+    float hurt_vignette = 0.0f;
+    bool underwater = false;
+    DynamicLight dyn_lights[4]{};
+    int dyn_light_count = 0;
     uint32_t win_w = 1024;
     uint32_t win_h = 768;
 };
@@ -107,21 +151,36 @@ public:
     TexturedWorldRenderer& operator=(const TexturedWorldRenderer&) = delete;
 
     bool init(uint32_t win_w, uint32_t win_h, const std::string& pack_path,
-              const std::string& tex_compress, BlockPalette& pal);
+              const std::string& tex_compress, BlockPalette& pal, int shadow_res = 768);
+    bool init_streaming(uint32_t win_w, uint32_t win_h, const std::string& pack_path,
+                        const std::string& tex_compress, BlockPalette& pal, int shadow_res = 768);
     void destroy();
     void resize(uint32_t win_w, uint32_t win_h);
+    void set_shadow_res(int shadow_res);
 
-    void upload_world_from_chunks(const ChunkWorld& world, const BlockPalette& pal);
+    void upload_world_from_chunks(const ChunkWorld& world, const BlockPalette& pal,
+                                  const TexturedMeshOptions& opts = {});
+    void upsert_section(const SectionKey& key, const TexturedMeshData& md, float now_sec);
+    void remove_section(const SectionKey& key);
+    void clear_sections();
+    void mark_shadow_dirty() { shadow_world_dirty_ = true; }
+
     uint64_t total_quads() const { return total_quads_; }
-    uint32_t total_sections() const { return static_cast<uint32_t>(sections_.size()); }
+    uint32_t total_sections() const { return live_section_count_; }
     uint32_t tile_res() const { return pack_meta_.tile_res; }
     uint32_t layer_count() const { return pack_meta_.layer_count; }
     const std::string& tex_format_name() const { return tex_format_name_; }
+    uint32_t shadow_tex() const { return shadow_tex_; }
+    uint32_t hdr_fbo() const { return hdr_fbo_; }
+    uint32_t hdr_depth_tex() const { return hdr_depth_tex_; }
+    uint32_t albedo_arr() const { return albedo_arr_; }
+    bool is_streaming() const { return streaming_; }
 
-    // Renders world (opaque + cutout + atmospheric sky dome + translucent water/glass) into HDR FBO.
-    // Returns true on success. EntityRenderer can render into HDR FBO right after `render_world_into_hdr`.
     TexturedRenderStats begin_hdr_pass(const TexturedFrameParams& p);
-    // Draws translucent pass + resolves HDR -> ACES filmic + optional FXAA into default framebuffer.
+    // Optional hook right after begin_hdr_pass to stamp moving entities into the active shadow_fbo_.
+    bool begin_entity_shadow_pass(Mat4& out_light_vp);
+    void end_entity_shadow_pass();
+    // Draws translucent pass (depth copy + Beer-Lambert water + foam + waterfall) and resolves HDR -> target_fbo.
     void end_hdr_and_resolve(const TexturedFrameParams& p, TexturedRenderStats& stats,
                              uint32_t target_fbo = 0);
 
@@ -129,16 +188,24 @@ public:
     const WorldLightingState& last_lighting() const { return last_light_; }
 
 private:
+    bool init_common(uint32_t win_w, uint32_t win_h, const std::string& pack_path,
+                     const std::string& tex_compress, BlockPalette& pal, int shadow_res, bool streaming);
     bool create_shaders();
     bool create_hdr_fbo();
     void destroy_hdr_fbo();
+    bool create_shadow_fbos(int res);
+    void destroy_shadow_fbos();
     void create_procedural_textures();
     bool upload_pack_textures(const std::string& tex_compress);
+    void update_world_shadow(const TexturedFrameParams& p, const Vec3& sun_dir, TexturedRenderStats& stats);
 
+    bool streaming_ = false;
     uint32_t op_prog_ = 0;
     uint32_t cu_prog_ = 0;
     uint32_t tr_prog_ = 0;
     uint32_t sky_prog_ = 0;
+    uint32_t shadow_op_prog_ = 0;
+    uint32_t shadow_cu_prog_ = 0;
     uint32_t resolve_fxaa_prog_ = 0;
     uint32_t resolve_fast_prog_ = 0;
     uint32_t dummy_vao_ = 0;
@@ -147,6 +214,14 @@ private:
     uint32_t op_cap_ = 0, cu_cap_ = 0, fl_cap_ = 0, tr_cap_ = 0;
     uint32_t op_count_ = 0, cu_count_ = 0, fl_count_ = 0, tr_count_ = 0;
     uint64_t total_quads_ = 0;
+    uint32_t live_section_count_ = 0;
+
+    QuadPool op_pool_{524288u};
+    QuadPool cu_pool_{163840u};
+    QuadPool fl_pool_{163840u};
+    QuadPool tr_pool_{98304u};
+    std::unordered_map<SectionKey, uint32_t, SectionKeyHash> section_map_;
+    std::vector<uint32_t> free_sections_;
 
     uint32_t albedo_arr_ = 0;
     uint32_t normal_arr_ = 0;
@@ -159,8 +234,21 @@ private:
     uint32_t hdr_fbo_ = 0;
     uint32_t hdr_color_tex_ = 0;
     uint32_t hdr_depth_tex_ = 0;
+    uint32_t depth_copy_fbo_ = 0;
+    uint32_t scene_depth_copy_ = 0;
     uint32_t win_w_ = 1024;
     uint32_t win_h_ = 768;
+
+    int shadow_res_ = 768;
+    uint32_t world_shadow_fbo_ = 0;
+    uint32_t world_shadow_tex_ = 0;
+    uint32_t shadow_fbo_ = 0;
+    uint32_t shadow_tex_ = 0;
+    bool shadow_world_dirty_ = true;
+    bool shadow_valid_ = false;
+    Vec3 last_shadow_eye_{1e9f, 1e9f, 1e9f};
+    Vec3 last_shadow_sun_{0.0f, 1.0f, 0.0f};
+    Mat4 light_vp_{};
 
     uint32_t gpu_query_ = 0;
     bool query_pending_ = false;
@@ -172,16 +260,21 @@ private:
     std::vector<TexturedSectionMesh> sections_;
     std::vector<uint32_t> vis_secs_;
 
-    // Uniform locations
     struct WorldUniforms {
-        int32_t vp = -1, eye = -1, sun_dir = -1, sun_col = -1;
+        int32_t vp = -1, light_vp = -1, eye = -1, sun_dir = -1, sun_col = -1;
         int32_t sky_zen = -1, sky_hor = -1, ground_col = -1;
         int32_t time = -1, fog_params = -1, torch_flicker = -1;
+        int32_t shadow_en = -1, wetness = -1, underwater = -1, fog_en = -1;
+        int32_t depth_params = -1, chunk_fade = -1;
+        int32_t dyn_count = -1, dyn_pos_r = -1, dyn_col = -1;
     };
     WorldUniforms op_u_{}, cu_u_{}, tr_u_{};
+    int32_t sh_op_vp_ = -1, sh_cu_vp_ = -1, sh_cu_time_ = -1;
     int32_t s_u_inv_vp_ = -1, s_u_eye_ = -1, s_u_sun_dir_ = -1, s_u_time_ = -1;
-    int32_t s_u_zen_ = -1, s_u_hor_ = -1, s_u_day_ = -1;
-    int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1, r_fast_exposure_ = -1;
+    int32_t s_u_tod_ = -1, s_u_zen_ = -1, s_u_hor_ = -1, s_u_day_ = -1;
+    int32_t s_u_clouds_ = -1, s_u_dim_ = -1, s_u_underwater_ = -1;
+    int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1, r_fxaa_mood_ = -1, r_fxaa_vig_ = -1, r_fxaa_uw_ = -1;
+    int32_t r_fast_exposure_ = -1, r_fast_mood_ = -1, r_fast_vig_ = -1, r_fast_uw_ = -1;
 };
 
 }  // namespace ss

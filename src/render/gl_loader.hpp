@@ -30,6 +30,7 @@ namespace ss::gl {
     X(PFNGLUNIFORM1FPROC, glUniform1f) \
     X(PFNGLUNIFORM3FPROC, glUniform3f) \
     X(PFNGLUNIFORM4FPROC, glUniform4f) \
+    X(PFNGLUNIFORM4FVPROC, glUniform4fv) \
     X(PFNGLCREATEVERTEXARRAYSPROC, glCreateVertexArrays) \
     X(PFNGLBINDVERTEXARRAYPROC, glBindVertexArray) \
     X(PFNGLDELETEVERTEXARRAYSPROC, glDeleteVertexArrays) \
@@ -65,6 +66,7 @@ namespace ss::gl {
     X(PFNGLGENERATETEXTUREMIPMAPPROC, glGenerateTextureMipmap) \
     X(PFNGLTEXTUREPARAMETERIPROC, glTextureParameteri) \
     X(PFNGLTEXTUREPARAMETERFPROC, glTextureParameterf) \
+    X(PFNGLTEXTUREPARAMETERFVPROC, glTextureParameterfv) \
     X(PFNGLBINDTEXTUREUNITPROC, glBindTextureUnit) \
     X(PFNGLDELETETEXTURESPROC, glDeleteTextures) \
     X(PFNGLPIXELSTOREIPROC, glPixelStorei) \
@@ -83,6 +85,7 @@ namespace ss::gl {
     X(PFNGLDISABLEPROC, glDisable) \
     X(PFNGLCULLFACEPROC, glCullFace) \
     X(PFNGLFRONTFACEPROC, glFrontFace) \
+    X(PFNGLPOLYGONOFFSETPROC, glPolygonOffset) \
     X(PFNGLDEPTHFUNCPROC, glDepthFunc) \
     X(PFNGLDEPTHMASKPROC, glDepthMask) \
     X(PFNGLCLIPCONTROLPROC, glClipControl) \

@@ -107,6 +107,7 @@ if(SLIPPERSTEVE2_BUILD_CLIENT)
         src/render/entity_renderer.cpp
         src/render/hud_renderer.cpp
         src/render/item_atlas.cpp
+        src/render/particle_renderer.cpp
         src/render/textured_world.cpp
         src/bench/scenic_scene.cpp
         src/net/packet_framer.cpp

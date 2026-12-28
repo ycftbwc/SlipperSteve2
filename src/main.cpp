@@ -15,6 +15,7 @@
 #include "render/gl_loader.hpp"
 #include "render/hud_renderer.hpp"
 #include "render/item_atlas.hpp"
+#include "render/particle_renderer.hpp"
 #include "render/textured_world.hpp"
 #include "render/world_renderer.hpp"
 #include "world/block_palette.hpp"
@@ -24,6 +25,7 @@
 #include <linux/input-event-codes.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <atomic>
@@ -221,45 +223,315 @@ void draw_key_box(ss::HudRenderer& hud, float x, float y, float w, float h, bool
     hud.push_text(tx, ty, 1.0f, down ? 0xFF111111u : 0xFFEEEEEEu, label);
 }
 
-int run_showcase_mode(ss::WaylandWindow& window, const ss::Config& cfg, uint64_t t_launch_start) {
-    std::string pack_path = cfg.pack_path;
-    if (pack_path.empty()) {
-        const std::string f64 = ss::cache_dir_path() + "/packs/faithful_64.ss2pack";
-        if (FILE* probe = std::fopen(f64.c_str(), "rb")) {
-            std::fclose(probe);
-            pack_path = f64;
-        } else {
-            pack_path = ss::cache_dir_path() + "/packs/pbr_jg_128.ss2pack";
+bool file_exists(const std::string& p) {
+    if (p.empty()) return false;
+    if (FILE* f = std::fopen(p.c_str(), "rb")) {
+        std::fclose(f);
+        return true;
+    }
+    return false;
+}
+
+std::string resolve_default_pack(const ss::Config& cfg) {
+    if (!cfg.pack_path.empty()) return cfg.pack_path;
+    const std::string f64 = ss::cache_dir_path() + "/packs/faithful_64.ss2pack";
+    if (file_exists(f64)) return f64;
+    return ss::cache_dir_path() + "/packs/pbr_jg_128.ss2pack";
+}
+
+bool is_emissive_item(int16_t id, ss::Vec3& out_col, float& out_rad, float& out_intensity) {
+    switch (id) {
+        case 50:  out_col = {1.00f, 0.72f, 0.34f}; out_rad = 11.5f; out_intensity = 1.65f; return true;  // torch
+        case 89:  out_col = {1.00f, 0.86f, 0.50f}; out_rad = 12.5f; out_intensity = 1.75f; return true;  // glowstone
+        case 91:  out_col = {1.00f, 0.74f, 0.30f}; out_rad = 11.5f; out_intensity = 1.60f; return true;  // jack o'lantern
+        case 169: out_col = {0.58f, 0.94f, 1.00f}; out_rad = 12.0f; out_intensity = 1.65f; return true;  // sea lantern
+        case 327: out_col = {1.00f, 0.42f, 0.14f}; out_rad = 13.0f; out_intensity = 1.90f; return true;  // lava bucket
+        case 76:  out_col = {1.00f, 0.24f, 0.18f}; out_rad = 7.5f;  out_intensity = 1.25f; return true;  // redstone torch
+        case 369: out_col = {1.00f, 0.68f, 0.20f}; out_rad = 9.0f;  out_intensity = 1.35f; return true;  // blaze rod
+        default: return false;
+    }
+}
+
+void collect_dyn_lights(
+    const ss::Vec3& eye, int16_t self_held_id, const ss::EntityManager* em,
+    double alpha, int32_t self_eid, bool enabled,
+    ss::DynamicLight out_world[4], ss::EntityDynLight out_ent[4], int& out_count) {
+    out_count = 0;
+    if (!enabled) return;
+
+    auto push_l = [&](const ss::Vec3& p, float rad, const ss::Vec3& col, float intensity) {
+        if (out_count >= 4) return;
+        out_world[out_count] = {p, rad, col, intensity};
+        out_ent[out_count] = {p, rad, col, intensity};
+        ++out_count;
+    };
+
+    ss::Vec3 hc{};
+    float hr = 0.0f, hi = 0.0f;
+    if (is_emissive_item(self_held_id, hc, hr, hi)) {
+        push_l({eye.x, eye.y - 0.15f, eye.z}, hr, hc, hi);
+    }
+    if (!em) return;
+    for (const auto& [eid, e] : em->entities) {
+        if (out_count >= 4) break;
+        if (eid == self_eid || e.dead) continue;
+        ss::Vec3 lc{};
+        float lr = 0.0f, li = 0.0f;
+        if (is_emissive_item(e.equipment_id[0], lc, lr, li)) {
+            const ss::Vec3 ep = e.interpolated_pos(alpha);
+            push_l({ep.x, ep.y + 1.25f, ep.z}, lr, lc, li);
         }
     }
+}
+
+ss::Vec3 mc_look_right(float yaw_deg) {
+    const ss::Vec3 fwd = ss::normalize(ss::mc_look_vector(yaw_deg, 0.0f));
+    return ss::normalize(ss::cross(fwd, ss::Vec3{0.0f, 1.0f, 0.0f}));
+}
+
+void draw_chat_head(ss::HudRenderer& hud, float x, float y, std::string_view line) {
+    if (line.size() < 4 || line[0] != '<') return;
+    const size_t close = line.find('>');
+    if (close == std::string_view::npos || close <= 1 || close > 18) return;
+    uint32_t h = 2166136261u;
+    for (size_t i = 1; i < close; ++i) {
+        h ^= static_cast<uint8_t>(line[i]);
+        h *= 16777619u;
+    }
+    const uint32_t skin = 0xFF000000u | ((80u + (h & 63u)) << 16) | ((130u + ((h >> 8) & 63u)) << 8) | (195u + ((h >> 16) & 50u));
+    const uint32_t hair = 0xFF000000u | ((20u + ((h >> 4) & 127u)) << 16) | ((30u + ((h >> 12) & 127u)) << 8) | (40u + ((h >> 20) & 127u));
+    hud.push_rect(x, y, 8.0f, 8.0f, skin);
+    hud.push_rect(x, y, 8.0f, 2.5f, hair);
+    hud.push_rect(x + 1.5f, y + 3.5f, 1.5f, 1.5f, 0xFF202020u);
+    hud.push_rect(x + 5.0f, y + 3.5f, 1.5f, 1.5f, 0xFF202020u);
+}
+
+void draw_dynamic_crosshair(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
+                            uint32_t rgba, float gap_extra = 0.0f) {
+    const float cx = std::floor(static_cast<float>(win_w) * 0.5f);
+    const float cy = std::floor(static_cast<float>(win_h) * 0.5f);
+    const float gap = 3.0f + gap_extra;
+    const float len = 5.0f;
+    hud.push_rect(cx - gap - len, cy - 1.0f, len, 2.0f, rgba);
+    hud.push_rect(cx + gap,       cy - 1.0f, len, 2.0f, rgba);
+    hud.push_rect(cx - 1.0f, cy - gap - len, 2.0f, len, rgba);
+    hud.push_rect(cx - 1.0f, cy + gap,       2.0f, len, rgba);
+    hud.push_rect(cx - 1.0f, cy - 1.0f, 2.0f, 2.0f, rgba);
+}
+
+constexpr int kGfxMenuRows = 11;
+
+void cycle_gfx_option(ss::Config& cfg, int row, int dir, bool& combat_toggle) {
+    static const char* kQuals[] = {"low", "balanced", "high", "ultra", "pvp"};
+    static const char* kMoods[] = {"natural", "vibrant", "cinematic", "nostalgia", "horror"};
+    static const char* kWeath[] = {"clear", "rain", "snow"};
+    static const char* kParts[] = {"off", "minimal", "decreased", "all"};
+    static const float kTimes[] = {1800.0f, 6000.0f, 11400.0f, 18000.0f, 23000.0f};
+    auto cycle_str = [&](std::string& s, const char* const* arr, int n) {
+        int cur = 0;
+        for (int i = 0; i < n; ++i) if (s == arr[i]) { cur = i; break; }
+        cur = (cur + dir + n) % n;
+        s = arr[cur];
+    };
+    (void)combat_toggle;
+    switch (row) {
+        case 0: cycle_str(cfg.quality, kQuals, 5); cfg.shadow_res = -1; break;
+        case 1: cycle_str(cfg.mood, kMoods, 5); break;
+        case 2: cycle_str(cfg.weather, kWeath, 3); break;
+        case 3: cycle_str(cfg.particles, kParts, 4); break;
+        case 4: cfg.shadows = !cfg.shadows; break;
+        case 5: cfg.dynamic_lights = !cfg.dynamic_lights; break;
+        case 6: cfg.capes = !cfg.capes; break;
+        case 7: cfg.clouds = !cfg.clouds; break;
+        case 8: cfg.fog = !cfg.fog; break;
+        case 9: cfg.fxaa = !cfg.fxaa; break;
+        case 10: {
+            int cur = 0;
+            float best = 1e9f;
+            for (int i = 0; i < 5; ++i) {
+                const float d = std::fabs(cfg.time_of_day - kTimes[i]);
+                if (d < best) { best = d; cur = i; }
+            }
+            cfg.time_of_day = kTimes[(cur + dir + 5) % 5];
+            break;
+        }
+        default: break;
+    }
+}
+
+void draw_graphics_menu(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
+                        const ss::Config& cfg, int sel) {
+    const float mw = 400.0f;
+    const float mh = 46.0f + static_cast<float>(kGfxMenuRows) * 24.0f;
+    const float mx = std::floor((static_cast<float>(win_w) - mw) * 0.5f);
+    const float my = std::floor((static_cast<float>(win_h) - mh) * 0.5f);
+    hud.push_rect(mx - 2.0f, my - 2.0f, mw + 4.0f, mh + 4.0f, 0xFF88CCFFu);
+    hud.push_rect(mx, my, mw, mh, 0xEB101620u);
+    hud.push_text(mx + 14.0f, my + 12.0f, 1.0f, 0xFF88DDFFu, "Graphics & Shaders (O/F9)");
+
+    const char* labels[kGfxMenuRows] = {
+        "Quality", "Mood", "Weather", "Particles", "Shadows",
+        "Dyn Lights", "3D Capes", "Clouds", "Fog", "FXAA", "Time"
+    };
+    char vals[kGfxMenuRows][32]{};
+    std::snprintf(vals[0], 32, "%s", cfg.quality.c_str());
+    std::snprintf(vals[1], 32, "%s", cfg.mood.c_str());
+    std::snprintf(vals[2], 32, "%s", cfg.weather.c_str());
+    std::snprintf(vals[3], 32, "%s", cfg.particles.c_str());
+    std::snprintf(vals[4], 32, "%s (%d)", cfg.shadows ? "ON" : "OFF", cfg.effective_shadow_res());
+    std::snprintf(vals[5], 32, "%s", cfg.dynamic_lights ? "ON" : "OFF");
+    std::snprintf(vals[6], 32, "%s", cfg.capes ? "ON" : "OFF");
+    std::snprintf(vals[7], 32, "%s", cfg.clouds ? "ON" : "OFF");
+    std::snprintf(vals[8], 32, "%s", cfg.fog ? "ON" : "OFF");
+    std::snprintf(vals[9], 32, "%s", cfg.fxaa ? "ON" : "OFF");
+    std::snprintf(vals[10], 32, "%.0f", cfg.time_of_day);
+
+    for (int i = 0; i < kGfxMenuRows; ++i) {
+        const float ry = my + 36.0f + static_cast<float>(i) * 24.0f;
+        const bool is_sel = (i == sel);
+        hud.push_rect(mx + 10.0f, ry, mw - 20.0f, 20.0f, is_sel ? 0xEE2B4870u : 0xAA1B2230u);
+        hud.push_text(mx + 18.0f, ry + 6.0f, 1.0f, is_sel ? 0xFFFFFFFFu : 0xFFCCCCCCu, labels[i]);
+        const float vw = static_cast<float>(std::strlen(vals[i])) * 8.0f;
+        hud.push_text(mx + mw - 18.0f - vw, ry + 6.0f, 1.0f,
+                      is_sel ? 0xFF88FF88u : 0xFFEEEEAAu, vals[i]);
+    }
+}
+
+void draw_better_f3(ss::HudRenderer& hud, uint32_t win_w, const ss::Config& cfg,
+                    double fps, double gpu_ms, uint32_t vis_sec, uint64_t quads,
+                    uint32_t part_n, const ss::Vec3& eye, float yaw, float pitch,
+                    const ss::ChunkWorld* world, float time_of_day, const std::string& weather,
+                    const char* renderer_name) {
+    char b[160];
+    const float lx = 8.0f;
+    float ly = 8.0f;
+    auto line = [&](uint32_t col, const char* txt) {
+        hud.push_rect(lx, ly, static_cast<float>(std::strlen(txt)) * 8.0f + 8.0f, 12.0f, 0x88000000u);
+        hud.push_text(lx + 4.0f, ly + 2.0f, 1.0f, col, txt);
+        ly += 13.0f;
+    };
+    std::snprintf(b, sizeof(b), "SlipperSteve2 Phase3 | %.1f FPS | GPU %.2f ms", fps, gpu_ms);
+    line(0xFF88FFAAu, b);
+    std::snprintf(b, sizeof(b), "Sec:%u Q:%llu P:%u | RSS:%.1f MiB",
+                  vis_sec, static_cast<unsigned long long>(quads), part_n,
+                  static_cast<double>(ss::read_rss_kib()) / 1024.0);
+    line(0xFFFFFFFFu, b);
+    std::snprintf(b, sizeof(b), "XYZ %.2f / %.2f / %.2f (%s %.0f/%.0f)",
+                  eye.x, eye.y, eye.z, mc_cardinal_dir(yaw), yaw, pitch);
+    line(0xFF88DDFFu, b);
+    if (world) {
+        const int ix = static_cast<int>(std::floor(eye.x));
+        const int iy = static_cast<int>(std::floor(eye.y));
+        const int iz = static_cast<int>(std::floor(eye.z));
+        std::snprintf(b, sizeof(b), "Chunk %d,%d | Sky:%u Blk:%u | Bio:%u",
+                      ix >> 4, iz >> 4,
+                      world->get_sky_light(ix, iy, iz),
+                      world->get_block_light(ix, iy, iz),
+                      world->get_biome(ix, iz));
+        line(0xFFEEEE99u, b);
+    }
+    std::snprintf(b, sizeof(b), "Qual:%s Mood:%s Wx:%s T:%.0f Sh:%d",
+                  cfg.quality.c_str(), cfg.mood.c_str(), weather.c_str(),
+                  time_of_day, cfg.effective_shadow_res());
+    line(0xFFFFCC88u, b);
+
+    if (renderer_name && renderer_name[0]) {
+        std::snprintf(b, sizeof(b), "%.44s", renderer_name);
+        const float rw = static_cast<float>(std::strlen(b)) * 8.0f + 8.0f;
+        hud.push_rect(static_cast<float>(win_w) - rw - 8.0f, 8.0f, rw, 12.0f, 0x88000000u);
+        hud.push_text(static_cast<float>(win_w) - rw - 4.0f, 10.0f, 1.0f, 0xFFCCCCCCu, b);
+    }
+}
+
+void save_f2_screenshot(uint32_t fbo, uint32_t w, uint32_t h, uint64_t frame_idx) {
+    mkdir("captures", 0755);
+    char path[96];
+    std::snprintf(path, sizeof(path), "captures/ss2_f2_%llu.png",
+                  static_cast<unsigned long long>(frame_idx));
+    std::vector<uint8_t> buf(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+    ss::gl::glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    ss::gl::glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    ss::gl::glFinish();
+    ss::gl::glReadPixels(0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h),
+                         GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
+    if (ss::write_png_rgba(path, w, h, buf.data())) {
+        std::printf("[F2] Saved screenshot -> %s\n", path);
+    }
+}
+
+int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_launch_start) {
+    const std::string pack_path = resolve_default_pack(cfg);
 
     ss::BlockPalette pal;
     pal.init_defaults(false);
 
     ss::TexturedWorldRenderer tworld;
-    if (!tworld.init(window.width(), window.height(), pack_path, cfg.tex_compress, pal)) {
+    if (!tworld.init(window.width(), window.height(), pack_path, cfg.tex_compress, pal, cfg.effective_shadow_res())) {
         std::fprintf(stderr, "[showcase] Failed to initialize TexturedWorldRenderer with %s\n", pack_path.c_str());
         return 1;
     }
 
+    ss::TexturedMeshOptions mesh_opts{cfg.biome_blend, cfg.better_snow, cfg.connected_textures};
     ss::ChunkWorld world;
     const uint64_t t_mesh0 = ss::now_ns();
     ss::build_scenic_showcase_world(world);
-    tworld.upload_world_from_chunks(world, pal);
+    tworld.upload_world_from_chunks(world, pal, mesh_opts);
     const double mesh_ms = static_cast<double>(ss::now_ns() - t_mesh0) * 1e-6;
 
+    ss::ParticleRenderer particles;
+    particles.init();
+    particles.scan_world(world, {0.0f, 67.0f, 4.0f}, 42.0f);
+
     ss::EntityRenderer entity_renderer;
-    ss::EntityManager combat_em;
-    if (cfg.combat_stress) {
+    const bool need_entity_gl = cfg.combat_stress || !window.is_headless();
+    if (need_entity_gl) {
         if (!entity_renderer.init()) {
-            std::fprintf(stderr, "[showcase] Failed to init EntityRenderer for --combat-stress\n");
+            std::fprintf(stderr, "[showcase] Failed to init EntityRenderer\n");
             return 1;
         }
+    }
+    ss::EntityManager combat_em;
+    bool combat_active = cfg.combat_stress;
+    if (combat_active) {
         ss::populate_combat_stress_entities(combat_em, 0.0f);
     }
 
+    ss::HudRenderer hud;
+    const bool can_draw_hud = !cfg.headless || cfg.show_f3 || cfg.show_hud_in_bench;
+    if (can_draw_hud) {
+        hud.init();
+    }
+
     const ss::CameraPreset preset = ss::get_showcase_preset(cfg.preset);
+    const bool capture_mode = !cfg.screenshot_path.empty() || !cfg.record_path.empty();
+    const bool free_roam = !window.is_headless() && !cfg.benchmark && !cfg.orbit && !capture_mode;
+
+    ss::Vec3 roam_eye = cfg.has_camera ? ss::Vec3{cfg.cam_x, cfg.cam_y, cfg.cam_z} : preset.eye;
+    float roam_yaw = cfg.has_camera ? cfg.cam_yaw : preset.yaw_deg;
+    float roam_pitch = cfg.has_camera ? cfg.cam_pitch : preset.pitch_deg;
+    float cam_vel_yaw = 0.0f, cam_vel_pitch = 0.0f;
+    float zoom_blend = 0.0f;
+    bool gfx_menu_open = false;
+    int gfx_menu_sel = 0;
+    bool show_f3 = cfg.show_f3;
+    bool cinematic = cfg.cinematic_camera;
+    double live_fps = 0.0;
+    double live_gpu_ms = 0.0;
+    uint64_t report_frames = 0;
+    uint64_t t_last_report = ss::now_ns();
+    const char* gl_renderer_str = reinterpret_cast<const char*>(ss::gl::glGetString(GL_RENDERER));
+
+    if (free_roam) {
+        window.request_auto_lock();
+    }
+
     auto eval_pose = [&](double t_sec, ss::Vec3& out_eye, float& out_yaw, float& out_pitch) {
+        if (free_roam) {
+            out_eye = roam_eye;
+            out_yaw = roam_yaw;
+            out_pitch = roam_pitch;
+            return;
+        }
         if (cfg.has_camera) {
             out_eye = {cfg.cam_x, cfg.cam_y, cfg.cam_z};
             out_yaw = cfg.cam_yaw;
@@ -283,13 +555,35 @@ int run_showcase_mode(ss::WaylandWindow& window, const ss::Config& cfg, uint64_t
         out_pitch = preset.pitch_deg;
     };
 
-    auto build_vp = [&](const ss::Vec3& eye, float yaw_deg, float pitch_deg) -> ss::Mat4 {
+    auto build_vp = [&](const ss::Vec3& eye, float yaw_deg, float pitch_deg, float fov_deg) -> ss::Mat4 {
         const float aspect = static_cast<float>(window.width()) /
                              static_cast<float>(std::max(1u, window.height()));
         const ss::Mat4 proj = ss::mat4_perspective_reversed_z(
-            cfg.fov_deg * kDegToRad, aspect, 0.05f, 512.0f);
+            fov_deg * kDegToRad, aspect, 0.05f, 512.0f);
         const ss::Mat4 view = ss::mat4_look_mc(eye, yaw_deg, pitch_deg);
         return ss::mat4_mul(proj, view);
+    };
+
+    auto fill_frame_params = [&](ss::TexturedFrameParams& fp, const ss::Vec3& eye,
+                                 const ss::Mat4& vp, float t_sec) {
+        fp.eye = eye;
+        fp.view_proj = vp;
+        fp.time_sec = t_sec;
+        fp.time_of_day = cfg.time_of_day;
+        fp.render_dist_blocks = 128.0f;
+        fp.fxaa = cfg.fxaa;
+        fp.clouds_enabled = cfg.clouds;
+        fp.fog_enabled = cfg.fog;
+        fp.shadow_res = cfg.effective_shadow_res();
+        fp.mood_id = cfg.effective_mood_id();
+        fp.wetness = (cfg.weather == "rain") ? 0.85f : 0.0f;
+        const int bx = static_cast<int>(std::floor(eye.x));
+        const int by = static_cast<int>(std::floor(eye.y));
+        const int bz = static_cast<int>(std::floor(eye.z));
+        const int bid = world.get_block_state(bx, by, bz) >> 4;
+        fp.underwater = (bid == 8 || bid == 9);
+        fp.win_w = window.width();
+        fp.win_h = window.height();
     };
 
     // Warmup frame
@@ -297,21 +591,30 @@ int run_showcase_mode(ss::WaylandWindow& window, const ss::Config& cfg, uint64_t
     float yaw_deg = 0.0f, pitch_deg = 0.0f;
     eval_pose(0.0, eye, yaw_deg, pitch_deg);
     ss::TexturedFrameParams fp{};
-    fp.eye = eye;
-    fp.view_proj = build_vp(eye, yaw_deg, pitch_deg);
-    fp.time_sec = 0.0f;
-    fp.time_of_day = cfg.time_of_day;
-    fp.render_dist_blocks = 128.0f;
-    fp.fxaa = cfg.fxaa;
-    fp.win_w = window.width();
-    fp.win_h = window.height();
+    fill_frame_params(fp, eye, build_vp(eye, yaw_deg, pitch_deg, cfg.fov_deg), 0.0f);
+    ss::EntityDynLight edl[4]{};
+    collect_dyn_lights(eye, -1, combat_active ? &combat_em : nullptr, 0.0, -1,
+                       cfg.dynamic_lights, fp.dyn_lights, edl, fp.dyn_light_count);
     {
         ss::TexturedRenderStats st = tworld.begin_hdr_pass(fp);
-        if (cfg.combat_stress) {
+        if (combat_active && need_entity_gl) {
             const auto& wl = tworld.last_lighting();
-            const ss::EntityLightParams elp{wl.sun_dir, wl.sun_col, wl.sky_zen, wl.sky_hor, wl.ground_col, wl.fog_inv, wl.fog_bias};
-            entity_renderer.render(fp.view_proj, tworld.last_frustum(), fp.eye,
-                                   combat_em, 0.0, false, -1, 0, nullptr, nullptr, false, 8, &elp, 0.0f);
+            entity_renderer.prepare_entities(&tworld.last_frustum(), fp.eye, combat_em, 0.0, -1, 0,
+                                             nullptr, nullptr, false, 8, 0.0f, cfg.capes, wl.day_factor);
+            ss::Mat4 lvp{};
+            if (tworld.begin_entity_shadow_pass(lvp)) {
+                entity_renderer.draw_shadow(lvp, 0);
+                tworld.end_entity_shadow_pass();
+            }
+            ss::EntityLightParams elp{wl.sun_dir, wl.sun_col, wl.sky_zen, wl.sky_hor, wl.ground_col, wl.fog_inv, wl.fog_bias};
+            elp.shadows_active = wl.shadows_active;
+            elp.shadow_tex = tworld.shadow_tex();
+            elp.light_vp = wl.light_vp;
+            for (int i = 0; i < fp.dyn_light_count; ++i) elp.dyn_lights[i] = edl[i];
+            elp.dyn_light_count = fp.dyn_light_count;
+            elp.capes_enabled = cfg.capes;
+            elp.day_factor = wl.day_factor;
+            entity_renderer.draw_prepared(fp.view_proj, fp.eye, 0, &elp);
         }
         tworld.end_hdr_and_resolve(fp, st, window.target_fbo());
     }
@@ -319,14 +622,14 @@ int run_showcase_mode(ss::WaylandWindow& window, const ss::Config& cfg, uint64_t
     const double launch_ms = static_cast<double>(ss::now_ns() - t_launch_start) * 1e-6;
 
     if (!cfg.json_output) {
-        std::printf("Showcase | pack=%s (%ux%u, %u layers, %s) | preset=%s time=%.0f combat=%d fxaa=%d headless=%d | %ux%u | mesh=%.2f ms launch=%.2f ms\n",
+        std::printf("Showcase | pack=%s (%ux%u, %u layers, %s) | preset=%s time=%.0f wx=%s mood=%s sh=%d combat=%d fxaa=%d headless=%d | %ux%u | mesh=%.2f ms launch=%.2f ms\n",
                     pack_path.c_str(), tworld.tile_res(), tworld.tile_res(), tworld.layer_count(),
                     tworld.tex_format_name().c_str(), cfg.preset.c_str(), cfg.time_of_day,
-                    cfg.combat_stress ? 1 : 0, cfg.fxaa ? 1 : 0, window.is_headless() ? 1 : 0,
+                    cfg.weather.c_str(), cfg.mood.c_str(), cfg.effective_shadow_res(),
+                    combat_active ? 1 : 0, cfg.fxaa ? 1 : 0, window.is_headless() ? 1 : 0,
                     window.width(), window.height(), mesh_ms, launch_ms);
     }
 
-    const bool capture_mode = !cfg.screenshot_path.empty() || !cfg.record_path.empty();
     ss::ClipRecorder recorder;
     std::vector<uint8_t> capture_buf;
     const uint32_t max_record_frames = !cfg.record_path.empty()
@@ -348,11 +651,14 @@ int run_showcase_mode(ss::WaylandWindow& window, const ss::Config& cfg, uint64_t
         bench.reserve(100000);
     }
 
+    std::vector<ss::KeyEvent> keys;
+    std::vector<ss::MouseEvent> mevs;
     const uint64_t t_loop_start = ss::now_ns();
     const uint64_t warmup_ns = static_cast<uint64_t>(cfg.bench_warmup_seconds * 1e9);
     const uint64_t bench_ns = static_cast<uint64_t>(cfg.bench_seconds * 1e9);
     const uint64_t auto_quit_ns = static_cast<uint64_t>(cfg.auto_quit_seconds * 1e9);
     uint64_t t_prev_end = t_loop_start;
+    uint64_t t_prev_start = t_loop_start;
     uint64_t frame_counter = 0;
     bool screenshot_saved = false;
     uint32_t last_draws = 0;
@@ -360,7 +666,90 @@ int run_showcase_mode(ss::WaylandWindow& window, const ss::Config& cfg, uint64_t
 
     while (!window.should_close() && !g_stop_requested) {
         const uint64_t t_frame_start = ss::now_ns();
+        const float dt_sec = static_cast<float>(std::clamp(static_cast<double>(t_frame_start - t_prev_start) * 1e-9, 0.0, 0.1));
+        t_prev_start = t_frame_start;
         window.poll_events();
+
+        if (free_roam) {
+            window.consume_key_events(keys);
+            window.consume_mouse_events(mevs);
+            const int scroll = window.consume_scroll_steps();
+            if (window.is_key_down(KEY_C) && !gfx_menu_open && scroll != 0) {
+                cfg.zoom_factor = std::clamp(cfg.zoom_factor + static_cast<float>(scroll) * 0.5f, 1.5f, 12.0f);
+            }
+            for (const auto& ev : keys) {
+                if (!ev.pressed) continue;
+                if (ev.evdev_code == KEY_ESC) {
+                    if (gfx_menu_open) { gfx_menu_open = false; window.set_ui_open(false); window.request_auto_lock(); }
+                    else window.request_close();
+                } else if (ev.evdev_code == KEY_O || ev.evdev_code == KEY_F9) {
+                    gfx_menu_open = !gfx_menu_open;
+                    window.set_ui_open(gfx_menu_open);
+                    if (gfx_menu_open) window.unlock_pointer();
+                    else window.request_auto_lock();
+                } else if (ev.evdev_code == KEY_F3) {
+                    show_f3 = !show_f3;
+                } else if (ev.evdev_code == KEY_F8) {
+                    cinematic = !cinematic;
+                } else if (ev.evdev_code == KEY_F2) {
+                    save_f2_screenshot(window.target_fbo(), window.width(), window.height(), frame_counter);
+                } else if (ev.evdev_code == KEY_T && !gfx_menu_open) {
+                    cycle_gfx_option(cfg, 10, 1, combat_active);
+                } else if (ev.evdev_code == KEY_R && !gfx_menu_open) {
+                    cycle_gfx_option(cfg, 2, 1, combat_active);
+                } else if (ev.evdev_code == KEY_V && !gfx_menu_open) {
+                    combat_active = !combat_active;
+                    if (combat_active) ss::populate_combat_stress_entities(combat_em, 0.0f);
+                    else combat_em.clear();
+                } else if (gfx_menu_open) {
+                    if (ev.evdev_code == KEY_UP) gfx_menu_sel = (gfx_menu_sel + kGfxMenuRows - 1) % kGfxMenuRows;
+                    else if (ev.evdev_code == KEY_DOWN) gfx_menu_sel = (gfx_menu_sel + 1) % kGfxMenuRows;
+                    else if (ev.evdev_code == KEY_LEFT) cycle_gfx_option(cfg, gfx_menu_sel, -1, combat_active);
+                    else if (ev.evdev_code == KEY_RIGHT || ev.evdev_code == KEY_ENTER) cycle_gfx_option(cfg, gfx_menu_sel, 1, combat_active);
+                }
+            }
+            if (gfx_menu_open) {
+                const float mw = 400.0f, mh = 46.0f + static_cast<float>(kGfxMenuRows) * 24.0f;
+                const float mx = std::floor((static_cast<float>(window.width()) - mw) * 0.5f);
+                const float my = std::floor((static_cast<float>(window.height()) - mh) * 0.5f);
+                for (const auto& me : mevs) {
+                    if (me.pressed && (me.button == BTN_LEFT || me.button == BTN_RIGHT) &&
+                        me.x >= mx + 10.0f && me.x <= mx + mw - 10.0f) {
+                        const int row = static_cast<int>((me.y - (my + 36.0f)) / 24.0f);
+                        if (row >= 0 && row < kGfxMenuRows) {
+                            gfx_menu_sel = row;
+                            cycle_gfx_option(cfg, row, me.button == BTN_RIGHT ? -1 : 1, combat_active);
+                        }
+                    }
+                }
+                double dx = 0, dy = 0; window.consume_mouse_delta(dx, dy);
+            } else {
+                double dx = 0, dy = 0; window.consume_mouse_delta(dx, dy);
+                const float z_scale = (window.is_key_down(KEY_C) ? (1.0f / cfg.zoom_factor) : 1.0f);
+                if (cinematic) {
+                    cam_vel_yaw = cam_vel_yaw * 0.90f + static_cast<float>(dx * 0.14 * z_scale) * 0.10f;
+                    cam_vel_pitch = cam_vel_pitch * 0.90f + static_cast<float>(dy * 0.14 * z_scale) * 0.10f;
+                    roam_yaw += cam_vel_yaw;
+                    roam_pitch = std::clamp(roam_pitch + cam_vel_pitch, -89.0f, 89.0f);
+                } else {
+                    ss::apply_vanilla_mouse_delta(dx * z_scale, dy * z_scale, cfg.mouse_sensitivity, roam_yaw, roam_pitch);
+                }
+                const ss::Vec3 fwd = ss::normalize(ss::mc_look_vector(roam_yaw, roam_pitch));
+                const ss::Vec3 right = mc_look_right(roam_yaw);
+                ss::Vec3 mv{};
+                if (window.is_key_down(KEY_W)) mv = mv + fwd;
+                if (window.is_key_down(KEY_S)) mv = mv - fwd;
+                if (window.is_key_down(KEY_D)) mv = mv + right;
+                if (window.is_key_down(KEY_A)) mv = mv - right;
+                if (window.is_key_down(KEY_SPACE)) mv.y += 1.0f;
+                if (window.is_key_down(KEY_LEFTSHIFT)) mv.y -= 1.0f;
+                const float speed = window.is_key_down(KEY_LEFTCTRL) ? 28.0f : 12.0f;
+                if (ss::dot(mv, mv) > 1e-6f) roam_eye = roam_eye + ss::normalize(mv) * (speed * dt_sec);
+            }
+            const float target_z = (window.is_key_down(KEY_C) && !gfx_menu_open) ? 1.0f : 0.0f;
+            zoom_blend += (target_z - zoom_blend) * std::clamp(dt_sec * 14.0f, 0.0f, 1.0f);
+        }
+
         const uint64_t since_start = t_frame_start - t_loop_start;
         if (cfg.auto_quit_seconds > 0.0 && since_start >= auto_quit_ns) break;
         const bool shot_ready = cfg.screenshot_path.empty() || screenshot_saved;
@@ -371,27 +760,66 @@ int run_showcase_mode(ss::WaylandWindow& window, const ss::Config& cfg, uint64_t
             ? (static_cast<double>(recorder.frames_written()) / static_cast<double>(std::max(1u, cfg.record_fps)))
             : (static_cast<double>(since_start) * 1e-9);
         eval_pose(t_sec, eye, yaw_deg, pitch_deg);
-        fp.eye = eye;
-        fp.view_proj = build_vp(eye, yaw_deg, pitch_deg);
-        fp.time_sec = static_cast<float>(t_sec);
-        fp.win_w = window.width();
-        fp.win_h = window.height();
+        const float active_fov = cfg.fov_deg + (cfg.fov_deg / cfg.zoom_factor - cfg.fov_deg) * zoom_blend;
+        fill_frame_params(fp, eye, build_vp(eye, yaw_deg, pitch_deg, active_fov), static_cast<float>(t_sec));
         tworld.resize(window.width(), window.height());
+        tworld.set_shadow_res(fp.shadow_res);
 
-        if (cfg.combat_stress) {
+        if (combat_active) {
             ss::populate_combat_stress_entities(combat_em, static_cast<float>(t_sec));
         }
+        collect_dyn_lights(eye, -1, combat_active ? &combat_em : nullptr, 0.0, -1,
+                           cfg.dynamic_lights, fp.dyn_lights, edl, fp.dyn_light_count);
 
         ss::TexturedRenderStats st = tworld.begin_hdr_pass(fp);
-        if (cfg.combat_stress) {
-            const auto& wl = tworld.last_lighting();
-            const ss::EntityLightParams elp{wl.sun_dir, wl.sun_col, wl.sky_zen, wl.sky_hor, wl.ground_col, wl.fog_inv, wl.fog_bias};
-            entity_renderer.render(fp.view_proj, tworld.last_frustum(), fp.eye,
-                                   combat_em, 0.0, false, -1, slot % 3u, nullptr, nullptr, false, 8,
-                                   &elp, static_cast<float>(t_sec));
+        const auto& wl = tworld.last_lighting();
+        if (combat_active && need_entity_gl) {
+            entity_renderer.prepare_entities(&tworld.last_frustum(), fp.eye, combat_em, 0.0, -1, slot % 3u,
+                                             nullptr, nullptr, false, 8, static_cast<float>(t_sec),
+                                             cfg.capes, wl.day_factor);
+            ss::Mat4 lvp{};
+            if (tworld.begin_entity_shadow_pass(lvp)) {
+                entity_renderer.draw_shadow(lvp, slot % 3u);
+                tworld.end_entity_shadow_pass();
+            }
+            ss::EntityLightParams elp{wl.sun_dir, wl.sun_col, wl.sky_zen, wl.sky_hor, wl.ground_col, wl.fog_inv, wl.fog_bias};
+            elp.shadows_active = wl.shadows_active;
+            elp.shadow_tex = tworld.shadow_tex();
+            elp.light_vp = wl.light_vp;
+            for (int i = 0; i < fp.dyn_light_count; ++i) elp.dyn_lights[i] = edl[i];
+            elp.dyn_light_count = fp.dyn_light_count;
+            elp.capes_enabled = cfg.capes;
+            elp.day_factor = wl.day_factor;
+            entity_renderer.draw_prepared(fp.view_proj, fp.eye, slot % 3u, &elp);
             ++st.draw_calls;
         }
+        const ss::Vec3 cam_fwd = ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg));
+        const ss::Vec3 cam_right = mc_look_right(yaw_deg);
+        const ss::Vec3 cam_up = ss::normalize(ss::cross(cam_right, cam_fwd));
+        particles.update_and_render(fp.view_proj, fp.eye, cam_right, cam_up, &world,
+                                    cfg.weather, wl.day_factor, cfg.effective_particle_level(),
+                                    dt_sec, static_cast<float>(t_sec), slot % 3u);
+        if (particles.last_particle_count() > 0u) ++st.draw_calls;
+
         tworld.end_hdr_and_resolve(fp, st, window.target_fbo());
+
+        if (can_draw_hud && (show_f3 || gfx_menu_open || cfg.show_hud_in_bench)) {
+            hud.begin_frame(slot % 3u);
+            if (show_f3) {
+                draw_better_f3(hud, window.width(), cfg, live_fps, live_gpu_ms,
+                               st.visible_sections, tworld.total_quads(), particles.last_particle_count(),
+                               eye, yaw_deg, pitch_deg, &world, cfg.time_of_day, cfg.weather, gl_renderer_str);
+            }
+            if (gfx_menu_open) {
+                draw_graphics_menu(hud, window.width(), window.height(), cfg, gfx_menu_sel);
+                hud.push_cursor(window.cursor_x(), window.cursor_y());
+            } else if (free_roam) {
+                draw_dynamic_crosshair(hud, window.width(), window.height(), 0xCCFFFFFFu, 0.0f);
+            }
+            hud.end_and_draw(window.width(), window.height(), false);
+        }
+
+        if (st.gpu_elapsed_ns > 0) live_gpu_ms = static_cast<double>(st.gpu_elapsed_ns) * 1e-6;
         ++slot;
         last_draws = std::max(last_draws, st.draw_calls);
 
@@ -431,6 +859,12 @@ int run_showcase_mode(ss::WaylandWindow& window, const ss::Config& cfg, uint64_t
         const uint64_t t_before_swap = ss::now_ns();
         window.swap_buffers();
         const uint64_t t_frame_end = ss::now_ns();
+        ++report_frames;
+        if (t_frame_end - t_last_report >= 500000000ULL) {
+            live_fps = static_cast<double>(report_frames) / (static_cast<double>(t_frame_end - t_last_report) * 1e-9);
+            report_frames = 0;
+            t_last_report = t_frame_end;
+        }
 
         if (cfg.benchmark || cfg.auto_quit_seconds > 0.0) {
             if (since_start >= warmup_ns) {
@@ -457,7 +891,9 @@ int run_showcase_mode(ss::WaylandWindow& window, const ss::Config& cfg, uint64_t
         ss::BenchRecorder::print_summary(stats, cfg.json_output);
     }
 
-    if (cfg.combat_stress) entity_renderer.destroy();
+    if (can_draw_hud) hud.destroy();
+    if (need_entity_gl) entity_renderer.destroy();
+    particles.destroy();
     tworld.destroy();
     return exit_code;
 }
@@ -559,7 +995,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    if (cfg.showcase || !cfg.pack_path.empty()) {
+    if (cfg.showcase) {
         if (cfg.log_gl_caps || !cfg.json_output) {
             GLint max_tex = 0, max_layers = 0, max_units = 0, num_exts = 0;
             GLfloat max_aniso = 0.0f;
@@ -586,14 +1022,28 @@ int main(int argc, char** argv) {
         return rc;
     }
 
+    const std::string active_pack_path = resolve_default_pack(cfg);
+    const bool use_textured_world = streaming_mode && !cfg.legacy_flat && file_exists(active_pack_path);
     const uint32_t max_sections = streaming_mode
         ? 16384u
         : std::max<uint32_t>(64u, static_cast<uint32_t>(arena.sections.size()) + 64u);
     const float fbo_scale = window.viewport_scaling_active() ? 1.0f : cfg.render_scale;
     ss::WorldRenderer renderer;
-    if (!renderer.init(window.width(), window.height(), fbo_scale, max_sections,
-                       streaming_mode, cfg.effective_max_in_flight())) {
-        return 1;
+    ss::TexturedWorldRenderer tworld;
+    ss::ParticleRenderer particles;
+    if (use_textured_world) {
+        if (!tworld.init_streaming(window.width(), window.height(), active_pack_path,
+                                   cfg.tex_compress, palette, cfg.effective_shadow_res())) {
+            std::fprintf(stderr, "[online] Failed to init TexturedWorldRenderer (%s), falling back to flat\n",
+                         active_pack_path.c_str());
+            return 1;
+        }
+        particles.init();
+    } else {
+        if (!renderer.init(window.width(), window.height(), fbo_scale, max_sections,
+                           streaming_mode, cfg.effective_max_in_flight())) {
+            return 1;
+        }
     }
 
     ss::HudRenderer hud;
@@ -682,12 +1132,19 @@ int main(int argc, char** argv) {
     bool prev_suppress_world_input = switcher_open;
 
     if (streaming_mode) {
-        mesher.start(&palette, 2);
+        if (!use_textured_world) {
+            mesher.start(&palette, 2);
+        }
         session.set_world_callbacks(
             [&]() {
-                mesher.clear_queues();
+                if (use_textured_world) {
+                    tworld.clear_sections();
+                    particles.clear_emitters();
+                } else {
+                    mesher.clear_queues();
+                    renderer.clear_sections();
+                }
                 world.clear();
-                renderer.clear_sections();
             },
             [&](int32_t id, const uint8_t* data, size_t size) {
                 world.handle_packet(id, data, size);
@@ -706,9 +1163,14 @@ int main(int argc, char** argv) {
         window.set_ui_open(false);
         window.set_chat_open(false);
         window.request_auto_lock();
-        mesher.clear_queues();
+        if (use_textured_world) {
+            tworld.clear_sections();
+            particles.clear_emitters();
+        } else {
+            mesher.clear_queues();
+            renderer.clear_sections();
+        }
         world.clear();
-        renderer.clear_sections();
         session.start(cfg);
         std::printf("[menu] Switching server -> %s:%u\n", host.c_str(), port);
     };
@@ -724,7 +1186,23 @@ int main(int argc, char** argv) {
         eval_bench_camera(0.0, eye, yaw_deg, pitch_deg);
     }
 
-    renderer.render_frame(eye, build_view_proj(eye, yaw_deg, pitch_deg), cfg.occlusion_culling);
+    if (use_textured_world) {
+        ss::TexturedFrameParams wfp{};
+        wfp.eye = eye;
+        wfp.view_proj = build_view_proj(eye, yaw_deg, pitch_deg);
+        wfp.time_of_day = cfg.time_of_day;
+        wfp.fxaa = cfg.fxaa;
+        wfp.clouds_enabled = cfg.clouds;
+        wfp.fog_enabled = cfg.fog;
+        wfp.shadow_res = cfg.effective_shadow_res();
+        wfp.mood_id = cfg.effective_mood_id();
+        wfp.win_w = window.width();
+        wfp.win_h = window.height();
+        ss::TexturedRenderStats wst = tworld.begin_hdr_pass(wfp);
+        tworld.end_hdr_and_resolve(wfp, wst, window.target_fbo());
+    } else {
+        renderer.render_frame(eye, build_view_proj(eye, yaw_deg, pitch_deg), cfg.occlusion_culling);
+    }
     window.swap_buffers();
     const double launch_ms = static_cast<double>(ss::now_ns() - t_launch_start) * 1e-6;
 
@@ -818,6 +1296,19 @@ int main(int argc, char** argv) {
 
     bool toggle_sprint = cfg.always_sprint;
     bool scoreboard_visible = cfg.show_scoreboard;
+    bool gfx_menu_open = false;
+    int gfx_menu_sel = 0;
+    bool show_f3 = cfg.show_f3;
+    bool cinematic = cfg.cinematic_camera;
+    float zoom_blend = 0.0f;
+    float cin_yaw_vel = 0.0f, cin_pitch_vel = 0.0f;
+    float walk_bob_phase = 0.0f;
+    float step_dist_accum = 0.0f;
+    double prev_step_x = 0.0, prev_step_z = 0.0;
+    bool has_prev_step = false;
+    float swing_anim = 0.0f;
+    uint64_t last_particle_scan_ns = 0;
+    ss::TexturedMeshData tmd_scratch;
     ss::PlayerInput live_input{};
     double mouse_rem_x = 0.0;
     double mouse_rem_y = 0.0;
@@ -835,6 +1326,8 @@ int main(int argc, char** argv) {
     uint64_t last_hover_tick = UINT64_MAX;
     float last_hover_yaw = 1e9f;
     float last_hover_pitch = 1e9f;
+    uint32_t online_slot = 0;
+    uint32_t last_vis_sections = 0;
 
     while (!window.should_close() && !g_stop_requested) {
         const uint64_t t_frame_start = ss::now_ns();
@@ -842,7 +1335,7 @@ int main(int argc, char** argv) {
         t_prev = t_frame_start;
 
         // Wait on ring-slot N-2 BEFORE polling input so input->packet->photon is freshest
-        if (online_mode) {
+        if (online_mode && !use_textured_world) {
             struct WaitSliceCtx {
                 ss::GameSession* session;
                 const ss::Config* cfg;
@@ -855,12 +1348,19 @@ int main(int argc, char** argv) {
                     }
                 },
                 &wctx);
-        } else {
+        } else if (!use_textured_world) {
             renderer.wait_next_frame_slot();
+        } else if (online_mode && session.has_incoming()) {
+            session.drain_rx_only(ss::now_ns(), cfg);
         }
         window.poll_events();
         const uint64_t t_input_now = ss::now_ns();
-        renderer.resize(window.width(), window.height());
+        if (use_textured_world) {
+            tworld.resize(window.width(), window.height());
+            tworld.set_shadow_res(cfg.effective_shadow_res());
+        } else {
+            renderer.resize(window.width(), window.height());
+        }
 
         if (cfg.auto_quit_seconds > 0.0 && (t_frame_start - t_loop_start) >= auto_quit_ns) {
             break;
@@ -960,6 +1460,33 @@ int main(int argc, char** argv) {
                     if (switcher_open) window.unlock_pointer();
                     continue;
                 }
+                if (ev.evdev_code == KEY_F3) {
+                    show_f3 = !show_f3;
+                    continue;
+                }
+                if (ev.evdev_code == KEY_F2) {
+                    save_f2_screenshot(window.target_fbo(), window.width(), window.height(), frame_counter);
+                    continue;
+                }
+                if (ev.evdev_code == KEY_F8) {
+                    cinematic = !cinematic;
+                    continue;
+                }
+                if (ev.evdev_code == KEY_O || ev.evdev_code == KEY_F9) {
+                    gfx_menu_open = !gfx_menu_open;
+                    if (gfx_menu_open) window.unlock_pointer();
+                    audio.play(ss::SoundCue::MenuClick);
+                    continue;
+                }
+                if (gfx_menu_open) {
+                    bool dummy_c = false;
+                    if (ev.evdev_code == KEY_ESC) { gfx_menu_open = false; }
+                    else if (ev.evdev_code == KEY_UP) { gfx_menu_sel = (gfx_menu_sel + kGfxMenuRows - 1) % kGfxMenuRows; audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_DOWN) { gfx_menu_sel = (gfx_menu_sel + 1) % kGfxMenuRows; audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_LEFT) { cycle_gfx_option(cfg, gfx_menu_sel, -1, dummy_c); audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_RIGHT || ev.evdev_code == KEY_ENTER) { cycle_gfx_option(cfg, gfx_menu_sel, 1, dummy_c); audio.play(ss::SoundCue::MenuClick); }
+                    continue;
+                }
 
                 if (online_mode) {
                     if (ev.evdev_code == KEY_T) {
@@ -1035,14 +1562,34 @@ int main(int argc, char** argv) {
                 } else {
                     session.inv.reset_item_scroller_drag();
                 }
+            } else if (gfx_menu_open) {
+                const float mw = 400.0f, mh = 46.0f + static_cast<float>(kGfxMenuRows) * 24.0f;
+                const float mx0 = std::floor((static_cast<float>(window.width()) - mw) * 0.5f);
+                const float my0 = std::floor((static_cast<float>(window.height()) - mh) * 0.5f);
+                for (const ss::MouseEvent& me : mouse_events) {
+                    if (me.pressed && (me.button == BTN_LEFT || me.button == BTN_RIGHT) &&
+                        me.x >= mx0 + 10.0f && me.x <= mx0 + mw - 10.0f) {
+                        const int row = static_cast<int>((me.y - (my0 + 36.0f)) / 24.0f);
+                        if (row >= 0 && row < kGfxMenuRows) {
+                            bool dummy_c = false;
+                            gfx_menu_sel = row;
+                            cycle_gfx_option(cfg, row, me.button == BTN_RIGHT ? -1 : 1, dummy_c);
+                            audio.play(ss::SoundCue::MenuClick);
+                        }
+                    }
+                }
             } else if (online_mode && !session.is_chat_open()) {
                 if (scroll_steps != 0) {
-                    const int next_slot = ((static_cast<int>(session.inv.selected_hotbar) + scroll_steps) % 9 + 9) % 9;
-                    session.select_hotbar_slot(static_cast<uint8_t>(next_slot));
+                    if (window.is_key_down(KEY_C)) {
+                        cfg.zoom_factor = std::clamp(cfg.zoom_factor + static_cast<float>(scroll_steps) * 0.5f, 1.5f, 12.0f);
+                    } else {
+                        const int next_slot = ((static_cast<int>(session.inv.selected_hotbar) + scroll_steps) % 9 + 9) % 9;
+                        session.select_hotbar_slot(static_cast<uint8_t>(next_slot));
+                    }
                 }
             }
 
-            const bool modal_ui_open = switcher_open || (online_mode && session.inv.any_window_open());
+            const bool modal_ui_open = switcher_open || gfx_menu_open || (online_mode && session.inv.any_window_open());
             window.set_ui_open(modal_ui_open);
             const bool chat_is_open = online_mode && session.is_chat_open();
             window.set_chat_open(chat_is_open);
@@ -1070,15 +1617,28 @@ int main(int argc, char** argv) {
                 mouse_rem_x -= step_dx;
                 mouse_rem_y -= step_dy;
                 if (step_dx != 0.0 || step_dy != 0.0) {
-                    if (online_mode) {
+                    const double z_scale = window.is_key_down(KEY_C) ? (1.0 / static_cast<double>(cfg.zoom_factor)) : 1.0;
+                    if (cinematic) {
+                        cin_yaw_vel = cin_yaw_vel * 0.88f + static_cast<float>(step_dx * z_scale * 0.14) * 0.12f;
+                        cin_pitch_vel = cin_pitch_vel * 0.88f + static_cast<float>(step_dy * z_scale * 0.14) * 0.12f;
+                        if (online_mode) {
+                            session.physics.yaw += cin_yaw_vel;
+                            session.physics.pitch = std::clamp(session.physics.pitch + cin_pitch_vel, -90.0f, 90.0f);
+                            yaw_deg = session.physics.yaw;
+                            pitch_deg = session.physics.pitch;
+                        } else {
+                            yaw_deg += cin_yaw_vel;
+                            pitch_deg = std::clamp(pitch_deg + cin_pitch_vel, -90.0f, 90.0f);
+                        }
+                    } else if (online_mode) {
                         ss::apply_vanilla_mouse_delta(
-                            step_dx, step_dy, cfg.mouse_sensitivity,
+                            step_dx * z_scale, step_dy * z_scale, cfg.mouse_sensitivity,
                             session.physics.yaw, session.physics.pitch);
                         yaw_deg = session.physics.yaw;
                         pitch_deg = session.physics.pitch;
                     } else {
                         ss::apply_vanilla_mouse_delta(
-                            step_dx, step_dy, cfg.mouse_sensitivity, yaw_deg, pitch_deg);
+                            step_dx * z_scale, step_dy * z_scale, cfg.mouse_sensitivity, yaw_deg, pitch_deg);
                     }
                 }
 
@@ -1087,6 +1647,8 @@ int main(int argc, char** argv) {
                         if (me.button == BTN_LEFT) {
                             if (me.pressed && window.is_pointer_locked()) {
                                 session.queue_left_click(t_input_now);
+                                swing_anim = 0.01f;
+                                audio.play(ss::SoundCue::SwordSwing);
                             } else if (!me.pressed) {
                                 session.queue_left_release();
                             }
@@ -1170,44 +1732,101 @@ int main(int argc, char** argv) {
             // Stream chunk unloads, empty air connectivity, dirty meshing, and GPU uploads
             if (!world.take_unloaded_sections().empty()) {
                 for (const ss::SectionKey& k : world.take_unloaded_sections()) {
-                    renderer.remove_section(k);
+                    if (use_textured_world) tworld.remove_section(k);
+                    else renderer.remove_section(k);
                 }
                 world.clear_unloaded_sections();
             }
             if (!world.air_sections().empty()) {
-                for (const ss::SectionKey& k : world.air_sections()) {
-                    renderer.upsert_empty_air_section(k);
+                if (!use_textured_world) {
+                    for (const ss::SectionKey& k : world.air_sections()) {
+                        renderer.upsert_empty_air_section(k);
+                    }
                 }
                 world.clear_air_sections();
             }
 
-            const bool initial_load = (renderer.total_quads() == 0u);
-            const uint64_t stream_t0 = ss::now_ns();
-            const uint64_t stream_budget_ns = initial_load ? 4000000ULL : 400000ULL;
-            const size_t snap_budget = initial_load ? 64u : 8u;
-            const int32_t cam_cx = static_cast<int32_t>(std::floor(eye.x)) >> 4;
-            const int32_t cam_sy = std::clamp(static_cast<int32_t>(std::floor(eye.y)) >> 4, 0, 15);
-            const int32_t cam_cz = static_cast<int32_t>(std::floor(eye.z)) >> 4;
-            world.pop_dirty_snapshots(snap_budget, dirty_snaps, cam_cx, cam_sy, cam_cz);
-            const uint32_t gen = world.generation();
-            for (auto& snap : dirty_snaps) {
-                ss::MeshJob job;
-                job.key = snap.key;
-                job.generation = gen;
-                job.padded = snap.padded;
-                mesher.enqueue(std::move(job));
+            if (use_textured_world) {
+                const bool initial_load = (tworld.total_quads() == 0u);
+                const size_t snap_budget = initial_load ? 48u : 4u;
+                const int32_t cam_cx = static_cast<int32_t>(std::floor(eye.x)) >> 4;
+                const int32_t cam_sy = std::clamp(static_cast<int32_t>(std::floor(eye.y)) >> 4, 0, 15);
+                const int32_t cam_cz = static_cast<int32_t>(std::floor(eye.z)) >> 4;
+                world.pop_dirty_snapshots(snap_budget, dirty_snaps, cam_cx, cam_sy, cam_cz);
+                const ss::TexturedMeshOptions mopts{cfg.biome_blend, cfg.better_snow, cfg.connected_textures};
+                const float now_s = static_cast<float>(static_cast<double>(t_frame_start - t_loop_start) * 1e-9);
+                for (const auto& snap : dirty_snaps) {
+                    ss::build_textured_section_mesh(world, snap.key.cx, snap.key.sy, snap.key.cz,
+                                                    palette, tmd_scratch, mopts);
+                    tworld.upsert_section(snap.key, tmd_scratch, now_s);
+                }
+                if (session.has_spawned && (last_particle_scan_ns == 0 || (t_frame_start - last_particle_scan_ns) > 2500000000ULL)) {
+                    particles.scan_world(world, eye, 34.0f);
+                    last_particle_scan_ns = t_frame_start;
+                }
+            } else {
+                const bool initial_load = (renderer.total_quads() == 0u);
+                const uint64_t stream_t0 = ss::now_ns();
+                const uint64_t stream_budget_ns = initial_load ? 4000000ULL : 400000ULL;
+                const size_t snap_budget = initial_load ? 64u : 8u;
+                const int32_t cam_cx = static_cast<int32_t>(std::floor(eye.x)) >> 4;
+                const int32_t cam_sy = std::clamp(static_cast<int32_t>(std::floor(eye.y)) >> 4, 0, 15);
+                const int32_t cam_cz = static_cast<int32_t>(std::floor(eye.z)) >> 4;
+                world.pop_dirty_snapshots(snap_budget, dirty_snaps, cam_cx, cam_sy, cam_cz);
+                const uint32_t gen = world.generation();
+                for (auto& snap : dirty_snaps) {
+                    ss::MeshJob job;
+                    job.key = snap.key;
+                    job.generation = gen;
+                    job.padded = snap.padded;
+                    mesher.enqueue(std::move(job));
+                }
+
+                const size_t drain_step = initial_load ? 64u : 4u;
+                for (int iter = 0; iter < (initial_load ? 1 : 8); ++iter) {
+                    mesher.drain_completed(drain_step, done_meshes);
+                    if (done_meshes.empty()) break;
+                    for (const auto& dm : done_meshes) {
+                        if (dm.generation == gen) {
+                            renderer.upsert_section(dm.key, dm.opaque_quads, dm.translucent_quads, dm.vis_mask);
+                        }
+                    }
+                    if (ss::now_ns() - stream_t0 >= stream_budget_ns) break;
+                }
             }
 
-            const size_t drain_step = initial_load ? 64u : 4u;
-            for (int iter = 0; iter < (initial_load ? 1 : 8); ++iter) {
-                mesher.drain_completed(drain_step, done_meshes);
-                if (done_meshes.empty()) break;
-                for (const auto& dm : done_meshes) {
-                    if (dm.generation == gen) {
-                        renderer.upsert_section(dm.key, dm.opaque_quads, dm.translucent_quads, dm.vis_mask);
+            if (session.has_spawned) {
+                // Material footstep cues + cave echo reverb
+                const int ix = static_cast<int>(std::floor(session.physics.pos_x));
+                const int iy = static_cast<int>(std::floor(session.physics.pos_y));
+                const int iz = static_cast<int>(std::floor(session.physics.pos_z));
+                const uint8_t sl = world.get_sky_light(ix, iy + 1, iz);
+                audio.set_cave_reverb(sl <= 4u ? (1.0f - static_cast<float>(sl) / 4.0f) * 0.72f : 0.0f);
+                if (has_prev_step) {
+                    const double dstep = std::hypot(session.physics.pos_x - prev_step_x,
+                                                    session.physics.pos_z - prev_step_z);
+                    if (session.physics.on_ground && dstep < 2.0) {
+                        walk_bob_phase += static_cast<float>(dstep * 2.6);
+                        step_dist_accum += static_cast<float>(dstep);
+                        if (step_dist_accum >= 1.85f) {
+                            step_dist_accum = 0.0f;
+                            const int bid = world.get_block_state(ix, iy - 1, iz) >> 4;
+                            const int at = world.get_block_state(ix, iy, iz) >> 4;
+                            if (at == 8 || at == 9) audio.play(ss::SoundCue::StepWater);
+                            else if (bid == 2 || bid == 3 || bid == 18) audio.play(ss::SoundCue::StepGrass);
+                            else if (bid == 5 || bid == 17 || bid == 53 || bid == 126 || bid == 134) audio.play(ss::SoundCue::StepWood);
+                            else if (bid == 12 || bid == 13 || bid == 80) audio.play(ss::SoundCue::StepSand);
+                            else audio.play(ss::SoundCue::StepStone);
+                        }
                     }
                 }
-                if (ss::now_ns() - stream_t0 >= stream_budget_ns) break;
+                prev_step_x = session.physics.pos_x;
+                prev_step_z = session.physics.pos_z;
+                has_prev_step = true;
+            }
+            if (swing_anim > 0.0f) {
+                swing_anim += static_cast<float>(dt_s) * 4.2f;
+                if (swing_anim >= 1.0f) swing_anim = 0.0f;
             }
 
             if (session.has_spawned) {
@@ -1270,9 +1889,17 @@ int main(int argc, char** argv) {
             if (session.consume_crit_cue()) {
                 audio.play(ss::SoundCue::Crit);
                 hit_flash_until_ns = t_frame_start + 100000000ULL;
+                if (use_textured_world) {
+                    const ss::Vec3 sp = eye + ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg)) * 2.2f;
+                    particles.spawn_burst(sp, 14, 1.0f, 0.85f, 0.25f, 3.8f, true);
+                }
             } else if (session.consume_hit_cue()) {
                 audio.play(ss::SoundCue::Hit);
                 hit_flash_until_ns = t_frame_start + 100000000ULL;
+                if (use_textured_world) {
+                    const ss::Vec3 sp = eye + ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg)) * 2.2f;
+                    particles.spawn_burst(sp, 8, 1.0f, 0.95f, 0.82f, 2.8f, true);
+                }
             }
             if (session.consume_block_cue()) {
                 audio.play(ss::SoundCue::Block);
@@ -1335,30 +1962,117 @@ int main(int argc, char** argv) {
             }
         }
 
-        const ss::Mat4 vp = build_view_proj(eye, yaw_deg, pitch_deg);
+        const float z_target = (!prev_suppress_world_input && window.is_key_down(KEY_C)) ? 1.0f : 0.0f;
+        zoom_blend += (z_target - zoom_blend) * std::clamp(static_cast<float>(dt_s) * 14.0f, 0.0f, 1.0f);
+        const float active_fov = cfg.fov_deg + (cfg.fov_deg / cfg.zoom_factor - cfg.fov_deg) * zoom_blend;
+        const float aspect = static_cast<float>(window.width()) /
+                             static_cast<float>(std::max(1u, window.height()));
+        const ss::Mat4 vp = ss::mat4_mul(
+            ss::mat4_perspective_reversed_z(active_fov * kDegToRad, aspect, 0.05f, use_textured_world ? 512.0f : 2048.0f),
+            ss::mat4_look_mc(eye, yaw_deg, pitch_deg));
+
         uint64_t world_pass_t0 = 0;
         const float max_rd_blocks = (streaming_mode && cfg.spherical_culling)
             ? ((static_cast<float>(cfg.render_distance) + 0.5f) * 16.0f)
             : 0.0f;
-        ss::RenderFrameMetrics rm = renderer.begin_world_pass(
-            eye, vp, cfg.occlusion_culling, &world_pass_t0, max_rd_blocks, window.target_fbo());
+        const double frame_alpha = online_mode ? session.tick_alpha() : 0.0;
+        const float t_anim_sec = static_cast<float>(static_cast<double>(t_frame_start - t_loop_start) * 1e-9);
+        bool hud_2d_state = false;
+        ss::RenderFrameMetrics rm{};
+        const bool draw_hud = (!offline_bench || cfg.show_hud_in_bench || online_mode || switcher_open || gfx_menu_open || show_f3);
+
+        if (use_textured_world) {
+            ss::TexturedFrameParams fp{};
+            fp.eye = eye;
+            fp.view_proj = vp;
+            fp.time_sec = t_anim_sec;
+            fp.time_of_day = (online_mode && session.has_world_time)
+                ? static_cast<float>(std::fmod(std::fabs(static_cast<double>(session.world_time)), 24000.0))
+                : cfg.time_of_day;
+            fp.render_dist_blocks = (max_rd_blocks > 0.0f) ? max_rd_blocks : 128.0f;
+            fp.fxaa = cfg.fxaa;
+            fp.clouds_enabled = cfg.clouds;
+            fp.fog_enabled = cfg.fog;
+            fp.shadow_res = cfg.effective_shadow_res();
+            fp.dimension = online_mode ? session.dimension : 0;
+            fp.mood_id = cfg.effective_mood_id();
+            std::string active_weather = cfg.weather;
+            if (online_mode && session.rain_strength > 0.1f && active_weather == "clear") active_weather = "rain";
+            fp.wetness = (active_weather == "rain") ? (online_mode && session.rain_strength > 0.05f ? session.rain_strength : 0.85f) : 0.0f;
+            fp.hurt_vignette = (online_mode && t_frame_start < hurt_flash_until_ns) ? 0.85f : 0.0f;
+            const int ebb = world.get_block_state(static_cast<int>(std::floor(eye.x)),
+                                                  static_cast<int>(std::floor(eye.y)),
+                                                  static_cast<int>(std::floor(eye.z))) >> 4;
+            fp.underwater = (ebb == 8 || ebb == 9);
+            fp.win_w = window.width();
+            fp.win_h = window.height();
+            ss::EntityDynLight edl[4]{};
+            const int16_t held_id = online_mode ? session.inv.held_item().id : -1;
+            collect_dyn_lights(eye, held_id, online_mode ? &session.entities : nullptr,
+                               frame_alpha, online_mode ? session.entity_id : -1,
+                               cfg.dynamic_lights, fp.dyn_lights, edl, fp.dyn_light_count);
+
+            ss::TexturedRenderStats trs = tworld.begin_hdr_pass(fp);
+            const auto& wl = tworld.last_lighting();
+            ss::EntityLightParams elp{wl.sun_dir, wl.sun_col, wl.sky_zen, wl.sky_hor, wl.ground_col, wl.fog_inv, wl.fog_bias};
+            elp.shadows_active = wl.shadows_active;
+            elp.shadow_tex = tworld.shadow_tex();
+            elp.light_vp = wl.light_vp;
+            for (int i = 0; i < fp.dyn_light_count; ++i) elp.dyn_lights[i] = edl[i];
+            elp.dyn_light_count = fp.dyn_light_count;
+            elp.capes_enabled = cfg.capes;
+            elp.day_factor = wl.day_factor;
+            if (online_mode) {
+                entity_renderer.prepare_entities(&tworld.last_frustum(), eye, session.entities, frame_alpha,
+                                                 session.entity_id, online_slot, &world, &palette,
+                                                 cfg.entity_culling, cfg.render_distance, t_anim_sec,
+                                                 cfg.capes, wl.day_factor);
+                ss::Mat4 lvp{};
+                if (tworld.begin_entity_shadow_pass(lvp)) {
+                    entity_renderer.draw_shadow(lvp, online_slot);
+                    tworld.end_entity_shadow_pass();
+                }
+                entity_renderer.draw_prepared(vp, eye, online_slot, &elp);
+            }
+            const ss::Vec3 cfwd = ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg));
+            const ss::Vec3 cright = mc_look_right(yaw_deg);
+            const ss::Vec3 cup = ss::normalize(ss::cross(cright, cfwd));
+            particles.update_and_render(vp, eye, cright, cup, &world, active_weather,
+                                        wl.day_factor, cfg.effective_particle_level(),
+                                        static_cast<float>(dt_s), t_anim_sec, online_slot);
+            tworld.end_hdr_and_resolve(fp, trs, window.target_fbo());
+            if (online_mode && !switcher_open && !gfx_menu_open && !session.inv.any_window_open()) {
+                ss::gl::glBindFramebuffer(GL_FRAMEBUFFER, window.target_fbo());
+                const ss::ItemStack& held = session.inv.held_item();
+                entity_renderer.render_first_person_hand(
+                    window.width(), window.height(), held.id, held.damage, 0u, false,
+                    swing_anim, walk_bob_phase, t_anim_sec, online_slot, &elp);
+            }
+            rm.draw_calls = trs.draw_calls;
+            rm.visible_sections = trs.visible_sections;
+            rm.gpu_elapsed_ns = trs.gpu_elapsed_ns;
+            rm.cpu_submit_ns = trs.cpu_submit_ns;
+            last_vis_sections = trs.visible_sections;
+            hud_2d_state = false;
+        } else {
+            rm = renderer.begin_world_pass(
+                eye, vp, cfg.occlusion_culling, &world_pass_t0, max_rd_blocks, window.target_fbo());
+            if (online_mode) {
+                entity_renderer.render(
+                    vp, renderer.last_frustum(), eye, session.entities, frame_alpha,
+                    cfg.blobbies, session.entity_id, renderer.current_slot(),
+                    &world, &palette, cfg.entity_culling, cfg.render_distance);
+                if (entity_renderer.last_box_count() > 0u) {
+                    renderer.invalidate_gl_state();
+                }
+            }
+            hud_2d_state = renderer.end_world_pass(rm, world_pass_t0, draw_hud, window.target_fbo());
+            last_vis_sections = rm.visible_sections;
+        }
         if (rm.draw_calls > last_draw_calls) last_draw_calls = rm.draw_calls;
         if (rm.gpu_elapsed_ns > 0) {
             live_gpu_ms = static_cast<double>(rm.gpu_elapsed_ns) * 1e-6;
         }
-
-        const double frame_alpha = online_mode ? session.tick_alpha() : 0.0;
-        if (online_mode) {
-            entity_renderer.render(
-                vp, renderer.last_frustum(), eye, session.entities, frame_alpha,
-                cfg.blobbies, session.entity_id, renderer.current_slot(),
-                &world, &palette, cfg.entity_culling, cfg.render_distance);
-            if (entity_renderer.last_box_count() > 0u) {
-                renderer.invalidate_gl_state();
-            }
-        }
-        const bool draw_hud = (!offline_bench || cfg.show_hud_in_bench || online_mode || switcher_open);
-        const bool hud_2d_state = renderer.end_world_pass(rm, world_pass_t0, draw_hud, window.target_fbo());
 
         ss::RaycastResult hover_hit{};
         if (online_mode && session.has_spawned && !switcher_open && !session.inv.any_window_open()) {
@@ -1387,7 +2101,8 @@ int main(int argc, char** argv) {
         }
 
         if (draw_hud) {
-            hud.begin_frame(renderer.current_slot());
+            const uint32_t hud_slot = use_textured_world ? online_slot : renderer.current_slot();
+            hud.begin_frame(hud_slot);
             if (online_mode && t_frame_start < hurt_flash_until_ns) {
                 const float fw = static_cast<float>(window.width());
                 const float fh = static_cast<float>(window.height());
@@ -1397,14 +2112,15 @@ int main(int argc, char** argv) {
                 hud.push_rect(0.0f, 3.0f, 3.0f, fh - 6.0f, kHurtEdge);
                 hud.push_rect(fw - 3.0f, 3.0f, 3.0f, fh - 6.0f, kHurtEdge);
             }
-            if (!switcher_open && !(online_mode && session.inv.any_window_open())) {
+            if (!switcher_open && !gfx_menu_open && !(online_mode && session.inv.any_window_open())) {
                 uint32_t cross_col = 0xE6FFFFFFu;
                 if (hover_hit.kind == ss::RaycastResult::Kind::ENTITY) {
                     cross_col = 0xFF4444FFu;
                 } else if (online_mode && t_frame_start < hit_flash_until_ns) {
                     cross_col = 0xFF44EEFFu;
                 }
-                hud.push_crosshair(window.width(), window.height(), cross_col);
+                const float gap_ext = (swing_anim > 0.0f) ? (std::sin(swing_anim * 3.14159f) * 3.5f) : 0.0f;
+                draw_dynamic_crosshair(hud, window.width(), window.height(), cross_col, gap_ext);
                 if (online_mode && t_frame_start < hit_flash_until_ns) {
                     hud.push_hitmarker(window.width(), window.height(), 0xFF33EEFFu);
                 }
@@ -1571,7 +2287,7 @@ int main(int argc, char** argv) {
             const int lmb_cps = online_mode ? session.combat.lmb_cps(t_frame_start) : 0;
             const int rmb_cps = online_mode ? session.combat.rmb_cps(t_frame_start) : 0;
             const size_t cur_chunks = online_mode ? world.chunk_count() : 0u;
-            const uint64_t cur_quads = online_mode ? renderer.total_quads() : 0u;
+            const uint64_t cur_quads = online_mode ? (use_textured_world ? tworld.total_quads() : renderer.total_quads()) : 0u;
             const bool need_reformat =
                 cfg.show_coords ||
                 fps_i != cached_fps_i ||
@@ -1777,8 +2493,12 @@ int main(int argc, char** argv) {
                 const float row_h = 11.0f;
                 for (size_t row = 0; row < wrapped_chat.size(); ++row) {
                     const float ry = chat_bottom - static_cast<float>(wrapped_chat.size() - row) * row_h;
-                    hud.push_text(9.0f, ry + 1.0f, 1.0f, 0xCC000000u, wrapped_chat[row]);
-                    hud.push_text(8.0f, ry, 1.0f, 0xFFEEEEEEu, wrapped_chat[row]);
+                    const bool has_head = (!wrapped_chat[row].empty() && wrapped_chat[row][0] == '<' &&
+                                           wrapped_chat[row].find('>') != std::string::npos);
+                    const float tx_off = has_head ? 11.0f : 0.0f;
+                    if (has_head) draw_chat_head(hud, 8.0f, ry, wrapped_chat[row]);
+                    hud.push_text(9.0f + tx_off, ry + 1.0f, 1.0f, 0xCC000000u, wrapped_chat[row]);
+                    hud.push_text(8.0f + tx_off, ry, 1.0f, 0xFFEEEEEEu, wrapped_chat[row]);
                 }
                 if (session.is_chat_open()) {
                     const float iy = static_cast<float>(window.height()) - 24.0f;
@@ -1899,15 +2619,32 @@ int main(int argc, char** argv) {
                     hud.push_text(sw_x + 20.0f, ry + 8.0f, 1.0f, (sel || hov) ? 0xFFFFFFFFu : 0xFFCCCCCCu, row_txt);
                 }
             }
+            if (show_f3) {
+                const uint64_t q = use_textured_world ? tworld.total_quads() : renderer.total_quads();
+                const float tod = (online_mode && session.has_world_time)
+                    ? static_cast<float>(std::fmod(std::fabs(static_cast<double>(session.world_time)), 24000.0))
+                    : cfg.time_of_day;
+                draw_better_f3(hud, window.width(), cfg, live_fps, live_gpu_ms,
+                               last_vis_sections, q, particles.last_particle_count(),
+                               eye, yaw_deg, pitch_deg, online_mode ? &world : nullptr,
+                               tod, cfg.weather, gl_renderer);
+            }
+            if (gfx_menu_open) {
+                draw_graphics_menu(hud, window.width(), window.height(), cfg, gfx_menu_sel);
+            }
             if (!offline_bench && !window.is_pointer_locked()) {
                 hud.push_cursor(window.cursor_x(), window.cursor_y());
             }
             hud.end_and_draw(window.width(), window.height(), hud_2d_state);
-            if (hud.last_quad_count() > 0u) {
+            if (hud.last_quad_count() > 0u && !use_textured_world) {
                 renderer.invalidate_gl_state();
             }
         }
-        renderer.mark_frame_complete();
+        if (use_textured_world) {
+            online_slot = (online_slot + 1u) % 3u;
+        } else {
+            renderer.mark_frame_complete();
+        }
 
         ++frame_counter;
         const bool need_screenshot = !cfg.screenshot_path.empty() && !screenshot_saved &&
@@ -2045,9 +2782,10 @@ int main(int argc, char** argv) {
             }
             if (!offline_bench) {
                 const double rss_mib = static_cast<double>(ss::read_rss_kib()) / 1024.0;
+                const uint64_t q = use_textured_world ? tworld.total_quads() : renderer.total_quads();
                 std::printf("[live] %.1f FPS | chunks=%zu quads=%llu vis=%u | gpu=%.3f ms | RSS=%.1f MiB\n",
                             live_fps, world.chunk_count(),
-                            static_cast<unsigned long long>(renderer.total_quads()),
+                            static_cast<unsigned long long>(q),
                             rm.visible_sections, live_gpu_ms, rss_mib);
             }
             t_last_report = t_frame_end;
@@ -2065,7 +2803,7 @@ int main(int argc, char** argv) {
     }
 
     if (streaming_mode) {
-        mesher.stop();
+        if (!use_textured_world) mesher.stop();
         if (online_mode) {
             const ss::NetStats ns = session.net_stats();
             std::string sb_title;
@@ -2104,7 +2842,7 @@ int main(int argc, char** argv) {
                 session.hud_state.tab_players.size(), sb_lines.size(), self_ping,
                 ns.tcp_rtt_us, ns.tcp_min_rtt_us, audio.is_ready() ? 1 : 0,
                 world.chunk_count(),
-                static_cast<unsigned long long>(renderer.total_quads()),
+                static_cast<unsigned long long>(use_textured_world ? tworld.total_quads() : renderer.total_quads()),
                 session.physics.pos_x, session.physics.pos_y, session.physics.pos_z);
             session.stop();
         }
@@ -2114,7 +2852,7 @@ int main(int argc, char** argv) {
         const double actual_elapsed_s = static_cast<double>(
             std::max<int64_t>(1, static_cast<int64_t>(ss::now_ns() - t_loop_start - warmup_ns))) * 1e-9;
         const double rss_mib = static_cast<double>(ss::read_rss_kib()) / 1024.0;
-        const uint64_t rep_quads = online_mode ? renderer.total_quads() : static_quads;
+        const uint64_t rep_quads = online_mode ? (use_textured_world ? tworld.total_quads() : renderer.total_quads()) : static_quads;
         const ss::BenchStats stats = bench.finalize(
             actual_elapsed_s, launch_ms, rss_mib, last_draw_calls, rep_quads, arena.mesh_time_ms);
         ss::BenchRecorder::print_summary(stats, cfg.json_output);
@@ -2123,7 +2861,12 @@ int main(int argc, char** argv) {
     audio.destroy();
     entity_renderer.destroy();
     hud.destroy();
-    renderer.destroy();
+    if (use_textured_world) {
+        particles.destroy();
+        tworld.destroy();
+    } else {
+        renderer.destroy();
+    }
     window.destroy();
     return exit_code;
 }

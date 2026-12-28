@@ -161,6 +161,47 @@ struct Config {
     uint32_t record_fps = 30;
     bool log_gl_caps = false;
     bool headless = false;
+
+    // Phase 3: OptiFine & Fabulously Optimized parity options
+    std::string quality = "balanced";           // low | balanced | high | ultra | pvp
+    std::string mood = "natural";               // natural | vibrant | cinematic | nostalgia | horror
+    std::string weather = "clear";              // clear | rain | snow
+    std::string particles = "all";              // all | decreased | minimal | off
+    int shadow_res = -1;                        // -1 = auto from quality (0, 512, 768, 1024)
+    bool shadows = true;
+    bool dynamic_lights = true;
+    bool capes = true;
+    bool clouds = true;
+    bool fog = true;
+    bool legacy_flat = false;                   // force Phase 0 flat WorldRenderer in online mode
+    int biome_blend = 1;                        // 0=1x1, 1=3x3, 2=5x5
+    bool better_snow = true;
+    bool connected_textures = true;
+    bool show_f3 = false;
+    bool cinematic_camera = false;
+    float zoom_factor = 3.5f;
+
+    int effective_shadow_res() const {
+        if (!shadows || quality == "low" || quality == "pvp") return 0;
+        if (shadow_res >= 0) return shadow_res;
+        if (quality == "high" || quality == "ultra") return 1024;
+        return 768;
+    }
+
+    int effective_mood_id() const {
+        if (mood == "vibrant") return 1;
+        if (mood == "cinematic") return 2;
+        if (mood == "nostalgia") return 3;
+        if (mood == "horror") return 4;
+        return 0;
+    }
+
+    int effective_particle_level() const {
+        if (particles == "off") return 0;
+        if (particles == "minimal") return 1;
+        if (particles == "decreased") return 2;
+        return 3;
+    }
 };
 
 // Generates a valid offline Minecraft username (3..16 chars, [A-Za-z0-9_]).
@@ -294,6 +335,23 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
         {"--orbit", &Config::orbit, true},
         {"--log-gl-caps", &Config::log_gl_caps, true},
         {"--headless", &Config::headless, true},
+        {"--shadows", &Config::shadows, true},
+        {"--no-shadows", &Config::shadows, false},
+        {"--dynamic-lights", &Config::dynamic_lights, true},
+        {"--no-dynamic-lights", &Config::dynamic_lights, false},
+        {"--capes", &Config::capes, true},
+        {"--no-capes", &Config::capes, false},
+        {"--clouds", &Config::clouds, true},
+        {"--no-clouds", &Config::clouds, false},
+        {"--fog", &Config::fog, true},
+        {"--no-fog", &Config::fog, false},
+        {"--legacy-flat", &Config::legacy_flat, true},
+        {"--better-snow", &Config::better_snow, true},
+        {"--no-better-snow", &Config::better_snow, false},
+        {"--ctm", &Config::connected_textures, true},
+        {"--no-ctm", &Config::connected_textures, false},
+        {"--f3", &Config::show_f3, true},
+        {"--cinematic", &Config::cinematic_camera, true},
     };
 
     bool port_overridden = false;
@@ -398,6 +456,22 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 "  --screenshot PATH       Capture PNG screenshot (with --screenshot-frame N)\n"
                 "  --record PATH           Capture MP4 clip (--record-seconds S --record-fps F)\n"
                 "  --fxaa / --no-fxaa      Toggle post-ACES FXAA pass (default on)\n"
+                "  --quality PRESET        low | balanced | high | ultra | pvp (default balanced)\n"
+                "  --mood PRESET           natural | vibrant | cinematic | nostalgia | horror\n"
+                "  --weather MODE          clear | rain | snow (default clear)\n"
+                "  --particles MODE        all | decreased | minimal | off (default all)\n"
+                "  --shadow-res N          Shadow map size 0|512|768|1024 (-1=auto)\n"
+                "  --shadows/--no-shadows  Toggle real-time sun shadows (default on)\n"
+                "  --dynamic-lights/--no-dynamic-lights Toggle handheld/entity lights\n"
+                "  --capes/--no-capes      Toggle billowing 3D capes (default on)\n"
+                "  --clouds/--no-clouds    Toggle sky clouds (default on)\n"
+                "  --fog/--no-fog          Toggle atmospheric fog (default on)\n"
+                "  --ctm/--no-ctm          Toggle connected borderless glass/grass\n"
+                "  --better-snow/--no-better-snow Toggle OptiFine Better Snow\n"
+                "  --biome-blend N         0 (1x1) | 1 (3x3) | 2 (5x5)\n"
+                "  --zoom-factor F         Zoom multiplier for C key (default 3.5)\n"
+                "  --f3 / --cinematic      Start with F3 debug / F8 cinematic camera\n"
+                "  --legacy-flat           Force Phase 0 flat renderer in online mode\n"
                 "  --log-gl-caps           Log GPU texture/compression/anisotropy caps\n"
                 "  --headless              Silent offscreen UHD 605 EGL mode (no window/audio)\n");
             return CliParseStatus::Help;
@@ -583,6 +657,35 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;
             cfg.record_fps = std::clamp(static_cast<uint32_t>(std::strtoul(v, nullptr, 10)), 1u, 120u);
+        } else if (key == "--quality") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.quality = v;
+        } else if (key == "--mood") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.mood = v;
+        } else if (key == "--weather") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.weather = v;
+        } else if (key == "--particles") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.particles = v;
+        } else if (key == "--shadow-res") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            const int sr = static_cast<int>(std::strtol(v, nullptr, 10));
+            cfg.shadow_res = (sr <= 0) ? 0 : std::clamp(sr, 256, 2048);
+        } else if (key == "--biome-blend") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.biome_blend = std::clamp(static_cast<int>(std::strtol(v, nullptr, 10)), 0, 2);
+        } else if (key == "--zoom-factor") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.zoom_factor = std::clamp(static_cast<float>(std::strtod(v, nullptr)), 1.5f, 12.0f);
         } else {
             std::fprintf(stderr, "Unknown argument: %s (run with --help for options)\n", raw_a);
             return CliParseStatus::Error;

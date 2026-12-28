@@ -108,6 +108,11 @@ public:
     int8_t dimension = 0;
     float health = 20.0f;
     int32_t food = 20;
+    int64_t world_age = 0;
+    int64_t world_time = 1800;
+    bool has_world_time = false;
+    float rain_strength = 0.0f;
+    float thunder_strength = 0.0f;
     bool pending_hurt_cue = false;
     bool pending_block_cue = false;
     bool pending_hit_cue = false;

@@ -34,21 +34,36 @@ using PaSimpleNewFn = void* (*)(
 using PaSimpleWriteFn = int (*)(void* s, const void* data, size_t bytes, int* error);
 using PaSimpleFreeFn = void (*)(void* s);
 
+inline double pseudo_noise(size_t i, uint32_t seed) {
+    uint32_t h = static_cast<uint32_t>(i) * 747796405u + seed;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    return static_cast<double>(h & 0xFFFFu) / 32768.0 - 1.0;
+}
+
 }  // namespace
 
 std::vector<int16_t> generate_cue_pcm(SoundCue cue) {
     double duration_s = 0.045;
     switch (cue) {
-        case SoundCue::Hit:   duration_s = 0.045; break;
-        case SoundCue::Crit:  duration_s = 0.055; break;
-        case SoundCue::Hurt:  duration_s = 0.050; break;
-        case SoundCue::Block: duration_s = 0.030; break;
+        case SoundCue::Hit:        duration_s = 0.045; break;
+        case SoundCue::Crit:       duration_s = 0.055; break;
+        case SoundCue::Hurt:       duration_s = 0.050; break;
+        case SoundCue::Block:      duration_s = 0.030; break;
+        case SoundCue::StepGrass:  duration_s = 0.065; break;
+        case SoundCue::StepStone:  duration_s = 0.048; break;
+        case SoundCue::StepWood:   duration_s = 0.058; break;
+        case SoundCue::StepSand:   duration_s = 0.072; break;
+        case SoundCue::StepWater:  duration_s = 0.088; break;
+        case SoundCue::SwordSwing: duration_s = 0.085; break;
+        case SoundCue::MenuClick:  duration_s = 0.022; break;
     }
 
     const size_t active_n = static_cast<size_t>(duration_s * static_cast<double>(kSampleRate));
     constexpr size_t kPadZero = 256;
     std::vector<int16_t> out(active_n + kPadZero, 0);
 
+    double lp = 0.0;
     for (size_t i = 0; i < active_n; ++i) {
         const double t = static_cast<double>(i) / static_cast<double>(kSampleRate);
         const double u = static_cast<double>(i) / static_cast<double>(active_n);
@@ -76,6 +91,45 @@ std::vector<int16_t> generate_cue_pcm(SoundCue cue) {
                 sig = std::sin(kTwoPi * f * t) * env * 0.38;
                 break;
             }
+            case SoundCue::StepGrass: {
+                lp = lp * 0.80 + pseudo_noise(i, 101u) * 0.20;
+                sig = lp * env * 0.22;
+                break;
+            }
+            case SoundCue::StepStone: {
+                const double n = pseudo_noise(i, 202u);
+                lp = lp * 0.45 + n * 0.55;
+                sig = (lp * 0.6 + std::sin(kTwoPi * (260.0 - 110.0 * u) * t) * 0.4) * env * 0.24;
+                break;
+            }
+            case SoundCue::StepWood: {
+                const double f = 195.0 - 55.0 * u;
+                sig = (std::sin(kTwoPi * f * t) * 0.75 + pseudo_noise(i, 303u) * 0.25) * env * 0.24;
+                break;
+            }
+            case SoundCue::StepSand: {
+                const double n = pseudo_noise(i, 404u);
+                lp = lp * 0.65 + n * 0.35;
+                sig = lp * std::sin(u * 3.14159265) * 0.20;
+                break;
+            }
+            case SoundCue::StepWater: {
+                lp = lp * 0.72 + pseudo_noise(i, 505u) * 0.28;
+                const double bubble = std::sin(kTwoPi * (420.0 + 260.0 * u) * t) * 0.28;
+                sig = (lp * 0.72 + bubble) * env * 0.28;
+                break;
+            }
+            case SoundCue::SwordSwing: {
+                const double n = pseudo_noise(i, 606u);
+                lp = lp * (0.86 - 0.35 * u) + n * (0.14 + 0.35 * u);
+                sig = lp * std::sin(u * 3.14159265) * 0.34;
+                break;
+            }
+            case SoundCue::MenuClick: {
+                const double f = 1180.0 - 240.0 * u;
+                sig = std::sin(kTwoPi * f * t) * env * 0.28;
+                break;
+            }
         }
         const int s = static_cast<int>(std::clamp(sig * 32767.0, -32767.0, 32767.0));
         out[i] = static_cast<int16_t>(s);
@@ -92,6 +146,7 @@ bool SoundCueEngine::init(bool enabled) {
     if (!enabled) return false;
 
     for (uint64_t& t : last_cue_ns_) t = 0u;
+    cave_reverb_.store(0.0f, std::memory_order_release);
     stop_.store(false, std::memory_order_release);
     write_idx_.store(0, std::memory_order_release);
     read_idx_.store(0, std::memory_order_release);
@@ -109,12 +164,16 @@ void SoundCueEngine::destroy() {
     }
 }
 
+void SoundCueEngine::set_cave_reverb(float amount) {
+    cave_reverb_.store(std::clamp(amount, 0.0f, 1.0f), std::memory_order_release);
+}
+
 void SoundCueEngine::play(SoundCue cue) {
     if (!ready_.load(std::memory_order_acquire)) return;
-    const uint8_t ci = std::min<uint8_t>(static_cast<uint8_t>(cue), 3u);
+    const uint8_t ci = std::min<uint8_t>(static_cast<uint8_t>(cue), static_cast<uint8_t>(kNumCues - 1u));
     const uint64_t now = now_ns();
-    constexpr uint64_t kCooldownNs = 25000000ULL;
-    if (last_cue_ns_[ci] != 0u && now >= last_cue_ns_[ci] && (now - last_cue_ns_[ci]) < kCooldownNs) {
+    const uint64_t cooldown_ns = (ci >= 4u && ci <= 8u) ? 180000000ULL : 25000000ULL;
+    if (last_cue_ns_[ci] != 0u && now >= last_cue_ns_[ci] && (now - last_cue_ns_[ci]) < cooldown_ns) {
         return;
     }
     const uint32_t w = write_idx_.load(std::memory_order_relaxed);
@@ -130,10 +189,9 @@ void SoundCueEngine::play(SoundCue cue) {
 }
 
 void SoundCueEngine::worker_loop() {
-    pcm_[0] = generate_cue_pcm(SoundCue::Hit);
-    pcm_[1] = generate_cue_pcm(SoundCue::Crit);
-    pcm_[2] = generate_cue_pcm(SoundCue::Hurt);
-    pcm_[3] = generate_cue_pcm(SoundCue::Block);
+    for (uint32_t i = 0; i < kNumCues; ++i) {
+        pcm_[i] = generate_cue_pcm(static_cast<SoundCue>(i));
+    }
 
     if (stop_.load(std::memory_order_acquire)) return;
 
@@ -162,15 +220,37 @@ void SoundCueEngine::worker_loop() {
     }
     ready_.store(true, std::memory_order_release);
 
+    // Lightweight Schroeder comb reverb tail when deep underground
+    std::vector<int16_t> wet_buf;
+    constexpr size_t kCombDelay = 2866;  // ~65 ms cave wall reflection
+    std::vector<float> comb(kCombDelay, 0.0f);
+    size_t comb_pos = 0;
+
     while (!stop_.load(std::memory_order_acquire)) {
         const uint32_t r = read_idx_.load(std::memory_order_relaxed);
         const uint32_t w = write_idx_.load(std::memory_order_acquire);
         if (r != w) {
-            const uint8_t idx = std::min<uint8_t>(ring_[r % kRingSize].load(std::memory_order_relaxed), 3u);
+            const uint8_t idx = std::min<uint8_t>(ring_[r % kRingSize].load(std::memory_order_relaxed),
+                                                  static_cast<uint8_t>(kNumCues - 1u));
             read_idx_.store(r + 1u, std::memory_order_release);
             const auto& buf = pcm_[idx];
             if (!buf.empty()) {
-                fn_write(pa, buf.data(), buf.size() * sizeof(int16_t), &err);
+                const float rev = cave_reverb_.load(std::memory_order_relaxed);
+                if (rev > 0.05f) {
+                    wet_buf.resize(buf.size() + 3000u);
+                    const float fb = 0.25f + 0.30f * rev;
+                    for (size_t i = 0; i < wet_buf.size(); ++i) {
+                        const float dry = (i < buf.size()) ? static_cast<float>(buf[i]) : 0.0f;
+                        const float tap = comb[comb_pos];
+                        comb[comb_pos] = dry + tap * fb;
+                        if (++comb_pos >= kCombDelay) comb_pos = 0;
+                        const float mix = dry + tap * (rev * 0.42f);
+                        wet_buf[i] = static_cast<int16_t>(std::clamp(mix, -32767.0f, 32767.0f));
+                    }
+                    fn_write(pa, wet_buf.data(), wet_buf.size() * sizeof(int16_t), &err);
+                } else {
+                    fn_write(pa, buf.data(), buf.size() * sizeof(int16_t), &err);
+                }
             }
             continue;
         }

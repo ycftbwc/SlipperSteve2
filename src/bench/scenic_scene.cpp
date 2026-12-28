@@ -179,12 +179,13 @@ void build_cottage(ChunkWorld& w, int x0, int y0, int z0) {
     w.set_block_state(x0 + 10, y0 + 3, z0 - 2, blk(50, 5));
     w.set_block_state(x0 + 5, y0, z0 - 3, blk(44, 3));  // cobble step down
 
-    // Pitched oak stair roof (ridge along X axis)
+    // Pitched dark spruce stair roof (ridge along X axis) with cobblestone gable trim
     for (int step = 0; step <= 4; ++step) {
         const int ry = y0 + 4 + step;
         for (int x = x0 - 1; x <= x0 + 11; ++x) {
-            w.set_block_state(x, ry, z0 - 1 + step, blk(53, 2));  // facing +Z
-            w.set_block_state(x, ry, z0 + 9 - step, blk(53, 3));  // facing -Z
+            const bool gable_trim = (x == x0 - 1 || x == x0 + 11);
+            w.set_block_state(x, ry, z0 - 1 + step, gable_trim ? blk(67, 2) : blk(134, 2));  // cobble trim / dark spruce stairs +Z
+            w.set_block_state(x, ry, z0 + 9 - step, gable_trim ? blk(67, 3) : blk(134, 3));  // cobble trim / dark spruce stairs -Z
         }
         // Fill gable walls
         if (step >= 1) {
@@ -195,8 +196,22 @@ void build_cottage(ChunkWorld& w, int x0, int y0, int z0) {
         }
     }
     for (int x = x0 - 1; x <= x0 + 11; ++x) {
-        w.set_block_state(x, y0 + 9, z0 + 4, blk(126, 1));  // spruce slab ridge cap
+        w.set_block_state(x, y0 + 9, z0 + 4, (x == x0 - 1 || x == x0 + 11) ? blk(44, 3) : blk(126, 1));
     }
+
+    // Window flower boxes beneath front windows
+    w.set_block_state(x0 + 2, y0 + 1, z0 - 1, blk(3));
+    w.set_block_state(x0 + 2, y0 + 2, z0 - 1, blk(38, 0));  // poppy
+    w.set_block_state(x0 + 3, y0 + 1, z0 - 1, blk(3));
+    w.set_block_state(x0 + 3, y0 + 2, z0 - 1, blk(37));     // dandelion
+    w.set_block_state(x0 + 7, y0 + 1, z0 - 1, blk(3));
+    w.set_block_state(x0 + 7, y0 + 2, z0 - 1, blk(38, 1));  // blue orchid
+    w.set_block_state(x0 + 8, y0 + 1, z0 - 1, blk(3));
+    w.set_block_state(x0 + 8, y0 + 2, z0 - 1, blk(38, 4));  // red tulip
+
+    // Warm recessed porch glowstone lanterns flanking entrance
+    w.set_block_state(x0 + 4, y0 + 4, z0 - 1, blk(89));
+    w.set_block_state(x0 + 6, y0 + 4, z0 - 1, blk(89));
 
     // Brick chimney & interior glowing hearth
     for (int y = y0 + 1; y <= y0 + 11; ++y) {
@@ -392,20 +407,25 @@ void build_scenic_showcase_world(ChunkWorld& world) {
                     const float bank_n = std::sin(fx * 0.22f + fz * 0.17f);
                     if (top_y <= kWaterY + 1) {
                         st = (bank_n > 0.72f) ? blk(13) : blk(12);  // coherent gravel/sand banks
+                    } else if (top_y >= 84) {
+                        st = blk(80);  // crisp snow-dusted mountain peaks
                     } else if (top_y >= 73) {
-                        const float rock_n = std::sin(fx * 0.19f - fz * 0.21f + static_cast<float>(y) * 0.35f);
-                        st = (rock_n > 0.55f) ? blk(1, 5) : ((rock_n < -0.65f) ? blk(4) : blk(1));
+                        // Critic fix: coherent warped horizontal geological strata (NO polka-dot speckles!)
+                        const float warp = std::sin(fx * 0.085f + fz * 0.072f) * 2.1f;
+                        const int band = static_cast<int>(std::floor((static_cast<float>(y) + warp) / 3.0f)) & 3;
+                        st = (band == 0) ? blk(1, 5) : ((band == 2) ? blk(1, 0) : ((band == 3) ? blk(1, 5) : blk(4)));
                     } else {
                         st = (biome == 5 && bank_n > 0.45f) ? blk(3, 2) : blk(2);  // podzol / grass
                     }
                 } else if (y >= top_y - 3) {
                     st = (top_y <= kWaterY + 1) ? blk(12) : ((top_y >= 73) ? blk(1) : blk(3));
-                } else if (y >= 50 && y <= 80 && top_y >= 72) {
-                    const uint32_t oh = hash2i(wx * 3 + y, wz * 5 - y) & 63u;
-                    if (oh == 0) st = blk(16);       // coal ore
-                    else if (oh == 1) st = blk(15);  // iron ore
-                    else if (oh == 2) st = blk(1, 1);// granite patch
-                    else if (oh == 3) st = blk(1, 3);// diorite patch
+                } else if (y >= 50 && y <= 82 && top_y >= 72) {
+                    // Coherent geological cliff strata instead of speckled granite/diorite/coal dots
+                    const float warp = std::sin(fx * 0.09f - fz * 0.06f) * 2.0f;
+                    const int band = static_cast<int>(std::floor((static_cast<float>(y) + warp) / 3.0f)) & 3;
+                    if (band == 1) st = blk(1, 5);       // smooth andesite band
+                    else if (band == 3) st = blk(1, 1);  // warm granite stratum band
+                    else st = blk(1, 0);                 // solid clean stone
                 }
                 world.set_block_state(wx, y, wz, st);
             }
@@ -463,17 +483,27 @@ void build_scenic_showcase_world(ChunkWorld& world) {
             world.set_block_state(-10, y, z, blk(8));
         }
     }
-    // Splash basin feeding cleanly into river (zero floating dirt shelf or isolated pillar)
-    for (int x = -10; x <= 14; ++x) {
-        for (int z = 13; z <= 18; ++z) {
-            world.set_block_state(x, 62, z, blk(9));
-            world.set_block_state(x, 61, z, blk(9));
-            world.set_block_state(x, 60, z, blk(13));
-            for (int y = 63; y <= 71; ++y) {
-                if (x >= -9 && x <= 10) world.set_block_state(x, y, z, 0u);
+    // Organic elliptical splash plunge pool feeding smoothly into the river (zero trench or isolated dirt pillar!)
+    for (int x = -11; x <= 14; ++x) {
+        for (int z = 10; z <= 21; ++z) {
+            const float ex = (static_cast<float>(x) - 0.5f) / 13.0f;
+            const float ez = (static_cast<float>(z) - 15.5f) / 5.4f;
+            const float ed = ex * ex + ez * ez;
+            if (ed <= 1.0f || (x >= -9 && x <= -3 && z >= 13 && z <= 17)) {
+                world.set_block_state(x, 62, z, blk(9));
+                world.set_block_state(x, 61, z, blk(9));
+                world.set_block_state(x, 60, z, (ed < 0.45f) ? blk(13) : blk(12));
+                for (int y = 63; y <= 72; ++y) {
+                    if (x >= -9) world.set_block_state(x, y, z, 0u);
+                }
             }
         }
     }
+    // Natural stone boulders along waterfall bank
+    world.set_block_state(-10, 63, 12, blk(48));
+    world.set_block_state(-9, 63, 12, blk(4));
+    world.set_block_state(-10, 63, 18, blk(48));
+    world.set_block_state(-10, 64, 18, blk(1, 5));
 
     // 5. Recessed Cliff Cave with Exposed Ores, Torches & Lava Pool!
     for (int x = -28; x <= -11; ++x) {
@@ -507,6 +537,14 @@ void build_scenic_showcase_world(ChunkWorld& world) {
             world.set_block_state(x, 63, z, blk(11));  // lava
             world.set_block_state(x, 62, z, blk(49));  // obsidian rim
         }
+    }
+    // Mine entrance rails leading out of the cave & wooden service ladder
+    for (int rx = -20; rx <= -10; ++rx) {
+        world.set_block_state(rx, 63, 25, blk(4));
+        world.set_block_state(rx, 64, 25, (rx % 4 == 0) ? blk(27, 1) : blk(66, 1));
+    }
+    for (int ly = 64; ly <= 69; ++ly) {
+        world.set_block_state(-12, ly, 23, blk(65, 5));
     }
     world.set_block_state(-13, 66, 22, blk(50, 5));
     world.set_block_state(-13, 66, 30, blk(50, 5));
@@ -608,12 +646,12 @@ void populate_combat_stress_entities(EntityManager& em, float time_sec) {
     static constexpr int16_t kBoots[4] = {313, 309, 317, -1};
 
     // 24 varied animated fighters: 16 diverse Faithful players + 8 Zombie/Skeleton/Creeper/Villager mobs
-    // Placed on a clean two-ring courtyard arc facing toward the hero camera so faces & skins read crisply.
+    // Widely spaced two-ring courtyard arc (zero villager/player overlap!) with 2 torch-bearing knights showing dynamic lights.
     for (int i = 0; i < 24; ++i) {
         const bool is_mob = (i >= 16);
-        const float ring = is_mob ? 5.6f : (2.6f + static_cast<float>(i % 2) * 2.1f);
+        const float ring = is_mob ? 6.9f : ((i % 2 == 0) ? 2.8f : 4.9f);
         const float base_ang = is_mob
-            ? (static_cast<float>(i - 16) * (6.2831853f / 8.0f) + 0.35f)
+            ? (static_cast<float>(i - 16) * (6.2831853f / 8.0f) + 0.39f)
             : (static_cast<float>(i) * (6.2831853f / 16.0f));
         const float ang = base_ang + time_sec * (is_mob ? 0.14f : 0.22f);
         const float x = 0.2f + std::cos(ang) * ring;
@@ -645,13 +683,17 @@ void populate_combat_stress_entities(EntityManager& em, float time_sec) {
 
         if (!is_mob) {
             const int tier = i & 3;
-            e.equipment_id[0] = (i % 5 == 0) ? 261 : ((tier == 1) ? 267 : ((tier == 2) ? 283 : 276));
-            // Half wear armor sets (diamond/iron/gold); half show bare iconic Steve/Alex/Ari/Kai skins!
-            if (i % 2 == 1) {
+            // 2 torch-bearing knights (i==2 and i==10) showcase real-time dynamic handheld point lights!
+            if (i == 2 || i == 10) {
+                e.equipment_id[0] = 50;
+            } else {
+                e.equipment_id[0] = (i % 5 == 0) ? 261 : ((tier == 1) ? 267 : ((tier == 2) ? 283 : 276));
+            }
+            if (i % 2 == 1 || i == 2 || i == 10) {
                 e.equipment_id[1] = kBoots[tier];
                 e.equipment_id[2] = kLegs[tier];
                 e.equipment_id[3] = kChests[tier];
-                e.equipment_id[4] = (i % 4 == 1) ? -1 : kHelms[tier];  // show faces/hair!
+                e.equipment_id[4] = (i % 4 == 1) ? -1 : kHelms[tier];
             }
         }
         em.entities[e.id] = e;

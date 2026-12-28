@@ -899,13 +899,32 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             }
             break;
         }
+        case p47::kS_UpdateTime: {
+            int64_t age = 0, tod = 0;
+            if (r.read_i64(age) && r.read_i64(tod)) {
+                world_age = age;
+                world_time = (tod < 0) ? -tod : tod;
+                has_world_time = true;
+            }
+            break;
+        }
         case p47::kS_ChangeGameState: {
             uint8_t reason = 0;
             float val = 0.0f;
-            if (r.read_u8(reason) && r.read_f32(val) && reason == 3u) {
-                gamemode = static_cast<uint8_t>(std::clamp(static_cast<int>(val), 0, 3));
-                physics.allow_flying = (gamemode == 1 || gamemode == 3);
-                physics.is_flying = (gamemode == 3);
+            if (r.read_u8(reason) && r.read_f32(val)) {
+                if (reason == 1u) {
+                    rain_strength = 0.0f;
+                } else if (reason == 2u) {
+                    rain_strength = 1.0f;
+                } else if (reason == 3u) {
+                    gamemode = static_cast<uint8_t>(std::clamp(static_cast<int>(val), 0, 3));
+                    physics.allow_flying = (gamemode == 1 || gamemode == 3);
+                    physics.is_flying = (gamemode == 3);
+                } else if (reason == 7u) {
+                    rain_strength = std::clamp(val, 0.0f, 1.0f);
+                } else if (reason == 8u) {
+                    thunder_strength = std::clamp(val, 0.0f, 1.0f);
+                }
             }
             break;
         }
