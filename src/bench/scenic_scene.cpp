@@ -430,15 +430,35 @@ void build_scenic_showcase_world(ChunkWorld& world) {
     world.set_block_state(20, 64, 10, blk(85));
     world.set_block_state(20, 65, 10, blk(50, 5));
 
-    // 4. Dramatic Waterfall pouring down the rocky cliff into the lake!
-    for (int z = 14; z <= 17; ++z) {
-        for (int x = -18; x <= -11; ++x) {
-            world.set_block_state(x, 78, z, blk(9));
+    // 4. Dramatic Waterfall tucked cleanly into a recessed rocky cliff cradle!
+    for (int x = -18; x <= -11; ++x) {
+        for (int z = 13; z <= 17; ++z) {
+            world.set_block_state(x, 74, z, blk(1));
+            world.set_block_state(x, 75, z, blk(1));
         }
     }
-    for (int y = 62; y <= 78; ++y) {
+    for (int x = -18; x <= -12; ++x) {
+        world.set_block_state(x, 76, 13, blk(1));
+        world.set_block_state(x, 76, 17, blk(1));
+    }
+    for (int y = 63; y <= 75; ++y) {
         for (int z = 14; z <= 16; ++z) {
-            world.set_block_state(-10 + (y < 68 ? 1 : 0), y, z, blk(8));
+            world.set_block_state(-12, y, z, blk(1));
+        }
+    }
+    for (int x = -17; x <= -12; ++x) {
+        for (int z = 14; z <= 16; ++z) {
+            world.set_block_state(x, 76, z, blk(9));
+        }
+    }
+    for (int y = 72; y <= 76; ++y) {
+        for (int z = 14; z <= 16; ++z) {
+            world.set_block_state(-11, y, z, blk(8));
+        }
+    }
+    for (int y = 62; y <= 72; ++y) {
+        for (int z = 14; z <= 16; ++z) {
+            world.set_block_state(-10, y, z, blk(8));
         }
     }
     // Splash basin feeding into river
@@ -536,7 +556,7 @@ void build_scenic_showcase_world(ChunkWorld& world) {
             } else if (fh < 36u) {
                 world.set_block_state(wx, top_y + 1, wz, blk(37));  // dandelion
             } else if (fh < 40u) {
-                world.set_block_state(wx, top_y + 1, wz, blk(38, static_cast<int>(fh % 9u)));
+                world.set_block_state(wx, top_y + 1, wz, blk(38, 1 + static_cast<int>(fh % 8u)));
             }
         }
     }
@@ -548,7 +568,7 @@ void build_scenic_showcase_world(ChunkWorld& world) {
         const int fz = -18 + static_cast<int>((h >> 8u) % 24u);
         if (fx >= -10 && fx <= 10 && fz >= -9 && fz <= 2) continue;
         if (world.get_block_state(fx, 64, fz) == blk(2) && world.get_block_state(fx, 65, fz) == 0u) {
-            world.set_block_state(fx, 65, fz, (i % 4 == 0) ? blk(38, i % 9) : ((i % 4 == 1) ? blk(37) : blk(31, 1)));
+            world.set_block_state(fx, 65, fz, (i % 4 == 0) ? blk(38, 1 + (i % 8)) : ((i % 4 == 1) ? blk(37) : blk(31, 1)));
         }
     }
 

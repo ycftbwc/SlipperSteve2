@@ -113,7 +113,7 @@ def main():
             [
                 (fmt("Cave (Ores + Lava + Torches)", "scene_cave"), "captures/scene_cave.png"),
                 (fmt("Water / Waterfall / Pier", "scene_water"), "captures/scene_water.png"),
-                (fmt("Golden Sunset (time=12600)", "scene_sunset"), "captures/scene_sunset.png"),
+                (fmt("Golden Sunset (time=12400)", "scene_sunset"), "captures/scene_sunset.png"),
                 (fmt("Starry Night (time=18000)", "scene_night"), "captures/scene_night.png"),
                 (fmt("Combat Stress (24 entities)", "scene_combat"), "captures/scene_combat.png"),
             ],

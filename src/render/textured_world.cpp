@@ -35,7 +35,204 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 
-const char* kWorldLabPBRVS = R"GLSL(#version 460 core
+const char* kWorldOpaqueVS = R"GLSL(#version 460 core
+layout(location = 0) in vec3 aP0;
+layout(location = 1) in uint aLayerFlags;
+layout(location = 2) in vec3 aDU;
+layout(location = 3) in uint aSkyBlk;
+layout(location = 4) in vec3 aDV;
+layout(location = 5) in uint aAoTint;
+layout(location = 6) in vec2 aUV0;
+layout(location = 7) in vec2 aUVSize;
+
+uniform mat4 uViewProj;
+
+layout(location = 0) out vec3 vPos;
+layout(location = 1) out vec3 vUVLayer;
+layout(location = 2) out vec3 vLightAO;
+layout(location = 3) flat out vec3 vT;
+layout(location = 4) flat out vec3 vB;
+layout(location = 5) flat out vec3 vN;
+layout(location = 6) flat out uint vFlags;
+layout(location = 7) flat out vec3 vTintLin;
+
+void main() {
+    uint aoFlip = (aLayerFlags >> 27u) & 1u;
+    uint texFlags = (aLayerFlags >> 16u) & 0xFFu;
+
+    uint vid = uint(gl_VertexID);
+    vec2 c;
+    int cornerIdx;
+    // Strip order keeps CCW outward winding (dv x du = +N) for both diagonals!
+    if (aoFlip == 0u) {
+        c = vec2(float((vid >> 1u) & 1u), float(vid & 1u));
+        cornerIdx = int(vid);
+    } else {
+        if (vid == 0u)      { c = vec2(1.0, 0.0); cornerIdx = 2; }
+        else if (vid == 1u) { c = vec2(0.0, 0.0); cornerIdx = 0; }
+        else if (vid == 2u) { c = vec2(1.0, 1.0); cornerIdx = 3; }
+        else                { c = vec2(0.0, 1.0); cornerIdx = 1; }
+    }
+
+    vec3 pos = aP0 + aDU * c.x + aDV * c.y;
+
+    vec3 T = normalize(aDU);
+    vec3 B = normalize(-aDV);  // PNG row 0 is top, LabPBR normal +G points up
+    vec3 N = normalize(cross(aDV, aDU));
+
+    uint shift = uint(cornerIdx) * 4u;
+    float sky = float((aSkyBlk >> shift) & 0xFu);
+    float blk = float((aSkyBlk >> (16u + shift)) & 0xFu);
+    float ao = float((aAoTint >> (uint(cornerIdx) * 2u)) & 0x3u) / 3.0;
+    float skyN = clamp(sky / 15.0, 0.0, 1.0);
+    float blkN = clamp(blk / 15.0, 0.0, 1.0);
+
+    vPos = pos;
+    vUVLayer = vec3(aUV0 + aUVSize * c, float(aLayerFlags & 0xFFFFu));
+    vLightAO = vec3(skyN * sqrt(skyN), blkN * blkN, mix(0.48, 1.0, ao));
+    vT = T;
+    vB = B;
+    vN = N;
+    vFlags = texFlags;
+    vec3 tint = vec3(
+        float((aAoTint >> 8u) & 0xFFu),
+        float((aAoTint >> 16u) & 0xFFu),
+        float((aAoTint >> 24u) & 0xFFu)) / 255.0;
+    vTintLin = tint * tint;
+
+    gl_Position = uViewProj * vec4(pos, 1.0);
+}
+)GLSL";
+
+const char* kWorldOpaqueFS = R"GLSL(#version 460 core
+layout(early_fragment_tests) in;
+
+layout(binding = 0) uniform sampler2DArray uAlbedoArray;
+layout(binding = 1) uniform sampler2DArray uNormalArray;
+layout(binding = 2) uniform sampler2DArray uSpecArray;
+
+uniform vec3 uEyePos;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform vec3 uGroundBounce;
+uniform vec2 uFogParams;
+uniform float uTorchFlicker;
+
+layout(location = 0) in vec3 vPos;
+layout(location = 1) in vec3 vUVLayer;
+layout(location = 2) in vec3 vLightAO;
+layout(location = 3) flat in vec3 vT;
+layout(location = 4) flat in vec3 vB;
+layout(location = 5) flat in vec3 vN;
+layout(location = 6) flat in uint vFlags;
+layout(location = 7) flat in vec3 vTintLin;
+
+layout(location = 0) out vec4 outColor;
+
+void main() {
+    bool isBiome = (vFlags & 1u) != 0u;
+    bool isGrassSide = (vFlags & 2u) != 0u;
+    bool isEmissiveFlag = (vFlags & 4u) != 0u;
+
+    vec4 alb = texture(uAlbedoArray, vUVLayer);
+
+    // Smart biome tinting (avoids double-tinting packs that pre-color grass/leaves green)
+    if (isGrassSide) {
+        float lum = dot(alb.rgb, vec3(0.299, 0.587, 0.114));
+        float m = clamp(alb.a, 0.0, 1.0);
+        alb.rgb = mix(alb.rgb, vec3(lum) * vTintLin * 1.95, m);
+    } else if (isBiome) {
+        float sat = max(max(alb.r, alb.g), alb.b) - min(min(alb.r, alb.g), alb.b);
+        if (sat < 0.08) {
+            alb.rgb *= vTintLin * 1.35;
+        } else if (alb.g < alb.r * 1.15) {
+            alb.rgb *= mix(vec3(1.0), vTintLin * 1.35, 0.55);
+        }
+    }
+
+    vec3 toEye = uEyePos - vPos;
+    float dist2 = dot(toEye, toEye);
+    float invDist = inversesqrt(max(dist2, 1e-6));
+    float dist = dist2 * invDist;
+    vec3 V = toEye * invDist;
+
+    float skyLin = vLightAO.x;
+    float blkLin = vLightAO.y;
+    float ao = vLightAO.z;
+    float sunVis = smoothstep(0.18, 0.88, skyLin);
+
+    vec3 N = vN;
+    vec3 specSun = vec3(0.0);
+    vec3 envAdd = vec3(0.0);
+    vec3 kD = vec3(1.0);
+    float sss = 0.0;
+    float emissive = isEmissiveFlag ? 0.55 : 0.0;
+
+    if (dist2 < 1024.0) {
+        vec4 nrmTex = texture(uNormalArray, vUVLayer);
+        vec4 spcTex = texture(uSpecArray, vUVLayer);
+        float nFade = clamp(1.0 - (dist - 8.0) * 0.041667, 0.0, 1.0);
+        vec2 tn = (nrmTex.rg * 2.0 - 1.0) * nFade;
+        float tz = sqrt(max(0.08, 1.0 - dot(tn, tn)));
+        N = normalize(vT * tn.x + vB * tn.y + vN * tz);
+        ao *= mix(0.66, 1.0, nrmTex.b);
+
+        float smoothness = spcTex.r;
+        float roughness = max(0.055, (1.0 - smoothness) * (1.0 - smoothness));
+        float f0Byte = spcTex.g;
+        float isMetal = smoothstep(0.88, 0.94, f0Byte);
+        vec3 F0 = mix(vec3(mix(0.035, 0.12, f0Byte)), alb.rgb, isMetal);
+        sss = smoothstep(0.26, 0.65, spcTex.b);
+        emissive = max(spcTex.a, isEmissiveFlag ? 0.38 : 0.0);
+
+        float ndlS = max(dot(N, uSunDir), 0.0);
+        vec3 H = normalize(uSunDir + V);
+        float ndh = max(dot(N, H), 0.0);
+        float f1 = 1.0 - max(dot(N, V), 0.02);
+        float f2 = f1 * f1;
+        float fresnel = f2 * f2 * f1;
+        vec3 F = F0 + (1.0 - F0) * fresnel;
+        float a2 = roughness * roughness;
+        float d = ndh * ndh * (a2 - 1.0) + 1.0;
+        float D = a2 / max(d * d, 1e-4) * 0.07;
+        specSun = min(F * D * ndlS * sunVis * uSunColor, vec3(6.0));
+        kD = (1.0 - isMetal) * (1.0 - F * 0.5);
+
+        float reflStrength = smoothness * smoothness * (0.18 + 0.82 * fresnel) * (0.15 + 0.85 * skyLin);
+        vec3 R = reflect(-V, N);
+        vec3 envSky = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 0.8 + 0.2, 0.0, 1.0));
+        envAdd = envSky * F * reflStrength * 1.25;
+    }
+
+    vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * uTorchFlicker * 3.1);
+    float hemi = N.y * 0.5 + 0.5;
+    vec3 skyAmb = mix(uGroundBounce * 1.75, uSkyZenith * 1.05 + uSkyHorizon * 0.92, 0.28 + 0.72 * hemi);
+    vec3 ambient = (skyAmb * (0.22 + 0.78 * skyLin) + vec3(0.032, 0.038, 0.052)) * ao;
+
+    float ndl = max(dot(N, uSunDir), 0.0);
+    float wrapNdl = max(0.0, (dot(N, uSunDir) + 0.45) * 0.689655);
+    float vl = max(0.0, dot(V, -uSunDir));
+    float backSSS = vl * vl * vl * sss * 0.55;
+    vec3 diffuseSun = uSunColor * sunVis * (mix(ndl, wrapNdl, sss * 0.65) + backSSS);
+
+    vec3 lit = alb.rgb * (kD * (ambient + diffuseSun * 1.15 + blockCol)) + specSun + envAdd;
+    lit += alb.rgb * emissive * 3.8;
+
+    float fogFactor = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
+    fogFactor = fogFactor * fogFactor * (3.0 - 2.0 * fogFactor);
+    float m1 = max(dot(-V, uSunDir), 0.0);
+    float m2 = m1 * m1;
+    float mie = m2 * m2 * m2 * 0.28;
+    vec3 fogCol = mix(uSkyHorizon, uSunColor * 0.95, mie);
+    lit = mix(lit, fogCol, fogFactor);
+
+    outColor = vec4(lit, 1.0);
+}
+)GLSL";
+
+const char* kWorldCutoutVS = R"GLSL(#version 460 core
 layout(location = 0) in vec3 aP0;
 layout(location = 1) in uint aLayerFlags;
 layout(location = 2) in vec3 aDU;
@@ -49,30 +246,22 @@ uniform mat4 uViewProj;
 uniform float uTime;
 
 layout(location = 0) out vec3 vPos;
-layout(location = 1) out vec2 vUV;
-layout(location = 2) out vec3 vT;
-layout(location = 3) out vec3 vB;
-layout(location = 4) out vec3 vN;
-layout(location = 5) flat out uint vLayer;
-layout(location = 6) flat out uint vFlags;
-layout(location = 7) out float vSkyLin;
-layout(location = 8) out float vBlkLin;
-layout(location = 9) out float vAO;
-layout(location = 10) flat out vec3 vTintLin;
+layout(location = 1) out vec3 vUVLayer;
+layout(location = 2) out vec3 vLightAO;
+layout(location = 3) flat out vec3 vN;
+layout(location = 4) flat out uint vFlags;
+layout(location = 5) flat out vec3 vTintLin;
 
 void main() {
     uint aoFlip = (aLayerFlags >> 27u) & 1u;
     uint isCross = (aLayerFlags >> 28u) & 1u;
-    uint isWaterTop = (aLayerFlags >> 29u) & 1u;
     uint texFlags = (aLayerFlags >> 16u) & 0xFFu;
 
     uint vid = uint(gl_VertexID);
     vec2 c;
     int cornerIdx;
-    // Strip order keeps CCW outward winding (dv x du = +N) for both diagonals!
     if (aoFlip == 0u) {
         c = vec2(float((vid >> 1u) & 1u), float(vid & 1u));
-        // 0:(0,0)->0, 1:(0,1)->1, 2:(1,0)->2, 3:(1,1)->3
         cornerIdx = int(vid);
     } else {
         if (vid == 0u)      { c = vec2(1.0, 0.0); cornerIdx = 2; }
@@ -98,32 +287,18 @@ void main() {
         }
     }
 
-    // Gentle animated water surface swell
-    if (isWaterTop != 0u) {
-        pos.y += sin(pos.x * 0.72 + uTime * 1.7) * cos(pos.z * 0.61 - uTime * 1.35) * 0.032;
-    }
-
-    vec3 T = normalize(aDU);
-    vec3 B = normalize(-aDV);  // PNG row 0 is top, LabPBR normal +G points up
-    vec3 N = normalize(cross(aDV, aDU));
-
     uint shift = uint(cornerIdx) * 4u;
     float sky = float((aSkyBlk >> shift) & 0xFu);
     float blk = float((aSkyBlk >> (16u + shift)) & 0xFu);
     float ao = float((aAoTint >> (uint(cornerIdx) * 2u)) & 0x3u) / 3.0;
-
-    vPos = pos;
-    vUV = aUV0 + aUVSize * c;
-    vT = T;
-    vB = B;
-    vN = N;
-    vLayer = aLayerFlags & 0xFFFFu;
-    vFlags = texFlags;
     float skyN = clamp(sky / 15.0, 0.0, 1.0);
     float blkN = clamp(blk / 15.0, 0.0, 1.0);
-    vSkyLin = skyN * sqrt(skyN);
-    vBlkLin = blkN * blkN;
-    vAO = ao;
+
+    vPos = pos;
+    vUVLayer = vec3(aUV0 + aUVSize * c, float(aLayerFlags & 0xFFFFu));
+    vLightAO = vec3(skyN * sqrt(skyN), blkN * blkN, mix(0.48, 1.0, ao));
+    vN = normalize(cross(aDV, aDU));
+    vFlags = texFlags;
     vec3 tint = vec3(
         float((aAoTint >> 8u) & 0xFFu),
         float((aAoTint >> 16u) & 0xFFu),
@@ -134,10 +309,156 @@ void main() {
 }
 )GLSL";
 
-const char* kWorldLabPBRFS = R"GLSL(#version 460 core
+const char* kWorldCutoutFS = R"GLSL(#version 460 core
 layout(binding = 0) uniform sampler2DArray uAlbedoArray;
-layout(binding = 1) uniform sampler2DArray uNormalArray;
-layout(binding = 2) uniform sampler2DArray uSpecArray;
+
+uniform vec3 uEyePos;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform vec3 uGroundBounce;
+uniform vec2 uFogParams;
+uniform float uTorchFlicker;
+
+layout(location = 0) in vec3 vPos;
+layout(location = 1) in vec3 vUVLayer;
+layout(location = 2) in vec3 vLightAO;
+layout(location = 3) flat in vec3 vN;
+layout(location = 4) flat in uint vFlags;
+layout(location = 5) flat in vec3 vTintLin;
+
+layout(location = 0) out vec4 outColor;
+
+void main() {
+    vec4 alb = texture(uAlbedoArray, vUVLayer);
+    if (alb.a < 0.42) discard;
+
+    bool isBiome = (vFlags & 1u) != 0u;
+    bool isEmissiveFlag = (vFlags & 4u) != 0u;
+    bool isSway = (vFlags & 8u) != 0u;
+
+    if (isBiome) {
+        float sat = max(max(alb.r, alb.g), alb.b) - min(min(alb.r, alb.g), alb.b);
+        if (sat < 0.08) {
+            alb.rgb *= vTintLin * 1.35;
+        } else if (alb.g < alb.r * 1.15) {
+            alb.rgb *= mix(vec3(1.0), vTintLin * 1.35, 0.55);
+        }
+    } else if (!isEmissiveFlag && isSway) {
+        if (dot(alb.rgb, vec3(0.299, 0.587, 0.114)) < 0.06) {
+            alb.rgb = alb.rgb * 1.45 + vec3(0.025, 0.014, 0.010);
+        }
+    }
+
+    vec3 toEye = uEyePos - vPos;
+    float dist2 = dot(toEye, toEye);
+    float invDist = inversesqrt(max(dist2, 1e-6));
+    float dist = dist2 * invDist;
+    vec3 V = toEye * invDist;
+
+    vec3 N = gl_FrontFacing ? vN : -vN;
+    float skyLin = vLightAO.x;
+    float blkLin = vLightAO.y;
+    float ao = vLightAO.z;
+
+    vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * uTorchFlicker * 3.1);
+    float hemi = N.y * 0.5 + 0.5;
+    vec3 skyAmb = mix(uGroundBounce * 1.75, uSkyZenith * 1.05 + uSkyHorizon * 0.92, 0.28 + 0.72 * hemi);
+    vec3 ambient = (skyAmb * (0.22 + 0.78 * skyLin) + vec3(0.032, 0.038, 0.052)) * ao;
+
+    float sunVis = smoothstep(0.18, 0.88, skyLin);
+    float wrapNdl = max(0.0, (dot(N, uSunDir) + 0.45) * 0.689655);
+    float vl = max(0.0, dot(V, -uSunDir));
+    float backSSS = isSway ? (vl * vl * vl * 0.35) : 0.0;
+    vec3 diffuseSun = uSunColor * sunVis * (wrapNdl + backSSS);
+
+    vec3 lit = alb.rgb * (ambient + diffuseSun * 1.15 + blockCol);
+    if (isEmissiveFlag) {
+        lit += alb.rgb * (0.85 * 3.8);
+    }
+
+    float fogFactor = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
+    fogFactor = fogFactor * fogFactor * (3.0 - 2.0 * fogFactor);
+    float m1 = max(dot(-V, uSunDir), 0.0);
+    float m2 = m1 * m1;
+    float mie = m2 * m2 * m2 * 0.28;
+    vec3 fogCol = mix(uSkyHorizon, uSunColor * 0.95, mie);
+    lit = mix(lit, fogCol, fogFactor);
+
+    outColor = vec4(lit, 1.0);
+}
+)GLSL";
+
+const char* kWorldTranslucentVS = R"GLSL(#version 460 core
+layout(location = 0) in vec3 aP0;
+layout(location = 1) in uint aLayerFlags;
+layout(location = 2) in vec3 aDU;
+layout(location = 3) in uint aSkyBlk;
+layout(location = 4) in vec3 aDV;
+layout(location = 5) in uint aAoTint;
+layout(location = 6) in vec2 aUV0;
+layout(location = 7) in vec2 aUVSize;
+
+uniform mat4 uViewProj;
+uniform float uTime;
+
+layout(location = 0) out vec3 vPos;
+layout(location = 1) out vec3 vUVLayer;
+layout(location = 2) out vec3 vLightAO;
+layout(location = 3) flat out vec3 vN;
+layout(location = 4) flat out uint vFlags;
+layout(location = 5) flat out vec3 vTintLin;
+
+void main() {
+    uint aoFlip = (aLayerFlags >> 27u) & 1u;
+    uint isWaterTop = (aLayerFlags >> 29u) & 1u;
+    uint texFlags = (aLayerFlags >> 16u) & 0xFFu;
+
+    uint vid = uint(gl_VertexID);
+    vec2 c;
+    int cornerIdx;
+    if (aoFlip == 0u) {
+        c = vec2(float((vid >> 1u) & 1u), float(vid & 1u));
+        cornerIdx = int(vid);
+    } else {
+        if (vid == 0u)      { c = vec2(1.0, 0.0); cornerIdx = 2; }
+        else if (vid == 1u) { c = vec2(0.0, 0.0); cornerIdx = 0; }
+        else if (vid == 2u) { c = vec2(1.0, 1.0); cornerIdx = 3; }
+        else                { c = vec2(0.0, 1.0); cornerIdx = 1; }
+    }
+
+    vec3 pos = aP0 + aDU * c.x + aDV * c.y;
+    if (isWaterTop != 0u) {
+        pos.y += sin(pos.x * 0.72 + uTime * 1.7) * cos(pos.z * 0.61 - uTime * 1.35) * 0.032;
+    }
+
+    uint shift = uint(cornerIdx) * 4u;
+    float sky = float((aSkyBlk >> shift) & 0xFu);
+    float blk = float((aSkyBlk >> (16u + shift)) & 0xFu);
+    float ao = float((aAoTint >> (uint(cornerIdx) * 2u)) & 0x3u) / 3.0;
+    float skyN = clamp(sky / 15.0, 0.0, 1.0);
+    float blkN = clamp(blk / 15.0, 0.0, 1.0);
+
+    vPos = pos;
+    vUVLayer = vec3(aUV0 + aUVSize * c, float(aLayerFlags & 0xFFFFu));
+    vLightAO = vec3(skyN * sqrt(skyN), blkN * blkN, mix(0.48, 1.0, ao));
+    vN = normalize(cross(aDV, aDU));
+    vFlags = texFlags;
+    vec3 tint = vec3(
+        float((aAoTint >> 8u) & 0xFFu),
+        float((aAoTint >> 16u) & 0xFFu),
+        float((aAoTint >> 24u) & 0xFFu)) / 255.0;
+    vTintLin = tint * tint;
+
+    gl_Position = uViewProj * vec4(pos, 1.0);
+}
+)GLSL";
+
+const char* kWorldTranslucentFS = R"GLSL(#version 460 core
+layout(early_fragment_tests) in;
+
+layout(binding = 0) uniform sampler2DArray uAlbedoArray;
 
 uniform vec3 uEyePos;
 uniform vec3 uSunDir;
@@ -146,21 +467,15 @@ uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform vec3 uGroundBounce;
 uniform float uTime;
-uniform float uFogDist;
-uniform int uCutout;
-uniform int uWaterPass;
+uniform vec2 uFogParams;
+uniform float uTorchFlicker;
 
 layout(location = 0) in vec3 vPos;
-layout(location = 1) in vec2 vUV;
-layout(location = 2) in vec3 vT;
-layout(location = 3) in vec3 vB;
-layout(location = 4) in vec3 vN;
-layout(location = 5) flat in uint vLayer;
-layout(location = 6) flat in uint vFlags;
-layout(location = 7) in float vSkyLin;
-layout(location = 8) in float vBlkLin;
-layout(location = 9) in float vAO;
-layout(location = 10) flat in vec3 vTintLin;
+layout(location = 1) in vec3 vUVLayer;
+layout(location = 2) in vec3 vLightAO;
+layout(location = 3) flat in vec3 vN;
+layout(location = 4) flat in uint vFlags;
+layout(location = 5) flat in vec3 vTintLin;
 
 layout(location = 0) out vec4 outColor;
 
@@ -178,18 +493,11 @@ float ggxD(float ndh, float a) {
 
 void main() {
     bool isWater = (vFlags & 16u) != 0u;
-    bool isBiome = (vFlags & 1u) != 0u;
-    bool isGrassSide = (vFlags & 2u) != 0u;
-    bool isEmissiveFlag = (vFlags & 4u) != 0u;
-
-    vec2 uv = vUV;
+    vec3 coord = vUVLayer;
     if (isWater) {
-        uv += vec2(uTime * 0.032, uTime * 0.020);
+        coord.xy += vec2(uTime * 0.032, uTime * 0.020);
     }
-
-    vec3 coord = vec3(uv, float(vLayer));
     vec4 alb = texture(uAlbedoArray, coord);
-    if (uCutout != 0 && alb.a < 0.42) discard;
 
     vec3 toEye = uEyePos - vPos;
     float dist2 = dot(toEye, toEye);
@@ -197,119 +505,49 @@ void main() {
     float dist = dist2 * invDist;
     vec3 V = toEye * invDist;
 
-    // Skip normal & spec array fetches for water and distant geometry (>48m sub-pixel!)
-    vec4 nrmTex = vec4(0.5, 0.5, 1.0, 0.5);
-    vec4 spcTex = vec4(0.20, 0.04, 0.0, isEmissiveFlag ? 0.85 : 0.0);
-    if (!isWater && dist < 48.0) {
-        nrmTex = texture(uNormalArray, coord);
-        spcTex = texture(uSpecArray, coord);
-    }
+    float skyLin = vLightAO.x;
+    float blkLin = vLightAO.y;
+    float ao = vLightAO.z;
+    vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * uTorchFlicker * 3.1);
+    float sunVis = smoothstep(0.18, 0.88, skyLin);
 
-    // Smart biome tinting (avoids double-tinting packs that pre-color grass/leaves green)
-    vec3 tintLin = vTintLin;
-    if (isGrassSide) {
-        float lum = dot(alb.rgb, vec3(0.299, 0.587, 0.114));
-        float m = clamp(alb.a, 0.0, 1.0);
-        alb.rgb = mix(alb.rgb, vec3(lum) * tintLin * 1.95, m);
-    } else if (isBiome && !isWater) {
-        float sat = max(max(alb.r, alb.g), alb.b) - min(min(alb.r, alb.g), alb.b);
-        if (sat < 0.08) {
-            alb.rgb *= tintLin * 1.35;
-        } else if (alb.g < alb.r * 1.15) {
-            alb.rgb *= mix(vec3(1.0), tintLin * 1.35, 0.55);
-        }
-    }
-
-    vec3 geomN = vN;
-    if (uCutout != 0 && !gl_FrontFacing) {
-        geomN = -geomN;
-    }
-
-    // Tangent-space normal mapping (attenuated gracefully in far distance to kill shimmer)
-    vec3 N = geomN;
+    vec3 N = vN;
     if (isWater) {
         vec2 rg = rippleGrad(vPos.xz, uTime);
-        N = normalize(geomN + vec3(rg.x, 0.0, rg.y));
-    } else if (dist < 48.0) {
-        float nFade = clamp(1.0 - (dist - 10.0) * 0.026, 0.0, 1.0);
-        vec2 tn = (nrmTex.rg * 2.0 - 1.0) * nFade;
-        float tz = sqrt(max(0.08, 1.0 - dot(tn, tn)));
-        N = normalize(vT * tn.x + vB * tn.y + geomN * tz);
+        N = normalize(vN + vec3(rg.x, 0.0, rg.y));
     }
 
-    float smoothness = spcTex.r;
-    float roughness = max(0.055, (1.0 - smoothness) * (1.0 - smoothness));
-    float f0Byte = spcTex.g;
-    float isMetal = smoothstep(0.88, 0.94, f0Byte);
-    vec3 F0 = mix(vec3(mix(0.035, 0.12, f0Byte)), alb.rgb, isMetal);
-    float sss = smoothstep(0.26, 0.65, spcTex.b);
-    float emissive = max(spcTex.a, isEmissiveFlag ? 0.38 : 0.0);
-
-    float skyLin = vSkyLin;
-    float blkLin = vBlkLin;
-    float ao = mix(0.48, 1.0, vAO) * mix(0.66, 1.0, nrmTex.b);
-
-    // Subtle candle flicker for warm torch/lava blocklight
-    float flicker = 0.94 + 0.06 * sin(uTime * 7.3 + vPos.x * 1.1 + vPos.z * 0.9);
-    vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * flicker * 3.1);
-
-    // Lifted sky hemisphere fill eliminating dark shadow crush on stone/ledges
     float hemi = N.y * 0.5 + 0.5;
     vec3 skyAmb = mix(uGroundBounce * 1.75, uSkyZenith * 1.05 + uSkyHorizon * 0.92, 0.28 + 0.72 * hemi);
     vec3 ambient = (skyAmb * (0.22 + 0.78 * skyLin) + vec3(0.032, 0.038, 0.052)) * ao;
+    float ndl = max(dot(N, uSunDir), 0.0);
+    vec3 diffuseSun = uSunColor * sunVis * ndl;
 
-    // Directional sun/moon light (attenuated indoors via skyLin!)
-    float sunVis = smoothstep(0.18, 0.88, skyLin);
-    vec3 L = uSunDir;
-    float ndl = max(dot(N, L), 0.0);
-    // Foliage/leaf subsurface backlit translucency
-    float wrapNdl = max(0.0, (dot(N, L) + 0.45) * 0.689655);
-    float vl = max(0.0, dot(V, -L));
-    float backSSS = vl * vl * vl * sss * 0.55;
-    vec3 diffuseSun = uSunColor * sunVis * mix(ndl, wrapNdl, sss * 0.65) + uSunColor * sunVis * backSSS;
-
-    // GGX specular highlight
-    vec3 H = normalize(L + V);
-    float ndh = max(dot(N, H), 0.0);
     float f1 = 1.0 - max(dot(N, V), 0.02);
     float f2 = f1 * f1;
     float fresnel = f2 * f2 * f1;
-    vec3 F = F0 + (1.0 - F0) * fresnel;
-    float D = ggxD(ndh, roughness);
-    vec3 specSun = min(F * (D * 0.22) * ndl * sunVis * uSunColor, vec3(6.0));
-
-    // Diffuse energy conservation for metals
-    vec3 kD = (1.0 - isMetal) * (1.0 - F * 0.5);
-    vec3 lit = alb.rgb * (kD * (ambient + diffuseSun * 1.15 + blockCol)) + specSun;
-
-    // Subtle specular reflection of sky on smooth/wet/metallic/glass surfaces
-    float reflStrength = smoothness * smoothness * (0.18 + 0.82 * fresnel) * (0.15 + 0.85 * skyLin);
     vec3 R = reflect(-V, N);
-    vec3 envSky = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 0.8 + 0.2, 0.0, 1.0));
-    lit += envSky * F * reflStrength * 1.25;
-
-    // LabPBR Emissive glow (torches, lava, glowstone, sea lantern, glowing redstone ore)
-    lit += alb.rgb * emissive * 3.8;
-
-    float outAlpha = alb.a;
+    vec3 lit;
+    float outAlpha;
     if (isWater) {
         vec3 deepWater = vec3(0.02, 0.14, 0.28) * (0.34 + 0.66 * skyLin) + blockCol * 0.22;
-        vec3 baseWater = mix(deepWater, alb.rgb * tintLin * (ambient + diffuseSun * 0.65), 0.26);
+        vec3 baseWater = mix(deepWater, alb.rgb * vTintLin * (ambient + diffuseSun * 0.65), 0.26);
         float wFres = clamp(0.10 + 0.82 * (f2 * f2), 0.0, 0.92);
         vec3 reflCol = mix(uSkyHorizon * 0.95, uSkyZenith * 1.15, clamp(R.y * 1.2, 0.0, 1.0));
+        vec3 H = normalize(uSunDir + V);
+        float ndh = max(dot(N, H), 0.0);
         float sunGlint = ggxD(ndh, 0.055) * 0.35 * ndl * sunVis;
         lit = mix(baseWater, reflCol, wFres) + uSunColor * min(sunGlint, 5.0) + blockCol * 0.14;
         outAlpha = mix(0.68, 0.90, wFres);
-    } else if (uWaterPass != 0) {
-        // Crystal clear cottage windows revealing interior hearth warmth
+    } else {
+        vec3 envSky = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 0.8 + 0.2, 0.0, 1.0));
         lit = mix(alb.rgb * (ambient + diffuseSun * 0.8 + blockCol), envSky * 0.85, 0.15 + 0.45 * fresnel);
         outAlpha = 0.24;
     }
 
-    // Aerial perspective distance fog with warm Mie sun glow (pushed back for crisp scenery)
-    float fogFactor = clamp((dist - uFogDist * 0.62) / (uFogDist * 0.78), 0.0, 1.0);
+    float fogFactor = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
     fogFactor = fogFactor * fogFactor * (3.0 - 2.0 * fogFactor);
-    float m1 = max(dot(-V, L), 0.0);
+    float m1 = max(dot(-V, uSunDir), 0.0);
     float m2 = m1 * m1;
     float mie = m2 * m2 * m2 * 0.28;
     vec3 fogCol = mix(uSkyHorizon, uSunColor * 0.95, mie);
@@ -320,28 +558,34 @@ void main() {
 )GLSL";
 
 const char* kSkyVS = R"GLSL(#version 460 core
-layout(location = 0) out vec2 vNDC;
+uniform mat4 uInvVP;
+uniform vec3 uEyePos;
+
+layout(location = 0) out vec3 vRayDir;
+
 void main() {
     vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0,
                   (gl_VertexID == 2) ? 3.0 : -1.0);
-    vNDC = p;
+    vec4 wp = uInvVP * vec4(p, 0.5, 1.0);
+    vRayDir = wp.xyz / wp.w - uEyePos;
     gl_Position = vec4(p, 0.0, 1.0);  // Reversed-Z far plane
 }
 )GLSL";
 
 const char* kSkyFS = R"GLSL(#version 460 core
-uniform mat4 uInvVP;
 uniform vec3 uSunDir;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform float uTime;
 uniform float uDayFactor;
 
-layout(location = 0) in vec2 vNDC;
+layout(location = 0) in vec3 vRayDir;
 layout(location = 0) out vec4 outColor;
 
 float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
 }
 
 float noise(vec2 p) {
@@ -355,32 +599,26 @@ float noise(vec2 p) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 3; ++i) {
-        v += a * noise(p);
-        p = p * 2.07 + vec2(13.1, 7.7);
-        a *= 0.5;
-    }
-    return v;
-}
-
 void main() {
-    vec4 wpNear = uInvVP * vec4(vNDC, 1.0, 1.0);
-    vec4 wpFar  = uInvVP * vec4(vNDC, 0.25, 1.0);
-    vec3 dir = normalize(wpFar.xyz / wpFar.w - wpNear.xyz / wpNear.w);
-
-    vec3 L = normalize(uSunDir);
+    vec3 dir = normalize(vRayDir);
+    vec3 L = uSunDir;
     float elev = clamp(dir.y, -0.2, 1.0);
-    float grad = pow(clamp(elev, 0.0, 1.0), 0.58);
+    float grad = sqrt(clamp(elev, 0.0, 1.0));
     vec3 col = mix(uSkyHorizon, uSkyZenith, grad);
 
-    // Warm Mie horizon glow near sun
+    // Warm Mie horizon glow near sun (zero pow())
     float sunDot = max(dot(dir, L), 0.0);
+    float s2 = sunDot * sunDot;
+    float s3 = s2 * sunDot;
+    float s4 = s2 * s2;
+    float s5 = s2 * s3;
+    float s8 = s4 * s4;
+    float s16 = s8 * s8;
+    float s32 = s16 * s16;
+
     float sunsetWarm = smoothstep(0.6, 0.0, abs(L.y)) * (1.0 - smoothstep(0.0, 0.45, elev));
-    col += vec3(1.0, 0.46, 0.16) * (pow(sunDot, 3.0) * 0.65 * (0.35 + sunsetWarm));
-    col += vec3(1.0, 0.85, 0.65) * (pow(sunDot, 32.0) * 0.85 * uDayFactor);
+    col += vec3(1.0, 0.46, 0.16) * (s3 * 0.65 * (0.35 + sunsetWarm));
+    col += vec3(1.0, 0.85, 0.65) * (s32 * 0.85 * uDayFactor);
 
     // Sun disk
     float sunDisk = smoothstep(0.9988, 0.99945, sunDot);
@@ -403,16 +641,16 @@ void main() {
         }
     }
 
-    // Soft animated volumetric-look layered clouds
+    // Soft animated 2-octave painterly clouds
     if (dir.y > 0.025) {
         vec2 uv = dir.xz / (dir.y + 0.14) * 1.45 + vec2(uTime * 0.018, uTime * 0.009);
-        float c1 = fbm(uv);
-        float c2 = noise(uv * 2.3 + vec2(-uTime * 0.012, 4.2));
-        float density = smoothstep(0.42, 0.74, c1 * 0.72 + c2 * 0.34);
+        float c1 = noise(uv);
+        float c2 = noise(uv * 2.17 + vec2(-uTime * 0.012, 4.2));
+        float density = smoothstep(0.42, 0.74, c1 * 0.68 + c2 * 0.38);
         float horizonFade = smoothstep(0.025, 0.22, dir.y);
         float litTop = smoothstep(0.35, 0.8, c2);
         vec3 cloudBase = mix(uSkyHorizon * 0.72, vec3(1.0, 0.96, 0.90) * (0.25 + 1.15 * uDayFactor), litTop);
-        cloudBase += vec3(1.0, 0.52, 0.24) * pow(sunDot, 5.0) * 0.6 * (0.2 + sunsetWarm);
+        cloudBase += vec3(1.0, 0.52, 0.24) * s5 * 0.6 * (0.2 + sunsetWarm);
         col = mix(col, cloudBase, density * horizonFade * 0.78);
     }
 
@@ -430,23 +668,19 @@ void main() {
 }
 )GLSL";
 
-const char* kResolveFS = R"GLSL(#version 460 core
+const char* kResolveFxaaFS = R"GLSL(#version 460 core
 layout(binding = 0) uniform sampler2D uHDR;
 uniform vec2 uInvRes;
-uniform int uFxaa;
 uniform float uExposure;
 
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 
-vec3 aces(vec3 x) {
-    const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
-}
-
 vec3 toneMap(vec3 hdr) {
-    vec3 m = aces(hdr * uExposure);
-    return pow(max(m, vec3(0.0)), vec3(1.0 / 2.2));
+    vec3 x = max(hdr * uExposure, vec3(0.0));
+    vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+    vec3 s = sqrt(m);
+    return mix(s, sqrt(s), 0.182);
 }
 
 float luma(vec3 c) {
@@ -455,10 +689,6 @@ float luma(vec3 c) {
 
 void main() {
     vec3 hM = textureLod(uHDR, vUV, 0.0).rgb;
-    if (uFxaa == 0) {
-        outColor = vec4(toneMap(hM), 1.0);
-        return;
-    }
     vec3 hN = textureLod(uHDR, vUV + vec2(0.0, uInvRes.y), 0.0).rgb;
     vec3 hS = textureLod(uHDR, vUV - vec2(0.0, uInvRes.y), 0.0).rgb;
     vec3 hE = textureLod(uHDR, vUV + vec2(uInvRes.x, 0.0), 0.0).rgb;
@@ -478,6 +708,25 @@ void main() {
         outHdr = mix(hM, avg, blend);
     }
     outColor = vec4(toneMap(outHdr), 1.0);
+}
+)GLSL";
+
+const char* kResolveFastFS = R"GLSL(#version 460 core
+layout(binding = 0) uniform sampler2D uHDR;
+uniform float uExposure;
+
+layout(location = 0) in vec2 vUV;
+layout(location = 0) out vec4 outColor;
+
+vec3 toneMap(vec3 hdr) {
+    vec3 x = max(hdr * uExposure, vec3(0.0));
+    vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+    vec3 s = sqrt(m);
+    return mix(s, sqrt(s), 0.182);
+}
+
+void main() {
+    outColor = vec4(toneMap(textureLod(uHDR, vUV, 0.0).rgb), 1.0);
 }
 )GLSL";
 
@@ -1164,34 +1413,49 @@ TexturedWorldRenderer::~TexturedWorldRenderer() {
 }
 
 bool TexturedWorldRenderer::create_shaders() {
-    world_prog_ = gl::build_or_load_cached_program("tworld_labpbr", kWorldLabPBRVS, kWorldLabPBRFS);
-    if (!world_prog_) return false;
-    w_u_vp_ = gl::glGetUniformLocation(world_prog_, "uViewProj");
-    w_u_eye_ = gl::glGetUniformLocation(world_prog_, "uEyePos");
-    w_u_sun_dir_ = gl::glGetUniformLocation(world_prog_, "uSunDir");
-    w_u_sun_col_ = gl::glGetUniformLocation(world_prog_, "uSunColor");
-    w_u_sky_zen_ = gl::glGetUniformLocation(world_prog_, "uSkyZenith");
-    w_u_sky_hor_ = gl::glGetUniformLocation(world_prog_, "uSkyHorizon");
-    w_u_ground_col_ = gl::glGetUniformLocation(world_prog_, "uGroundBounce");
-    w_u_time_ = gl::glGetUniformLocation(world_prog_, "uTime");
-    w_u_fog_dist_ = gl::glGetUniformLocation(world_prog_, "uFogDist");
-    w_u_cutout_ = gl::glGetUniformLocation(world_prog_, "uCutout");
-    w_u_water_pass_ = gl::glGetUniformLocation(world_prog_, "uWaterPass");
+    auto load_wu = [](uint32_t prog, WorldUniforms& u) {
+        u.vp = gl::glGetUniformLocation(prog, "uViewProj");
+        u.eye = gl::glGetUniformLocation(prog, "uEyePos");
+        u.sun_dir = gl::glGetUniformLocation(prog, "uSunDir");
+        u.sun_col = gl::glGetUniformLocation(prog, "uSunColor");
+        u.sky_zen = gl::glGetUniformLocation(prog, "uSkyZenith");
+        u.sky_hor = gl::glGetUniformLocation(prog, "uSkyHorizon");
+        u.ground_col = gl::glGetUniformLocation(prog, "uGroundBounce");
+        u.time = gl::glGetUniformLocation(prog, "uTime");
+        u.fog_params = gl::glGetUniformLocation(prog, "uFogParams");
+        u.torch_flicker = gl::glGetUniformLocation(prog, "uTorchFlicker");
+    };
 
-    sky_prog_ = gl::build_or_load_cached_program("tworld_sky", kSkyVS, kSkyFS);
+    op_prog_ = gl::build_or_load_cached_program("tworld_op_v2", kWorldOpaqueVS, kWorldOpaqueFS);
+    if (!op_prog_) return false;
+    load_wu(op_prog_, op_u_);
+
+    cu_prog_ = gl::build_or_load_cached_program("tworld_cu_v2", kWorldCutoutVS, kWorldCutoutFS);
+    if (!cu_prog_) return false;
+    load_wu(cu_prog_, cu_u_);
+
+    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v2", kWorldTranslucentVS, kWorldTranslucentFS);
+    if (!tr_prog_) return false;
+    load_wu(tr_prog_, tr_u_);
+
+    sky_prog_ = gl::build_or_load_cached_program("tworld_sky_v2", kSkyVS, kSkyFS);
     if (!sky_prog_) return false;
     s_u_inv_vp_ = gl::glGetUniformLocation(sky_prog_, "uInvVP");
+    s_u_eye_ = gl::glGetUniformLocation(sky_prog_, "uEyePos");
     s_u_sun_dir_ = gl::glGetUniformLocation(sky_prog_, "uSunDir");
     s_u_time_ = gl::glGetUniformLocation(sky_prog_, "uTime");
     s_u_zen_ = gl::glGetUniformLocation(sky_prog_, "uSkyZenith");
     s_u_hor_ = gl::glGetUniformLocation(sky_prog_, "uSkyHorizon");
     s_u_day_ = gl::glGetUniformLocation(sky_prog_, "uDayFactor");
 
-    resolve_prog_ = gl::build_or_load_cached_program("tworld_resolve", kResolveVS, kResolveFS);
-    if (!resolve_prog_) return false;
-    r_u_inv_res_ = gl::glGetUniformLocation(resolve_prog_, "uInvRes");
-    r_u_fxaa_ = gl::glGetUniformLocation(resolve_prog_, "uFxaa");
-    r_u_exposure_ = gl::glGetUniformLocation(resolve_prog_, "uExposure");
+    resolve_fxaa_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_v2", kResolveVS, kResolveFxaaFS);
+    if (!resolve_fxaa_prog_) return false;
+    r_fxaa_inv_res_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uInvRes");
+    r_fxaa_exposure_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uExposure");
+
+    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v2", kResolveVS, kResolveFastFS);
+    if (!resolve_fast_prog_) return false;
+    r_fast_exposure_ = gl::glGetUniformLocation(resolve_fast_prog_, "uExposure");
     return true;
 }
 
@@ -1262,7 +1526,7 @@ bool TexturedWorldRenderer::upload_pack_textures(const std::string& tex_compress
         gl::glTextureParameteri(tex, GL_TEXTURE_WRAP_T, GL_REPEAT);
         gl::glTextureParameterf(tex, GL_TEXTURE_MAX_ANISOTROPY, max_aniso);
     };
-    setup_arr(albedo_arr_, alb_fmt, GL_LINEAR_MIPMAP_LINEAR, 2.0f);
+    setup_arr(albedo_arr_, alb_fmt, GL_LINEAR_MIPMAP_NEAREST, 2.0f);
     setup_arr(normal_arr_, lin_fmt, GL_LINEAR_MIPMAP_NEAREST, 1.0f);
     setup_arr(spec_arr_, lin_fmt, GL_LINEAR_MIPMAP_NEAREST, 1.0f);
 
@@ -1548,17 +1812,23 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
     gl::glBindTextureUnit(1, normal_arr_);
     gl::glBindTextureUnit(2, spec_arr_);
 
-    gl::glUseProgram(world_prog_);
-    gl::glUniformMatrix4fv(w_u_vp_, 1, GL_FALSE, p.view_proj.m);
-    gl::glUniform3f(w_u_eye_, p.eye.x, p.eye.y, p.eye.z);
-    gl::glUniform3f(w_u_sun_dir_, sun_dir.x, sun_dir.y, sun_dir.z);
-    gl::glUniform3f(w_u_sun_col_, sun_col.x, sun_col.y, sun_col.z);
-    gl::glUniform3f(w_u_sky_zen_, sky_zen.x, sky_zen.y, sky_zen.z);
-    gl::glUniform3f(w_u_sky_hor_, sky_hor.x, sky_hor.y, sky_hor.z);
-    gl::glUniform3f(w_u_ground_col_, ground_col.x, ground_col.y, ground_col.z);
-    gl::glUniform1f(w_u_time_, p.time_sec);
-    gl::glUniform1f(w_u_fog_dist_, p.render_dist_blocks);
-    gl::glUniform1i(w_u_water_pass_, 0);
+    const float fog_inv = 1.0f / std::max(1.0f, p.render_dist_blocks * 0.78f);
+    const float fog_bias = -0.62f / 0.78f;
+    const float torch_flicker = 0.95f + 0.05f * std::sin(p.time_sec * 6.8f);
+
+    auto bind_world_uniforms = [&](const WorldUniforms& u) {
+        gl::glUniformMatrix4fv(u.vp, 1, GL_FALSE, p.view_proj.m);
+        gl::glUniform3f(u.eye, p.eye.x, p.eye.y, p.eye.z);
+        gl::glUniform3f(u.sun_dir, sun_dir.x, sun_dir.y, sun_dir.z);
+        gl::glUniform3f(u.sun_col, sun_col.x, sun_col.y, sun_col.z);
+        gl::glUniform3f(u.sky_zen, sky_zen.x, sky_zen.y, sky_zen.z);
+        gl::glUniform3f(u.sky_hor, sky_hor.x, sky_hor.y, sky_hor.z);
+        gl::glUniform3f(u.ground_col, ground_col.x, ground_col.y, ground_col.z);
+        if (u.time >= 0) gl::glUniform1f(u.time, p.time_sec);
+        gl::glUniform2f(u.fog_params, fog_inv, fog_bias);
+        gl::glUniform1f(u.torch_flicker, torch_flicker);
+    };
+
     gl::glBindVertexArray(quad_vao_);
 
     // Build per-section frustum-culled list sorted front-to-back for Gen9 HiZ early-Z rejection
@@ -1578,9 +1848,10 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         return (dax * dax + day * day + daz * daz) < (dbx * dbx + dby * dby + dbz * dbz);
     });
 
-    // 1. Opaque pass (frustum-culled sections)
+    // 1. Opaque pass (early-Z LabPBR, frustum-culled front-to-back)
     if (op_vbo_ && op_count_ > 0u) {
-        gl::glUniform1i(w_u_cutout_, 0);
+        gl::glUseProgram(op_prog_);
+        bind_world_uniforms(op_u_);
         gl::glVertexArrayVertexBuffer(quad_vao_, 0, op_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
         for (uint32_t idx : vis_secs_) {
             const TexturedSectionMesh& sm = sections_[idx];
@@ -1592,10 +1863,11 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         }
     }
 
-    // 2. Cutout pass (double-sided foliage, flowers, grass, leaves, torches, panes)
+    // 2. Cutout pass (lean 1-texture albedo-only double-sided foliage/grass/leaves/flowers/torches)
     if (cu_vbo_ && cu_count_ > 0u) {
         gl::glDisable(GL_CULL_FACE);
-        gl::glUniform1i(w_u_cutout_, 1);
+        gl::glUseProgram(cu_prog_);
+        bind_world_uniforms(cu_u_);
         gl::glVertexArrayVertexBuffer(quad_vao_, 0, cu_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
         for (uint32_t idx : vis_secs_) {
             const TexturedSectionMesh& sm = sections_[idx];
@@ -1614,6 +1886,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         gl::glDisable(GL_CULL_FACE);
         gl::glUseProgram(sky_prog_);
         gl::glUniformMatrix4fv(s_u_inv_vp_, 1, GL_FALSE, inv_vp.m);
+        gl::glUniform3f(s_u_eye_, p.eye.x, p.eye.y, p.eye.z);
         gl::glUniform3f(s_u_sun_dir_, sun_dir.x, sun_dir.y, sun_dir.z);
         gl::glUniform3f(s_u_zen_, sky_zen.x, sky_zen.y, sky_zen.z);
         gl::glUniform3f(s_u_hor_, sky_hor.x, sky_hor.y, sky_hor.z);
@@ -1639,8 +1912,11 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
     Vec3 sun_dir, sun_col, sky_zen, sky_hor, ground_col;
     float day_factor = 1.0f;
     compute_sun_and_sky(p.time_of_day, sun_dir, sun_col, sky_zen, sky_hor, ground_col, day_factor);
+    const float fog_inv = 1.0f / std::max(1.0f, p.render_dist_blocks * 0.78f);
+    const float fog_bias = -0.62f / 0.78f;
+    const float torch_flicker = 0.95f + 0.05f * std::sin(p.time_sec * 6.8f);
 
-    // 4. Translucent pass (water, ice, clear/stained glass — backface culled for clean surfaces)
+    // 4. Translucent pass (water, ice, clear/stained glass — early-Z, 1-texture, backface culled)
     gl::glBindFramebuffer(GL_FRAMEBUFFER, hdr_fbo_);
     if (tr_vbo_ && tr_count_ > 0u) {
         gl::glEnable(GL_BLEND);
@@ -1649,20 +1925,17 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
         gl::glEnable(GL_CULL_FACE);
         gl::glCullFace(GL_BACK);
         gl::glBindTextureUnit(0, albedo_arr_);
-        gl::glBindTextureUnit(1, normal_arr_);
-        gl::glBindTextureUnit(2, spec_arr_);
-        gl::glUseProgram(world_prog_);
-        gl::glUniformMatrix4fv(w_u_vp_, 1, GL_FALSE, p.view_proj.m);
-        gl::glUniform3f(w_u_eye_, p.eye.x, p.eye.y, p.eye.z);
-        gl::glUniform3f(w_u_sun_dir_, sun_dir.x, sun_dir.y, sun_dir.z);
-        gl::glUniform3f(w_u_sun_col_, sun_col.x, sun_col.y, sun_col.z);
-        gl::glUniform3f(w_u_sky_zen_, sky_zen.x, sky_zen.y, sky_zen.z);
-        gl::glUniform3f(w_u_sky_hor_, sky_hor.x, sky_hor.y, sky_hor.z);
-        gl::glUniform3f(w_u_ground_col_, ground_col.x, ground_col.y, ground_col.z);
-        gl::glUniform1f(w_u_time_, p.time_sec);
-        gl::glUniform1f(w_u_fog_dist_, p.render_dist_blocks);
-        gl::glUniform1i(w_u_cutout_, 0);
-        gl::glUniform1i(w_u_water_pass_, 1);
+        gl::glUseProgram(tr_prog_);
+        gl::glUniformMatrix4fv(tr_u_.vp, 1, GL_FALSE, p.view_proj.m);
+        gl::glUniform3f(tr_u_.eye, p.eye.x, p.eye.y, p.eye.z);
+        gl::glUniform3f(tr_u_.sun_dir, sun_dir.x, sun_dir.y, sun_dir.z);
+        gl::glUniform3f(tr_u_.sun_col, sun_col.x, sun_col.y, sun_col.z);
+        gl::glUniform3f(tr_u_.sky_zen, sky_zen.x, sky_zen.y, sky_zen.z);
+        gl::glUniform3f(tr_u_.sky_hor, sky_hor.x, sky_hor.y, sky_hor.z);
+        gl::glUniform3f(tr_u_.ground_col, ground_col.x, ground_col.y, ground_col.z);
+        gl::glUniform1f(tr_u_.time, p.time_sec);
+        gl::glUniform2f(tr_u_.fog_params, fog_inv, fog_bias);
+        gl::glUniform1f(tr_u_.torch_flicker, torch_flicker);
         gl::glBindVertexArray(quad_vao_);
         gl::glVertexArrayVertexBuffer(quad_vao_, 0, tr_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
         for (uint32_t idx : vis_secs_) {
@@ -1677,16 +1950,21 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
         gl::glDepthMask(GL_TRUE);
     }
 
-    // 5. HDR -> ACES Filmic + optional FXAA resolve -> target_fbo
+    // 5. HDR -> fast zero-pow ACES Filmic + optional FXAA resolve -> target_fbo
     gl::glBindFramebuffer(GL_FRAMEBUFFER, target_fbo);
     gl::glViewport(0, 0, static_cast<GLsizei>(win_w_), static_cast<GLsizei>(win_h_));
     gl::glDisable(GL_DEPTH_TEST);
     gl::glDisable(GL_CULL_FACE);
     gl::glBindTextureUnit(0, hdr_color_tex_);
-    gl::glUseProgram(resolve_prog_);
-    gl::glUniform2f(r_u_inv_res_, 1.0f / static_cast<float>(win_w_), 1.0f / static_cast<float>(win_h_));
-    gl::glUniform1i(r_u_fxaa_, p.fxaa ? 1 : 0);
-    gl::glUniform1f(r_u_exposure_, (day_factor > 0.1f) ? 0.80f : 1.28f);
+    const float exposure = (day_factor > 0.1f) ? 0.80f : 1.28f;
+    if (p.fxaa) {
+        gl::glUseProgram(resolve_fxaa_prog_);
+        gl::glUniform2f(r_fxaa_inv_res_, 1.0f / static_cast<float>(win_w_), 1.0f / static_cast<float>(win_h_));
+        gl::glUniform1f(r_fxaa_exposure_, exposure);
+    } else {
+        gl::glUseProgram(resolve_fast_prog_);
+        gl::glUniform1f(r_fast_exposure_, exposure);
+    }
     gl::glBindVertexArray(dummy_vao_);
     gl::glDrawArraysInstanced(GL_TRIANGLES, 0, 3, 1);
     ++stats.draw_calls;
@@ -1712,9 +1990,12 @@ void TexturedWorldRenderer::destroy() {
     if (normal_arr_) { gl::glDeleteTextures(1, &normal_arr_); normal_arr_ = 0; }
     if (spec_arr_) { gl::glDeleteTextures(1, &spec_arr_); spec_arr_ = 0; }
     destroy_hdr_fbo();
-    if (world_prog_) { gl::glDeleteProgram(world_prog_); world_prog_ = 0; }
+    if (op_prog_) { gl::glDeleteProgram(op_prog_); op_prog_ = 0; }
+    if (cu_prog_) { gl::glDeleteProgram(cu_prog_); cu_prog_ = 0; }
+    if (tr_prog_) { gl::glDeleteProgram(tr_prog_); tr_prog_ = 0; }
     if (sky_prog_) { gl::glDeleteProgram(sky_prog_); sky_prog_ = 0; }
-    if (resolve_prog_) { gl::glDeleteProgram(resolve_prog_); resolve_prog_ = 0; }
+    if (resolve_fxaa_prog_) { gl::glDeleteProgram(resolve_fxaa_prog_); resolve_fxaa_prog_ = 0; }
+    if (resolve_fast_prog_) { gl::glDeleteProgram(resolve_fast_prog_); resolve_fast_prog_ = 0; }
 }
 
 }  // namespace ss

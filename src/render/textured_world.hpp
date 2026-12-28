@@ -118,9 +118,12 @@ private:
     void destroy_hdr_fbo();
     bool upload_pack_textures(const std::string& tex_compress);
 
-    uint32_t world_prog_ = 0;
+    uint32_t op_prog_ = 0;
+    uint32_t cu_prog_ = 0;
+    uint32_t tr_prog_ = 0;
     uint32_t sky_prog_ = 0;
-    uint32_t resolve_prog_ = 0;
+    uint32_t resolve_fxaa_prog_ = 0;
+    uint32_t resolve_fast_prog_ = 0;
     uint32_t dummy_vao_ = 0;
     uint32_t quad_vao_ = 0;
     uint32_t op_vbo_ = 0, cu_vbo_ = 0, tr_vbo_ = 0;
@@ -150,12 +153,15 @@ private:
     std::vector<uint32_t> vis_secs_;
 
     // Uniform locations
-    int32_t w_u_vp_ = -1, w_u_eye_ = -1, w_u_sun_dir_ = -1, w_u_sun_col_ = -1;
-    int32_t w_u_sky_zen_ = -1, w_u_sky_hor_ = -1, w_u_ground_col_ = -1;
-    int32_t w_u_time_ = -1, w_u_fog_dist_ = -1, w_u_cutout_ = -1, w_u_water_pass_ = -1;
-    int32_t s_u_inv_vp_ = -1, s_u_sun_dir_ = -1, s_u_time_ = -1;
+    struct WorldUniforms {
+        int32_t vp = -1, eye = -1, sun_dir = -1, sun_col = -1;
+        int32_t sky_zen = -1, sky_hor = -1, ground_col = -1;
+        int32_t time = -1, fog_params = -1, torch_flicker = -1;
+    };
+    WorldUniforms op_u_{}, cu_u_{}, tr_u_{};
+    int32_t s_u_inv_vp_ = -1, s_u_eye_ = -1, s_u_sun_dir_ = -1, s_u_time_ = -1;
     int32_t s_u_zen_ = -1, s_u_hor_ = -1, s_u_day_ = -1;
-    int32_t r_u_inv_res_ = -1, r_u_fxaa_ = -1, r_u_exposure_ = -1;
+    int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1, r_fast_exposure_ = -1;
 };
 
 }  // namespace ss
