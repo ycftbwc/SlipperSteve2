@@ -58,7 +58,7 @@ std::string dns_cache_file_path() {
         if (!home || home[0] == '\0') return {};
         base = std::string(home) + "/.cache";
     }
-    return base + "/slippersteve/dns_cache.txt";
+    return base + "/slippersteve2/dns_cache.txt";
 }
 
 void ensure_cache_parent(const std::string& file_path) {

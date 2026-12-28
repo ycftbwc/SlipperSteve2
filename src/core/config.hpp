@@ -141,6 +141,25 @@ struct Config {
     double bench_warmup_seconds = 0.5;
     double auto_walk_seconds = 0.0;
     bool json_output = false;
+
+    // SlipperSteve2 visual, texture pack, showcase & capture options
+    std::string pack_path;
+    std::string tex_compress = "dxt5";          // dxt5 | bc7 | none
+    bool showcase = false;
+    std::string preset = "overview";            // overview | village | cave | water | combat
+    bool combat_stress = false;
+    bool fxaa = true;
+    float time_of_day = 1800.0f;                // MC ticks 0..24000 (1800 = golden morning)
+    bool has_camera = false;
+    float cam_x = 0.0f, cam_y = 75.0f, cam_z = -28.0f;
+    float cam_yaw = 0.0f, cam_pitch = 15.0f;
+    bool orbit = false;
+    std::string screenshot_path;
+    uint32_t screenshot_frame = 30;
+    std::string record_path;
+    double record_seconds = 5.0;
+    uint32_t record_fps = 30;
+    bool log_gl_caps = false;
 };
 
 // Generates a valid offline Minecraft username (3..16 chars, [A-Za-z0-9_]).
@@ -267,6 +286,12 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
         {"--auto-combat", &Config::auto_combat_test, true},
         {"--hud", &Config::show_hud_in_bench, true},
         {"--json", &Config::json_output, true},
+        {"--showcase", &Config::showcase, true},
+        {"--combat-stress", &Config::combat_stress, true},
+        {"--fxaa", &Config::fxaa, true},
+        {"--no-fxaa", &Config::fxaa, false},
+        {"--orbit", &Config::orbit, true},
+        {"--log-gl-caps", &Config::log_gl_caps, true},
     };
 
     bool port_overridden = false;
@@ -359,7 +384,19 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 "  --auto-combat           Automated aim->C0A->C02->S1A combat test\n"
                 "  --benchmark             Run deterministic PvP arena benchmark\n"
                 "  --seconds N / --warmup N Benchmark duration/warmup (default 5.0 / 0.5)\n"
-                "  --hud / --json          Draw HUD in --benchmark / print JSON summary\n");
+                "  --hud / --json          Draw HUD in --benchmark / print JSON summary\n"
+                "  --pack PATH             Load compiled .ss2pack realistic PBR bundle\n"
+                "  --tex-compress MODE     Texture compression: dxt5 | bc7 | none (default dxt5)\n"
+                "  --showcase              Load scenic 16x16 chunk showcase world\n"
+                "  --preset NAME           overview | village | cave | water | combat\n"
+                "  --combat-stress         Spawn 24 animated combat entities for FPS test\n"
+                "  --time TICKS            Time of day 0..24000 (default 1800 golden morning)\n"
+                "  --camera X,Y,Z,YAW,PITCH Override deterministic camera pose\n"
+                "  --orbit                 Smooth camera orbit around showcase target\n"
+                "  --screenshot PATH       Capture PNG screenshot (with --screenshot-frame N)\n"
+                "  --record PATH           Capture MP4 clip (--record-seconds S --record-fps F)\n"
+                "  --fxaa / --no-fxaa      Toggle post-ACES FXAA pass (default on)\n"
+                "  --log-gl-caps           Log GPU texture/compression/anisotropy caps\n");
             return CliParseStatus::Help;
         }
 
@@ -496,6 +533,53 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             const char* v = need_val(key.c_str(), true);
             if (!v) return CliParseStatus::Error;
             cfg.jar_path = v;
+        } else if (key == "--pack") {
+            const char* v = need_val(key.c_str(), true);
+            if (!v) return CliParseStatus::Error;
+            cfg.pack_path = v;
+        } else if (key == "--tex-compress") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.tex_compress = v;
+        } else if (key == "--preset") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.preset = v;
+        } else if (key == "--time") {
+            const char* v = need_val(key.c_str(), true);
+            if (!v) return CliParseStatus::Error;
+            cfg.time_of_day = static_cast<float>(std::strtod(v, nullptr));
+        } else if (key == "--camera") {
+            const char* v = need_val(key.c_str(), true);
+            if (!v) return CliParseStatus::Error;
+            float cx = 0, cy = 0, cz = 0, cyaw = 0, cpitch = 0;
+            if (std::sscanf(v, "%f,%f,%f,%f,%f", &cx, &cy, &cz, &cyaw, &cpitch) != 5) {
+                std::fprintf(stderr, "Invalid --camera '%s' (expected x,y,z,yaw,pitch)\n", v);
+                return CliParseStatus::Error;
+            }
+            cfg.has_camera = true;
+            cfg.cam_x = cx; cfg.cam_y = cy; cfg.cam_z = cz;
+            cfg.cam_yaw = cyaw; cfg.cam_pitch = cpitch;
+        } else if (key == "--screenshot") {
+            const char* v = need_val(key.c_str(), true);
+            if (!v) return CliParseStatus::Error;
+            cfg.screenshot_path = v;
+        } else if (key == "--screenshot-frame") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.screenshot_frame = std::max(1u, static_cast<uint32_t>(std::strtoul(v, nullptr, 10)));
+        } else if (key == "--record") {
+            const char* v = need_val(key.c_str(), true);
+            if (!v) return CliParseStatus::Error;
+            cfg.record_path = v;
+        } else if (key == "--record-seconds") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.record_seconds = std::max(0.2, std::strtod(v, nullptr));
+        } else if (key == "--record-fps") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.record_fps = std::clamp(static_cast<uint32_t>(std::strtoul(v, nullptr, 10)), 1u, 120u);
         } else {
             std::fprintf(stderr, "Unknown argument: %s (run with --help for options)\n", raw_a);
             return CliParseStatus::Error;

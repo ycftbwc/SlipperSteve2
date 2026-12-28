@@ -125,7 +125,7 @@ public:
             return;
         }
         std::printf(
-            "\n=== SlipperSteve Benchmark ===\n"
+            "\n=== SlipperSteve2 Benchmark ===\n"
             "Frames       : %llu over %.2f s\n"
             "FPS          : %.1f avg | %.1f (1%% low) | %.1f (0.1%% low)\n"
             "Frame time   : p50=%.3f ms | p95=%.3f ms | p99=%.3f ms | min=%.3f ms | max=%.3f ms\n"

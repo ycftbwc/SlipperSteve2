@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
-project(SlipperSteve LANGUAGES C CXX)
+project(SlipperSteve2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(SLIPPERSTEVE_BUILD_CLIENT "Build SlipperSteve client binary" ON)
-option(SLIPPERSTEVE_BUILD_TESTS "Build SlipperSteve unit tests" ON)
+option(SLIPPERSTEVE2_BUILD_CLIENT "Build SlipperSteve2 client binary" ON)
+option(SLIPPERSTEVE2_BUILD_TESTS "Build SlipperSteve2 unit tests" ON)
 
 add_compile_options(
     -Wall -Wextra -Wno-missing-field-initializers
@@ -16,8 +16,8 @@ add_compile_options(
 
 find_package(ZLIB REQUIRED)
 
-if(SLIPPERSTEVE_BUILD_TESTS)
-    add_executable(slippersteve_tests
+if(SLIPPERSTEVE2_BUILD_TESTS)
+    add_executable(slippersteve2_tests
         tests/test_core.cpp
         src/render/greedy_mesher.cpp
         src/net/packet_framer.cpp
@@ -34,11 +34,11 @@ if(SLIPPERSTEVE_BUILD_TESTS)
         src/audio/sound_cues.cpp
         src/render/item_atlas.cpp
     )
-    target_include_directories(slippersteve_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    target_link_libraries(slippersteve_tests PRIVATE ZLIB::ZLIB pthread dl)
+    target_include_directories(slippersteve2_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(slippersteve2_tests PRIVATE ZLIB::ZLIB pthread dl)
 endif()
 
-if(SLIPPERSTEVE_BUILD_CLIENT)
+if(SLIPPERSTEVE2_BUILD_CLIENT)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
     pkg_check_modules(WAYLAND_EGL REQUIRED IMPORTED_TARGET wayland-egl)
@@ -97,9 +97,10 @@ if(SLIPPERSTEVE_BUILD_CLIENT)
     add_wayland_protocol("viewporter" "stable/viewporter/viewporter.xml")
     add_local_wayland_protocol("wlr-output-management-unstable-v1" "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-output-management-unstable-v1.xml")
 
-    add_executable(slippersteve
+    add_executable(slippersteve2
         src/main.cpp
         src/platform/wayland_window.cpp
+        src/render/capture.cpp
         src/render/gl_loader.cpp
         src/render/greedy_mesher.cpp
         src/render/world_renderer.cpp
@@ -123,11 +124,11 @@ if(SLIPPERSTEVE_BUILD_CLIENT)
         src/bench/arena_scene.cpp
         ${PROTO_SRCS}
     )
-    target_include_directories(slippersteve PRIVATE
+    target_include_directories(slippersteve2 PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${PROTO_DIR}
     )
-    target_link_libraries(slippersteve PRIVATE
+    target_link_libraries(slippersteve2 PRIVATE
         PkgConfig::WAYLAND_CLIENT
         PkgConfig::WAYLAND_EGL
         PkgConfig::XKBCOMMON
@@ -136,5 +137,5 @@ if(SLIPPERSTEVE_BUILD_CLIENT)
         dl
         pthread
     )
-    target_link_options(slippersteve PRIVATE -Wl,--as-needed)
+    target_link_options(slippersteve2 PRIVATE -Wl,--as-needed)
 endif()

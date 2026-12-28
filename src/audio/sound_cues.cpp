@@ -154,7 +154,7 @@ void SoundCueEngine::worker_loop() {
     const PaSampleSpec spec{3, kSampleRate, 1};
     const PaBufferAttr attr{4096u, 1764u, ~0u, 441u, ~0u};
     int err = 0;
-    void* pa = fn_new(nullptr, "SlipperSteve", 1, nullptr, "PvP Cues", &spec, nullptr, &attr, &err);
+    void* pa = fn_new(nullptr, "SlipperSteve2", 1, nullptr, "Audio", &spec, nullptr, &attr, &err);
     if (!pa) {
         dlclose(lib);
         ready_.store(false, std::memory_order_release);

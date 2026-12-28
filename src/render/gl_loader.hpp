@@ -26,6 +26,10 @@ namespace ss::gl {
     X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) \
     X(PFNGLUNIFORMMATRIX4FVPROC, glUniformMatrix4fv) \
     X(PFNGLUNIFORM2FPROC, glUniform2f) \
+    X(PFNGLUNIFORM1IPROC, glUniform1i) \
+    X(PFNGLUNIFORM1FPROC, glUniform1f) \
+    X(PFNGLUNIFORM3FPROC, glUniform3f) \
+    X(PFNGLUNIFORM4FPROC, glUniform4f) \
     X(PFNGLCREATEVERTEXARRAYSPROC, glCreateVertexArrays) \
     X(PFNGLBINDVERTEXARRAYPROC, glBindVertexArray) \
     X(PFNGLDELETEVERTEXARRAYSPROC, glDeleteVertexArrays) \
@@ -53,15 +57,27 @@ namespace ss::gl {
     X(PFNGLCREATETEXTURESPROC, glCreateTextures) \
     X(PFNGLTEXTURESTORAGE2DPROC, glTextureStorage2D) \
     X(PFNGLTEXTURESUBIMAGE2DPROC, glTextureSubImage2D) \
+    X(PFNGLTEXTURESTORAGE3DPROC, glTextureStorage3D) \
+    X(PFNGLTEXTURESUBIMAGE3DPROC, glTextureSubImage3D) \
+    X(PFNGLCOMPRESSEDTEXTURESUBIMAGE3DPROC, glCompressedTextureSubImage3D) \
+    X(PFNGLGETCOMPRESSEDTEXTUREIMAGEPROC, glGetCompressedTextureImage) \
+    X(PFNGLGETTEXTURELEVELPARAMETERIVPROC, glGetTextureLevelParameteriv) \
+    X(PFNGLGENERATETEXTUREMIPMAPPROC, glGenerateTextureMipmap) \
     X(PFNGLTEXTUREPARAMETERIPROC, glTextureParameteri) \
+    X(PFNGLTEXTUREPARAMETERFPROC, glTextureParameterf) \
     X(PFNGLBINDTEXTUREUNITPROC, glBindTextureUnit) \
     X(PFNGLDELETETEXTURESPROC, glDeleteTextures) \
     X(PFNGLPIXELSTOREIPROC, glPixelStorei) \
     X(PFNGLBLENDFUNCPROC, glBlendFunc) \
+    X(PFNGLBLENDFUNCSEPARATEPROC, glBlendFuncSeparate) \
+    X(PFNGLCOLORMASKPROC, glColorMask) \
     X(PFNGLVIEWPORTPROC, glViewport) \
     X(PFNGLCLEARCOLORPROC, glClearColor) \
     X(PFNGLCLEARDEPTHPROC, glClearDepth) \
     X(PFNGLCLEARPROC, glClear) \
+    X(PFNGLCLEARBUFFERFVPROC, glClearBufferfv) \
+    X(PFNGLREADPIXELSPROC, glReadPixels) \
+    X(PFNGLFINISHPROC, glFinish) \
     X(PFNGLENABLEPROC, glEnable) \
     X(PFNGLDISABLEPROC, glDisable) \
     X(PFNGLCULLFACEPROC, glCullFace) \
@@ -89,7 +105,12 @@ namespace ss::gl {
     X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer) \
     X(PFNGLBLITNAMEDFRAMEBUFFERPROC, glBlitNamedFramebuffer) \
     X(PFNGLINVALIDATENAMEDFRAMEBUFFERDATAPROC, glInvalidateNamedFramebufferData) \
+    X(PFNGLDRAWBUFFERSPROC, glDrawBuffers) \
+    X(PFNGLNAMEDFRAMEBUFFERDRAWBUFFERSPROC, glNamedFramebufferDrawBuffers) \
     X(PFNGLGETSTRINGPROC, glGetString) \
+    X(PFNGLGETSTRINGIPROC, glGetStringi) \
+    X(PFNGLGETINTEGERVPROC, glGetIntegerv) \
+    X(PFNGLGETFLOATVPROC, glGetFloatv) \
     X(PFNGLGETERRORPROC, glGetError)
 
 #define SS_GL_DECL(Type, Name) extern Type Name;

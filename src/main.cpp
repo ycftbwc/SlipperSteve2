@@ -7,6 +7,7 @@
 #include "game/server_list.hpp"
 #include "game/session.hpp"
 #include "platform/wayland_window.hpp"
+#include "render/capture.hpp"
 #include "render/entity_renderer.hpp"
 #include "render/frustum.hpp"
 #include "render/gl_loader.hpp"
@@ -346,6 +347,32 @@ int main(int argc, char** argv) {
     const char* gl_renderer = reinterpret_cast<const char*>(ss::gl::glGetString(GL_RENDERER));
     const char* gl_version = reinterpret_cast<const char*>(ss::gl::glGetString(GL_VERSION));
 
+    auto log_gl_caps = [&]() {
+        GLint max_tex = 0, max_layers = 0, max_units = 0, num_exts = 0;
+        GLfloat max_aniso = 0.0f;
+        ss::gl::glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
+        ss::gl::glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &max_layers);
+        ss::gl::glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &max_units);
+        ss::gl::glGetIntegerv(GL_NUM_EXTENSIONS, &num_exts);
+        ss::gl::glGetFloatv(0x84FF /* GL_MAX_TEXTURE_MAX_ANISOTROPY */, &max_aniso);
+        bool has_bc7 = false, has_s3tc = false, has_rgtc = false, has_aniso = false;
+        for (GLint i = 0; i < num_exts; ++i) {
+            const char* ex = reinterpret_cast<const char*>(ss::gl::glGetStringi(GL_EXTENSIONS, static_cast<GLuint>(i)));
+            if (!ex) continue;
+            if (std::strcmp(ex, "GL_ARB_texture_compression_bptc") == 0) has_bc7 = true;
+            if (std::strcmp(ex, "GL_EXT_texture_compression_s3tc") == 0) has_s3tc = true;
+            if (std::strcmp(ex, "GL_ARB_texture_compression_rgtc") == 0) has_rgtc = true;
+            if (std::strcmp(ex, "GL_ARB_texture_filter_anisotropic") == 0 ||
+                std::strcmp(ex, "GL_EXT_texture_filter_anisotropic") == 0) has_aniso = true;
+        }
+        std::printf("[GL caps] max_tex=%d max_layers=%d units=%d aniso=%.1f(%d) BC7=%d S3TC=%d RGTC=%d\n",
+                    max_tex, max_layers, max_units, max_aniso, has_aniso ? 1 : 0,
+                    has_bc7 ? 1 : 0, has_s3tc ? 1 : 0, has_rgtc ? 1 : 0);
+    };
+    if (cfg.log_gl_caps || !cfg.json_output) {
+        log_gl_caps();
+    }
+
     auto build_view_proj = [&](const ss::Vec3& eye, float yaw_deg, float pitch_deg) -> ss::Mat4 {
         const float aspect = static_cast<float>(window.width()) /
                              static_cast<float>(std::max(1u, window.height()));
@@ -415,7 +442,11 @@ int main(int argc, char** argv) {
     ss::Vec3 eye{0.0f, 70.0f, -28.0f};
     float yaw_deg = 0.0f;
     float pitch_deg = 10.0f;
-    if (offline_bench) {
+    if (cfg.has_camera) {
+        eye = {cfg.cam_x, cfg.cam_y, cfg.cam_z};
+        yaw_deg = cfg.cam_yaw;
+        pitch_deg = cfg.cam_pitch;
+    } else if (offline_bench || cfg.orbit) {
         eval_bench_camera(0.0, eye, yaw_deg, pitch_deg);
     }
 
@@ -425,7 +456,7 @@ int main(int argc, char** argv) {
 
     if (!cfg.json_output) {
         std::printf(
-            "SlipperSteve M7 | user=%s | %ux%u (scale=%.2f) | fullscreen=%d vsync=%d tearing=%d (active=%d) occ=%d | servers_dat=%zu audio=%d\n"
+            "SlipperSteve2 | user=%s | %ux%u (scale=%.2f) | fullscreen=%d vsync=%d tearing=%d (active=%d) occ=%d | servers_dat=%zu audio=%d\n"
             "GL: %s | %s | %s\n",
             cfg.username.c_str(), window.width(), window.height(), cfg.render_scale,
             cfg.fullscreen ? 1 : 0, cfg.vsync ? 1 : 0, cfg.tearing ? 1 : 0,
@@ -489,9 +520,27 @@ int main(int argc, char** argv) {
     uint64_t cached_tab_ver = 0;
     int exit_code = 0;
 
+    const bool capture_mode = !cfg.screenshot_path.empty() || !cfg.record_path.empty();
     const bool allow_dynamic_fps =
-        cfg.dynamic_fps && !cfg.benchmark && cfg.auto_quit_seconds <= 0.0 &&
+        cfg.dynamic_fps && !cfg.benchmark && !capture_mode && cfg.auto_quit_seconds <= 0.0 &&
         cfg.auto_walk_seconds <= 0.0 && !cfg.auto_menu_test && !cfg.auto_combat_test;
+
+    uint32_t frame_counter = 0;
+    bool screenshot_saved = false;
+    ss::ClipRecorder recorder;
+    std::vector<uint8_t> capture_buf;
+    const uint32_t max_record_frames = !cfg.record_path.empty()
+        ? std::max(1u, static_cast<uint32_t>(std::llround(cfg.record_seconds * static_cast<double>(cfg.record_fps))))
+        : 0u;
+    if (!cfg.record_path.empty()) {
+        if (!recorder.start(cfg.record_path, window.width(), window.height(), cfg.record_fps)) {
+            std::fprintf(stderr, "[capture] Failed to start ffmpeg recorder for %s\n", cfg.record_path.c_str());
+            exit_code = 1;
+        } else {
+            std::printf("[capture] Recording %u frames (%ux%u @ %u fps) -> %s\n",
+                        max_record_frames, window.width(), window.height(), cfg.record_fps, cfg.record_path.c_str());
+        }
+    }
 
     bool toggle_sprint = cfg.always_sprint;
     bool scoreboard_visible = cfg.show_scoreboard;
@@ -543,12 +592,19 @@ int main(int argc, char** argv) {
             break;
         }
 
-        if (offline_bench) {
+        if (cfg.has_camera) {
+            eye = {cfg.cam_x, cfg.cam_y, cfg.cam_z};
+            yaw_deg = cfg.cam_yaw;
+            pitch_deg = cfg.cam_pitch;
+        } else if (offline_bench || cfg.orbit) {
             const uint64_t since_start = t_frame_start - t_loop_start;
-            if (since_start >= warmup_ns + bench_ns) {
+            if (offline_bench && !capture_mode && since_start >= warmup_ns + bench_ns) {
                 break;
             }
-            eval_bench_camera(static_cast<double>(since_start) * 1e-9, eye, yaw_deg, pitch_deg);
+            const double t_cam = recorder.is_active()
+                ? (static_cast<double>(recorder.frames_written()) / static_cast<double>(std::max(1u, cfg.record_fps)))
+                : (static_cast<double>(since_start) * 1e-9);
+            eval_bench_camera(t_cam, eye, yaw_deg, pitch_deg);
         } else {
             window.consume_key_events(key_events);
             window.consume_mouse_events(mouse_events);
@@ -1027,7 +1083,7 @@ int main(int argc, char** argv) {
                 renderer.invalidate_gl_state();
             }
         }
-        const bool draw_hud = (!offline_bench || cfg.show_hud_in_bench || online_mode || switcher_open);
+        const bool draw_hud = ((!offline_bench && !capture_mode) || cfg.show_hud_in_bench || online_mode || switcher_open);
         const bool hud_2d_state = renderer.end_world_pass(rm, world_pass_t0, draw_hud);
 
         ss::RaycastResult hover_hit{};
@@ -1579,6 +1635,39 @@ int main(int argc, char** argv) {
         }
         renderer.mark_frame_complete();
 
+        ++frame_counter;
+        const bool need_screenshot = !cfg.screenshot_path.empty() && !screenshot_saved &&
+                                     frame_counter >= cfg.screenshot_frame;
+        const bool need_record_frame = recorder.is_active() && recorder.frames_written() < max_record_frames;
+        if (need_screenshot || need_record_frame) {
+            const uint32_t cw = window.width();
+            const uint32_t ch = window.height();
+            const size_t bytes = static_cast<size_t>(cw) * static_cast<size_t>(ch) * 4u;
+            capture_buf.resize(bytes);
+            ss::gl::glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+            ss::gl::glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            ss::gl::glFinish();
+            ss::gl::glReadPixels(0, 0, static_cast<GLsizei>(cw), static_cast<GLsizei>(ch),
+                                 GL_RGBA, GL_UNSIGNED_BYTE, capture_buf.data());
+            if (need_screenshot) {
+                if (ss::write_png_rgba(cfg.screenshot_path, cw, ch, capture_buf.data())) {
+                    std::printf("[capture] Saved screenshot %ux%u -> %s\n", cw, ch, cfg.screenshot_path.c_str());
+                } else {
+                    std::fprintf(stderr, "[capture] Failed to save screenshot -> %s\n", cfg.screenshot_path.c_str());
+                    exit_code = 1;
+                }
+                screenshot_saved = true;
+            }
+            if (need_record_frame) {
+                recorder.write_frame_rgba(capture_buf.data(), bytes);
+                if (recorder.frames_written() >= max_record_frames) {
+                    recorder.stop();
+                    std::printf("[capture] Finished clip -> %s (%u frames)\n",
+                                cfg.record_path.c_str(), max_record_frames);
+                }
+            }
+        }
+
         if (online_mode && session.has_incoming()) {
             session.drain_rx_only(ss::now_ns(), cfg);
         }
@@ -1587,6 +1676,13 @@ int main(int argc, char** argv) {
         const uint64_t input_to_submit_ns = (t_before_swap > t_input_now) ? (t_before_swap - t_input_now) : 0ULL;
         window.swap_buffers();
         const uint64_t t_frame_end = ss::now_ns();
+        if (capture_mode && !cfg.benchmark && cfg.auto_quit_seconds <= 0.0) {
+            const bool shot_done = cfg.screenshot_path.empty() || screenshot_saved;
+            const bool rec_done = cfg.record_path.empty() || !recorder.is_active();
+            if (shot_done && rec_done) {
+                break;
+            }
+        }
         if (online_mode && session.has_incoming()) {
             session.drain_rx_only(t_frame_end, cfg);
         }

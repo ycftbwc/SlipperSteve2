@@ -22,12 +22,12 @@ jobs:
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Debug \
-            -DSLIPPERSTEVE_BUILD_CLIENT=OFF \
-            -DSLIPPERSTEVE_BUILD_TESTS=ON \
+            -DSLIPPERSTEVE2_BUILD_CLIENT=OFF \
+            -DSLIPPERSTEVE2_BUILD_TESTS=ON \
             -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
           cmake --build build-test
-          ./build-test/slippersteve_tests
+          ./build-test/slippersteve2_tests
 
   build-release:
     runs-on: ubuntu-24.04
@@ -52,28 +52,28 @@ jobs:
             -DCMAKE_CXX_FLAGS_RELEASE="-O3 -march=goldmont-plus -mtune=goldmont-plus -flto=full -fno-plt -fomit-frame-pointer -fno-math-errno -fno-trapping-math -ffunction-sections -fdata-sections -DNDEBUG" \
             -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld -flto=full -Wl,--gc-sections -Wl,--icf=safe -Wl,--as-needed -Wl,--strip-all"
           cmake --build build
-          ./build/slippersteve_tests
+          ./build/slippersteve2_tests
 
       - name: Verify runtime ABI and absence of AVX instructions
         run: |
           echo "=== Dynamic libraries ==="
-          ldd build/slippersteve
-          if ldd build/slippersteve | grep -qE "libX11|libGLX|libGL\.so"; then
+          ldd build/slippersteve2
+          if ldd build/slippersteve2 | grep -qE "libX11|libGLX|libGL\.so"; then
             echo "ERROR: Unexpected X11/GLX/libGL linkage!"
             exit 1
           fi
           echo "=== Checking for disallowed AVX/AVX2/AVX-512 instructions ==="
-          if objdump -d build/slippersteve | grep -E "ymm[0-9]|zmm[0-9]|\tv(mov|add|sub|mul|div|pxor|por|pand|fmadd|broadcast|perm)" | head -n 20 | grep -q .; then
+          if objdump -d build/slippersteve2 | grep -E "ymm[0-9]|zmm[0-9]|\tv(mov|add|sub|mul|div|pxor|por|pand|fmadd|broadcast|perm)" | head -n 20 | grep -q .; then
             echo "ERROR: Disallowed AVX instruction found for goldmont-plus!"
-            objdump -d build/slippersteve | grep -E "ymm[0-9]|zmm[0-9]|\tv(mov|add|sub|mul|div|pxor|por|pand|fmadd|broadcast|perm)" | head -n 20
+            objdump -d build/slippersteve2 | grep -E "ymm[0-9]|zmm[0-9]|\tv(mov|add|sub|mul|div|pxor|por|pand|fmadd|broadcast|perm)" | head -n 20
             exit 1
           fi
           echo "OK: zero AVX instructions and clean Wayland/EGL SONAMEs."
-          ls -lh build/slippersteve
+          ls -lh build/slippersteve2
 
       - name: Upload built binary
         uses: actions/upload-artifact@v4
         with:
-          name: slippersteve-linux-goldmont-plus
-          path: build/slippersteve
+          name: slippersteve2-linux-goldmont-plus
+          path: build/slippersteve2
           if-no-files-found: error

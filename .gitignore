@@ -1,6 +1,17 @@
 bin/
 build/
+build-test/
 .cache/
 *.profraw
 *.profdata
 .keenable/
+data/*.sqlite*
+data/*.log
+assets/packs/
+captures/
+*.ss2pack
+*.png
+*.mp4
+*.zip
+__pycache__/
+*.pyc

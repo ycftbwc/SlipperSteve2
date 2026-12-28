@@ -22,7 +22,7 @@ inline std::string cache_dir_path() {
     } else {
         base = "/tmp";
     }
-    std::string dir = base + "/slippersteve";
+    std::string dir = base + "/slippersteve2";
     mkdir(dir.c_str(), 0755);
     return dir;
 }

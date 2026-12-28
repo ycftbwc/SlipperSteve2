@@ -15,8 +15,8 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-REPO = "ycftbwc/SlipperSteve"
-ARTIFACT_NAME = "slippersteve-linux-goldmont-plus"
+REPO = "ycftbwc/SlipperSteve2"
+ARTIFACT_NAME = "slippersteve2-linux-goldmont-plus"
 
 
 class StripAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -58,7 +58,7 @@ def gh_request(url: str, token: str, accept: str = "application/vnd.github+json"
         headers={
             "Authorization": f"Bearer {token}",
             "Accept": accept,
-            "User-Agent": "SlipperSteve-ci-fetch",
+            "User-Agent": "SlipperSteve2-ci-fetch",
             "X-GitHub-Api-Version": "2022-11-28",
         },
     )
@@ -73,7 +73,7 @@ def gh_json(url: str, token: str) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--sha", default="")
-    parser.add_argument("--out", default="bin/slippersteve")
+    parser.add_argument("--out", default="bin/slippersteve2")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args()
 
@@ -147,7 +147,7 @@ def main() -> int:
     extracted = False
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
         for info in zf.infolist():
-            if os.path.basename(info.filename) == "slippersteve":
+            if os.path.basename(info.filename) == "slippersteve2":
                 data = zf.read(info.filename)
                 tmp_path = args.out + ".tmp"
                 with open(tmp_path, "wb") as f:
@@ -160,7 +160,7 @@ def main() -> int:
                 break
 
     if not extracted:
-        print("ERROR: 'slippersteve' binary not found inside artifact zip", file=sys.stderr)
+        print("ERROR: 'slippersteve2' binary not found inside artifact zip", file=sys.stderr)
         return 1
     return 0
 
