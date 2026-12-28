@@ -173,8 +173,9 @@ def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False
         set_w(1, 63, -17, 60, 7); set_w(1, 64, -17, 141, 7)
         set_w(2, 64, -17, 38, 0)
         set_w(3, 64, -17, 37, 0)
-        # Torch on ground
+        # Floor torch + wall-mounted torch on oak plank door frame
         set_w(0, 64, -18, 50, 5)
+        set_w(-2, 65, -16, 50, 4)
         # Stairs (straight + corner), slab, fences, gate, wall, glass panes
         set_w(-4, 64, -14, 53, 2); set_w(-3, 64, -14, 53, 2); set_w(-3, 64, -15, 53, 0)
         set_w(-2, 64, -14, 67, 2)

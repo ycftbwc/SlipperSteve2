@@ -1608,25 +1608,26 @@ void emit_tilted_box(std::vector<TexturedQuad>& dst,
                      float bx, float by, float bz, float tilt_x, float tilt_z,
                      float hw, float height, uint16_t layer, uint16_t flags,
                      uint32_t sky_blk, uint32_t ao_tint) {
-    // 4 upright side quads leaning along (tilt_x, tilt_z) from base to tip
+    // 4 upright side quads + glowing top cap using exact vanilla torch.png UV crop (7/16..9/16 x 6/16..16/16)
     const float x0 = bx - hw, x1 = bx + hw, z0 = bz - hw, z1 = bz + hw;
     const float tx0 = x0 + tilt_x, tx1 = x1 + tilt_x, tz0 = z0 + tilt_z, tz1 = z1 + tilt_z;
     const float yt = by + height;
-    auto push_q = [&](float ax, float ay, float az, float ux, float uy, float uz, float vx, float vy, float vz, uint32_t face) {
+    auto push_q = [&](float ax, float ay, float az, float ux, float uy, float uz, float vx, float vy, float vz,
+                      uint32_t face, float u0, float v0, float du, float dv) {
         TexturedQuad q{};
         q.p0[0] = ax; q.p0[1] = ay; q.p0[2] = az;
         q.du[0] = ux; q.du[1] = uy; q.du[2] = uz;
         q.dv[0] = vx; q.dv[1] = vy; q.dv[2] = vz;
         q.layer_flags = pack_layer_flags(layer, flags, face, false, false, false);
         q.sky_blk = sky_blk; q.ao_tint = ao_tint;
-        q.uv0[0] = 0.0f; q.uv0[1] = 0.0f; q.uv_size[0] = 1.0f; q.uv_size[1] = 1.0f;
+        q.uv0[0] = u0; q.uv0[1] = v0; q.uv_size[0] = du; q.uv_size[1] = dv;
         dst.push_back(q);
     };
-    push_q(tx0, yt, tz1, tx1 - tx0, 0, tz1 - tz1, x0 - tx0, by - yt, z1 - tz1, FACE_POS_Z);
-    push_q(tx1, yt, tz0, tx0 - tx1, 0, tz0 - tz0, x1 - tx1, by - yt, z0 - tz0, FACE_NEG_Z);
-    push_q(tx1, yt, tz1, 0, 0, tz0 - tz1, x1 - tx1, by - yt, z1 - tz1, FACE_POS_X);
-    push_q(tx0, yt, tz0, 0, 0, tz1 - tz0, x0 - tx0, by - yt, z0 - tz0, FACE_NEG_X);
-    push_q(tx0, yt, tz0, tx1 - tx0, 0, 0, 0, 0, tz1 - tz0, FACE_POS_Y);
+    push_q(tx0, yt, tz1, tx1 - tx0, 0, 0, x0 - tx0, by - yt, z1 - tz1, FACE_POS_Z, 0.4375f, 0.375f, 0.125f, 0.625f);
+    push_q(tx1, yt, tz0, tx0 - tx1, 0, 0, x1 - tx1, by - yt, z0 - tz0, FACE_NEG_Z, 0.4375f, 0.375f, 0.125f, 0.625f);
+    push_q(tx1, yt, tz1, 0, 0, tz0 - tz1, x1 - tx1, by - yt, z1 - tz1, FACE_POS_X, 0.4375f, 0.375f, 0.125f, 0.625f);
+    push_q(tx0, yt, tz0, 0, 0, tz1 - tz0, x0 - tx0, by - yt, z0 - tz0, FACE_NEG_X, 0.4375f, 0.375f, 0.125f, 0.625f);
+    push_q(tx0, yt, tz0, tx1 - tx0, 0, 0, 0, 0, tz1 - tz0, FACE_POS_Y, 0.4375f, 0.375f, 0.125f, 0.125f);
 }
 
 }  // namespace
@@ -2078,13 +2079,16 @@ void build_textured_section_mesh(
                         break;
                     }
                     case SHAPE_TORCH: {
-                        // Tilted wall-mounted torches (MOD-05): meta 1..4 mount on adjacent wall
-                        const uint32_t tlp = uniform_light_pack(15, 15);
-                        if (meta == 1)      emit_tilted_box(out.cutout, fx + 0.14f, fy + 0.22f, fz + 0.5f, 0.22f, 0.0f, 0.0625f, 0.56f, base_layer, fl | TEX_FLAG_EMISSIVE, tlp, at);
-                        else if (meta == 2) emit_tilted_box(out.cutout, fx + 0.86f, fy + 0.22f, fz + 0.5f, -0.22f, 0.0f, 0.0625f, 0.56f, base_layer, fl | TEX_FLAG_EMISSIVE, tlp, at);
-                        else if (meta == 3) emit_tilted_box(out.cutout, fx + 0.5f, fy + 0.22f, fz + 0.14f, 0.0f, 0.22f, 0.0625f, 0.56f, base_layer, fl | TEX_FLAG_EMISSIVE, tlp, at);
-                        else if (meta == 4) emit_tilted_box(out.cutout, fx + 0.5f, fy + 0.22f, fz + 0.86f, 0.0f, -0.22f, 0.0625f, 0.56f, base_layer, fl | TEX_FLAG_EMISSIVE, tlp, at);
-                        else                emit_full_box(out, kind, st, fx + 0.4375f, fy, fz + 0.4375f, fx + 0.5625f, fy + 0.625f, fz + 0.5625f, pal, tlp, at, false);
+                        // Floor & tilted wall-mounted torches (MOD-05) with exact vanilla 7/16..9/16 x 6/16..16/16 UV crop
+                        const int bid = st >> 4;
+                        const bool lit = (bid != 75);
+                        const uint32_t tlp = lit ? uniform_light_pack(15, 15) : lp;
+                        const uint16_t tfl = static_cast<uint16_t>(lit ? (fl | TEX_FLAG_EMISSIVE) : (fl & ~TEX_FLAG_EMISSIVE));
+                        if (meta == 1)      emit_tilted_box(out.cutout, fx + 0.08f, fy + 0.20f, fz + 0.5f, 0.20f, 0.0f, 0.0625f, 0.625f, base_layer, tfl, tlp, at);
+                        else if (meta == 2) emit_tilted_box(out.cutout, fx + 0.92f, fy + 0.20f, fz + 0.5f, -0.20f, 0.0f, 0.0625f, 0.625f, base_layer, tfl, tlp, at);
+                        else if (meta == 3) emit_tilted_box(out.cutout, fx + 0.5f, fy + 0.20f, fz + 0.08f, 0.0f, 0.20f, 0.0625f, 0.625f, base_layer, tfl, tlp, at);
+                        else if (meta == 4) emit_tilted_box(out.cutout, fx + 0.5f, fy + 0.20f, fz + 0.92f, 0.0f, -0.20f, 0.0625f, 0.625f, base_layer, tfl, tlp, at);
+                        else                emit_tilted_box(out.cutout, fx + 0.5f, fy, fz + 0.5f, 0.0f, 0.0f, 0.0625f, 0.625f, base_layer, tfl, tlp, at);
                         break;
                     }
                     case SHAPE_FENCE: {
