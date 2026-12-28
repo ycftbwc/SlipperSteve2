@@ -55,3 +55,39 @@ All 3 tests loaded `faithful_64_skins.bin` (`128x128x12`) cleanly in online mode
 ## Phase 1 Summary (Archived — `d2b6c2e`)
 - Forked repo, silent headless EGL harness, 5 Modrinth packs compiled (8 `.ss2pack` bundles), full `171,515`-project Modrinth scan + `gpt-6-luna` audit.
 - Phase 1 trajectory (`1024x768`): `17.9 FPS` (`e929a2d`) -> `43.9 FPS` (`c8b9298`) -> `52.6 FPS` (`9b0d1b3`) -> `67.5–115.7 FPS @ 128x` / `72.6 FPS @ 256x/512x` (`d2b6c2e`).
+
+## Phase 3 Complete — OptiFine / Fabulously Optimized Parity, Shadows, Water, Particles, Capes (`b9025e6` → `ee2a79c` → `6c84746`)
+- **Latest CI binary:** `6c84746` (`CI run 52317881602` green, `961,912 B`, `AVX_COUNT=0`, zero X11/GLX/GL.so linkage).
+- **Major features:**
+  - Dual-buffer D16 texel-snapped PCF sun shadows (`512` balanced L3-fit / `1024` high, `kHalf=32`, zero blit without entities, entities stamped before world pass).
+  - Zero-blit vertex-interpolated 4-corner Beer-Lambert water depth absorption + shoreline/plunge foam + unified single-tap `uWaveTex` waterfall cascade.
+  - Single-draw `ParticleRenderer` (2,048 pool: overcast rain streaks/splashes & snow culled indoors, waterfall mist, chimney smoke, embers, drifting leaves, dusk fireflies, combat hit/crit bursts).
+  - 16-layer `SS2S v1` atlas with billowing 3D capes, emissive hostile eyes & blink, hurt recoil lean, steel iron armor contrast, 4 branchless `invR2` dynamic lights, and first-person 3D hand.
+  - Full OptiFine & Fabulously Optimized parity hotkeys & UI: `C` zoom + scroll, `O`/`F9` live 12-row Graphics & Shader Menu, `F1` hide HUD, `F2` screenshot, `F3` BetterF3, `--fps-hud` compact FPS pill, `F8` cinematic camera, `T` time, `R` weather, `V` 24-entity combat toggle, `chat-heads`, dynamic crosshair, `ModelFix`, `Better Snow`, CTM borderless glass, cave reverb, and surface-tagged footsteps.
+  - Critic visual fixes: clean cottage porch (no bulky glowstone blocks), continuous vertical waterfall into organic plunge pool, clean stone/andesite mountain peaks, unobstructed cave rails/lava/3D ladder framing, balanced daylight `skyAmb` & exposure, moody overcast storm sky & clearly readable rain streaks.
+- **`INTEL_DEBUG=fs` (`0:0 spills:fills`, `0 loops` everywhere):**
+  - `tworld_op_v9`: `353 inst / 4274 cyc / 5 sends` (SIMD16, down from `576 inst / 5972 cyc`)
+  - `tworld_op_fx_v9`: `483 inst / 5194 cyc / 5 sends` (SIMD16, wetness/underwater/dyn lights)
+  - `tworld_cu_v7`: `172 inst / 1930 cyc / 2 sends` (SIMD32 `299 inst / 3334 cyc`)
+  - `tworld_tr_v9`: `328 inst / 3270 cyc / 3 sends` (SIMD16, down from `4006 cyc / 4 sends`)
+  - `tworld_sky_v8`: `448 inst / 4376 cyc / 3 sends` (SIMD32 `728 inst / 6251 cyc`)
+  - `tworld_resolve_fxaa_v4`: `121 inst / 1540 cyc / 6 sends` (SIMD32 `230 inst / 3036 cyc`)
+  - `entity_skinned_v5`: `201 inst / 2855 cyc / 3 sends` (SIMD32 `350 inst / 4306 cyc`)
+- **Benchmarks (`1024x768`, `--fxaa`, `--headless --no-audio`, `sh=512`, `110,359 quads`):**
+
+| Scene / Pack | Avg FPS | 1% Low | p50 ms | p99 ms | GPU ms | Avg GPU MHz | RSS MiB | Warm Launch ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `p3_overview` (`faithful_64`) | **130.3** | 42.9 | 6.97 | 17.05 | 7.95 | 412 | 74.6 | 1302 |
+| `p3_village` (spruce roof + shadows) | **85.0** | 72.7 | 12.95 | 13.75 | 11.77 | 335 | 72.0 | 1084 |
+| `p3_pbr_jg_256` (LabPBR 256x) | **78.2** | 72.6 | 12.72 | 13.76 | 12.77 | 216 | 73.0 | 1426 |
+| `p3_snow` (winter sky + flakes) | **76.8** | 71.6 | 12.96 | 13.93 | 12.98 | 234 | 72.8 | 1077 |
+| `p3_sunset` (strata + crepuscular) | **75.9** | 71.6 | 13.12 | 13.96 | 13.16 | 237 | 72.8 | 1070 |
+| `p3_night` (aurora + fireflies) | 73.8 | 69.4 | 13.50 | 14.36 | 13.56 | 233 | 72.7 | 1076 |
+| `p3_cave` (rails + lava + ores) | 72.7 | 20.7 | 12.99 | 30.57 | 13.89 | 248 | 72.8 | 1093 |
+| `p3_rain` (storm sky + puddles + streaks) | 71.7 | 66.8 | 13.85 | 14.94 | 13.97 | 251 | 72.7 | 1082 |
+| `p3_water` (depth + foam + cascade) | 69.3 | 60.3 | 14.28 | 15.45 | 14.45 | 211 | 72.7 | 1395 |
+| `p3_combat` (24 skinned + capes + shadows) | 68.2 | 63.9 | 14.62 | 15.60 | 14.33 | 254 | 73.8 | 1124 |
+
+- **Showcase clip:** `captures/phase3_showcase.mp4` (`h264`, `1024x768`, `30 fps`, `5.000s`, `6.5 MB`).
+- **Protocol 47 E2E (`640x480`, `--headless --no-audio`, `tools/mock_server_189.py`):** `--auto-walk 3` (`rc=0`, `setbacks=0`, `chunks=289`, `pos=(4.36,64.00,-9.39)`), `--auto-combat` (`rc=0`, `setbacks=0`, `swings=1 attacks=1`), `--auto-menu-test` (`rc=0`, `setbacks=0`, `open_win=1 clicks=1 respawns=2`).
+- **Catalog:** `IDEAS.md` tracks **150** verified Modrinth-backed ideas (**72 DONE**, **16 PARTIAL**, **54 PLANNED**, **6 OPTIONAL**, **2 DOCUMENTED**).
