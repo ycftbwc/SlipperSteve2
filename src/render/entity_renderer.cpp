@@ -575,7 +575,7 @@ void push_zombie(std::vector<EntityPartGPU>& out, const Entity& e,
               0, 16, 4, 12, 4, kLayerZombie, body_yaw, stride, 0.0f, 1, 1, 1, hurt, 0u);
     push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, 12.0f * kPx, 0.0f,
               0.0f, -6.0f * kPx, 0.0f, 4.0f * kPx, 12.0f * kPx, 4.0f * kPx,
-              16, 48, 4, 12, 4, kLayerZombie, body_yaw, -stride, 0.0f, 1, 1, 1, hurt, 0u);
+              0, 16, 4, 12, 4, kLayerZombie, body_yaw, -stride, 0.0f, 1, 1, 1, hurt, kFlagMirrorX);
     push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 24.0f * kPx, 0.0f,
               0.0f, -6.0f * kPx, 0.0f, 8.0f * kPx, 12.0f * kPx, 4.0f * kPx,
               16, 16, 8, 12, 4, kLayerZombie, body_yaw, lean, 0.0f, 1, 1, 1, hurt, 0u);
@@ -597,7 +597,7 @@ void push_zombie(std::vector<EntityPartGPU>& out, const Entity& e,
               40, 16, 4, 12, 4, kLayerZombie, body_yaw, arm_pitch, 0.05f, 1, 1, 1, hurt, 0u);
     push_part(out, p.x, p.y, p.z, body_yaw, 6.0f * kPx, 22.0f * kPx, 0.0f,
               0.0f, -4.0f * kPx, 0.0f, 4.0f * kPx, 12.0f * kPx, 4.0f * kPx,
-              32, 48, 4, 12, 4, kLayerZombie, body_yaw, arm_pitch - 0.08f, -0.05f, 1, 1, 1, hurt, 0u);
+              40, 16, 4, 12, 4, kLayerZombie, body_yaw, arm_pitch - 0.08f, -0.05f, 1, 1, 1, hurt, kFlagMirrorX);
 }
 
 void push_skeleton(std::vector<EntityPartGPU>& out, const Entity& e,
@@ -1128,6 +1128,7 @@ void EntityRenderer::render_first_person_hand(
 
         const bool is_sword = (held_item_id == 267 || held_item_id == 268 || held_item_id == 272 || held_item_id == 276 || held_item_id == 283);
         const bool is_torch = (held_item_id == 50);
+        const bool is_compass = (held_item_id == 345);
         if (is_sword) {
             push_part(hand_staging_, arm_x - 0.08f, arm_y + 0.16f, arm_z - 0.16f, 0.0f, 0.0f, 0.0f, 0.0f,
                       0.0f, 0.0f, 0.0f, 0.055f, 0.18f, 0.055f,
@@ -1150,9 +1151,30 @@ void EntityRenderer::render_first_person_hand(
                       0.0f, 0.0f, 0.0f, 0.095f, 0.095f, 0.095f,
                       0, 0, 1, 1, 1, kLayerEmissive, 0.0f, -0.25f, 0.0f,
                       1.0f, 0.82f, 0.36f, 0.0f, kFlagSolidTint | kFlagEmissive);
+        } else if (is_compass) {
+            // Sleek metallic compass disc + light dial + red needle
+            const float cyaw = arm_yaw + 0.18f;
+            const float cpitch = -0.32f - sw_sq * 0.45f;
+            push_part(hand_staging_, arm_x - 0.09f, arm_y + 0.20f, arm_z - 0.18f, 0.0f, 0.0f, 0.0f, 0.0f,
+                      0.0f, 0.0f, 0.0f, 0.18f, 0.18f, 0.035f,
+                      0, 0, 1, 1, 1, kLayerWhite, cyaw, cpitch, 0.08f,
+                      0.38f, 0.40f, 0.44f, 0.0f, kFlagSolidTint);
+            push_part(hand_staging_, arm_x - 0.09f, arm_y + 0.20f, arm_z - 0.175f, 0.0f, 0.0f, 0.0f, 0.0f,
+                      0.0f, 0.0f, 0.0f, 0.13f, 0.13f, 0.042f,
+                      0, 0, 1, 1, 1, kLayerWhite, cyaw, cpitch, 0.08f,
+                      0.80f, 0.82f, 0.85f, 0.0f, kFlagSolidTint);
+            push_part(hand_staging_, arm_x - 0.09f, arm_y + 0.22f, arm_z - 0.170f, 0.0f, 0.0f, 0.0f, 0.0f,
+                      0.0f, 0.0f, 0.0f, 0.025f, 0.095f, 0.048f,
+                      0, 0, 1, 1, 1, kLayerWhite, cyaw, cpitch, 0.22f,
+                      0.90f, 0.16f, 0.14f, 0.0f, kFlagSolidTint);
+        } else if (held_item_id >= 256) {
+            push_part(hand_staging_, arm_x - 0.08f, arm_y + 0.20f, arm_z - 0.20f, 0.0f, 0.0f, 0.0f, 0.0f,
+                      0.0f, 0.0f, 0.0f, 0.18f, 0.18f, 0.038f,
+                      0, 0, 1, 1, 1, kLayerWhite, 0.35f, -0.30f - sw_sq * 0.45f, 0.08f,
+                      ir, ig, ib, 0.0f, kFlagSolidTint);
         } else {
             push_part(hand_staging_, arm_x - 0.08f, arm_y + 0.20f, arm_z - 0.22f, 0.0f, 0.0f, 0.0f, 0.0f,
-                      0.0f, 0.0f, 0.0f, 0.24f, 0.24f, 0.24f,
+                      0.0f, 0.0f, 0.0f, 0.20f, 0.20f, 0.20f,
                       0, 0, 1, 1, 1, kLayerWhite, 0.55f, -0.35f, 0.1f,
                       ir, ig, ib, 0.0f, kFlagSolidTint);
         }

@@ -177,7 +177,7 @@ def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False
         set_w(0, 64, -18, 50, 5)
         set_w(-2, 65, -16, 50, 4)
         # Stairs (straight + corner), slab, fences, gate, wall, glass panes
-        set_w(-4, 64, -14, 53, 2); set_w(-3, 64, -14, 53, 2); set_w(-3, 64, -15, 53, 0)
+        set_w(-4, 64, -16, 53, 2); set_w(-3, 64, -16, 53, 2); set_w(-3, 64, -15, 53, 0)
         set_w(-2, 64, -14, 67, 2)
         set_w(-1, 64, -14, 44, 0)
         set_w(0, 64, -14, 85, 0); set_w(1, 64, -14, 107, 0); set_w(2, 64, -14, 85, 0)
@@ -187,9 +187,9 @@ def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False
         set_w(-2, 64, -15, 5, 0); set_w(-2, 65, -15, 5, 0)
         set_w(-1, 64, -15, 64, 3); set_w(-1, 65, -15, 64, 8)
         set_w(0, 64, -15, 5, 0); set_w(0, 65, -15, 5, 0)
-        # Chest, bed, anvil, cactus
+        # Chest, bed (moved clearly in view), cactus
         set_w(1, 64, -15, 54, 0)
-        set_w(2, 64, -15, 26, 0)
+        set_w(2, 64, -16, 26, 0)
         set_w(3, 63, -15, 12, 0); set_w(3, 64, -15, 81, 0); set_w(3, 65, -15, 81, 0)
         # Stone pillar with ladder (north face) and vine (west face)
         for wy in range(64, 67):
@@ -354,8 +354,8 @@ class ClientSession:
                 bx, by, bz = int(round(-6.0 * 32)), int(round(64.0 * 32)), int(round(-19.5 * 32))
                 zx, zy, zz = int(round(6.0 * 32)), int(round(64.0 * 32)), int(round(-19.5 * 32))
             else:
-                bx, by, bz = int(round(0.5 * 32)), int(round(66.0 * 32)), int(round(-22.2 * 32))
-                zx, zy, zz = int(round(4.0 * 32)), int(round(66.0 * 32)), int(round(-20.0 * 32))
+                bx, by, bz = int(round(0.5 * 32)), int(round(64.0 * 32)), int(round(-22.2 * 32))
+                zx, zy, zz = int(round(4.0 * 32)), int(round(64.0 * 32)), int(round(-20.0 * 32))
             self.send_packet(0x0C, pack_varint(200) + bot_uuid + struct.pack(">iiibb", bx, by, bz, -128, 0) + struct.pack(">h", 276) + b"\x7f")
             self.send_packet(0x04, pack_varint(200) + struct.pack(">h", 3) + pack_slot(311, 1, 0))
             self.send_packet(0x0F, pack_varint(201) + struct.pack(">Biiibbbhhh", 54, zx, zy, zz, 0, 0, 0, 0, 0, 0) + b"\x7f")

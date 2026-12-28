@@ -2009,8 +2009,9 @@ void build_textured_section_mesh(
                         const float cz0 = fz + pad + jz, cz1 = fz + (1.0f - pad) + jz;
                         const float y_top = (is_stacked) ? (fy + 1.0f) : (fy + 0.92f);
                         const uint32_t lf = pack_layer_flags(cross_layer, cross_fl, FACE_POS_Z, false, true, false);
-                        // World-placed SHAPE_CROSS blocks go to out.cutout so tall grass, flowers, sugar cane & crops never pop out at 44m.
-                        auto& dst = out.cutout;
+                        // Route small ground clutter to distance-culled out.flora; keep sugar cane, double plants & crops in out.cutout
+                        const bool is_small_flora = (bid == 31 || bid == 32 || bid == 37 || bid == 38 || bid == 39 || bid == 40);
+                        auto& dst = is_small_flora ? out.flora : out.cutout;
                         TexturedQuad q1{};
                         q1.p0[0] = cx0; q1.p0[1] = y_top; q1.p0[2] = cz0;
                         q1.du[0] = cx1 - cx0; q1.du[1] = 0; q1.du[2] = cz1 - cz0;
