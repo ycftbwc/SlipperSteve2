@@ -206,12 +206,14 @@ private:
 
     bool streaming_ = false;
     uint32_t op_prog_ = 0;
+    uint32_t op_fx_prog_ = 0;
     uint32_t cu_prog_ = 0;
     uint32_t tr_prog_ = 0;
     uint32_t sky_prog_ = 0;
     uint32_t shadow_op_prog_ = 0;
     uint32_t shadow_cu_prog_ = 0;
     uint32_t resolve_fxaa_prog_ = 0;
+    uint32_t resolve_fxaa_mood_prog_ = 0;
     uint32_t resolve_fast_prog_ = 0;
     uint32_t dummy_vao_ = 0;
     uint32_t quad_vao_ = 0;
@@ -273,12 +275,14 @@ private:
         int32_t depth_params = -1, chunk_fade = -1;
         int32_t dyn_count = -1, dyn_pos_r = -1, dyn_col = -1;
     };
-    WorldUniforms op_u_{}, cu_u_{}, tr_u_{};
+    WorldUniforms op_u_{}, op_fx_u_{}, cu_u_{}, tr_u_{};
+    int32_t tr_u_wave_cs_ = -1;
     int32_t sh_op_vp_ = -1, sh_cu_vp_ = -1, sh_cu_time_ = -1;
     int32_t s_u_inv_vp_ = -1, s_u_eye_ = -1, s_u_sun_dir_ = -1, s_u_time_ = -1;
     int32_t s_u_tod_ = -1, s_u_zen_ = -1, s_u_hor_ = -1, s_u_day_ = -1;
-    int32_t s_u_clouds_ = -1, s_u_dim_ = -1, s_u_underwater_ = -1, s_u_wetness_ = -1;
-    int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1, r_fxaa_mood_ = -1, r_fxaa_vig_ = -1, r_fxaa_uw_ = -1;
+    int32_t s_u_clouds_ = -1, s_u_dim_ = -1, s_u_underwater_ = -1, s_u_wetness_ = -1, s_u_moon_right_ = -1;
+    int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1;
+    int32_t r_fxaa_m_inv_res_ = -1, r_fxaa_m_exposure_ = -1, r_fxaa_m_mood_ = -1, r_fxaa_m_vig_ = -1, r_fxaa_m_uw_ = -1;
     int32_t r_fast_exposure_ = -1, r_fast_mood_ = -1, r_fast_vig_ = -1, r_fast_uw_ = -1;
 };
 

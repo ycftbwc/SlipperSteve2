@@ -228,7 +228,8 @@ void main() {
 }
 )GLSL";
 
-const char* kWorldOpaqueFS = R"GLSL(#version 460 core
+std::string build_world_opaque_fs(bool with_fx) {
+    std::string s = R"GLSL(#version 460 core
 layout(early_fragment_tests) in;
 
 layout(binding = 0) uniform sampler2DArray uAlbedoArray;
@@ -244,12 +245,17 @@ uniform vec3 uSkyHorizon;
 uniform vec2 uFogParams;
 uniform float uTorchFlicker;
 uniform float uShadowEnabled;
+)GLSL";
+    if (with_fx) {
+        s += R"GLSL(
 uniform float uWetness;
 uniform float uUnderwater;
 uniform int uDynLightCount;
 uniform vec4 uDynLightPosR[4];
 uniform vec4 uDynLightCol[4];
-
+)GLSL";
+    }
+    s += R"GLSL(
 layout(location = 0) in vec3 vPos;
 layout(location = 1) in vec3 vUVLayer;
 layout(location = 2) in vec3 vAmb;
@@ -261,17 +267,17 @@ layout(location = 7) in vec2 vBlkSun;
 layout(location = 8) in vec3 vShadowPos;
 
 layout(location = 0) out vec4 outColor;
-
-vec3 evalDynLight(vec4 posR, vec4 col, vec3 wp, vec3 N) {
+)GLSL";
+    if (with_fx) {
+        s += R"GLSL(
+vec3 evalDynLight(vec4 posR, vec4 col, vec3 wp) {
     vec3 ld = posR.xyz - wp;
-    float r2 = posR.w * posR.w;
-    float d2 = dot(ld, ld);
-    if (d2 >= r2) return vec3(0.0);
-    float att = 1.0 - d2 / r2;
-    float nd = max(0.22, dot(N, ld * inversesqrt(max(d2, 1e-4))));
-    return col.rgb * (att * att * nd);
+    float att = max(0.0, 1.0 - dot(ld, ld) * posR.w);
+    return col.rgb * (att * att);
 }
-
+)GLSL";
+    }
+    s += R"GLSL(
 void main() {
     uint flags = vFlags;
     vec3 geomN = vN;
@@ -356,8 +362,9 @@ void main() {
         vec3 envSky = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 0.8 + 0.2, 0.0, 1.0));
         envAdd = envSky * F * reflStrength * 1.25;
     }
-
-    // Rain wetness puddle darkening + crisp sky gloss on exposed top faces (cheap triangle wave)
+)GLSL";
+    if (with_fx) {
+        s += R"GLSL(
     if (uWetness > 0.01 && geomN.y > 0.5 && skySun > 0.25) {
         vec2 pw = abs(fract(vPos.xz * 0.085 + vec2(0.17, 0.41)) - 0.5);
         float puddle = smoothstep(0.32, 0.14, pw.x + pw.y * 0.85);
@@ -368,51 +375,57 @@ void main() {
         envAdd += mix(uSkyHorizon, uSkyZenith, 0.35) * (0.20 + 0.62 * f2 * f2) * w;
     }
 
-    // Unrolled static-indexed dynamic point lights (avoids indirect GRF indexing on Intel Gen9!)
     vec3 dynAdd = vec3(0.0);
     if (uDynLightCount > 0) {
-        dynAdd += evalDynLight(uDynLightPosR[0], uDynLightCol[0], vPos, N);
+        dynAdd += evalDynLight(uDynLightPosR[0], uDynLightCol[0], vPos);
         if (uDynLightCount > 1) {
-            dynAdd += evalDynLight(uDynLightPosR[1], uDynLightCol[1], vPos, N);
+            dynAdd += evalDynLight(uDynLightPosR[1], uDynLightCol[1], vPos);
             if (uDynLightCount > 2) {
-                dynAdd += evalDynLight(uDynLightPosR[2], uDynLightCol[2], vPos, N);
+                dynAdd += evalDynLight(uDynLightPosR[2], uDynLightCol[2], vPos);
                 if (uDynLightCount > 3) {
-                    dynAdd += evalDynLight(uDynLightPosR[3], uDynLightCol[3], vPos, N);
+                    dynAdd += evalDynLight(uDynLightPosR[3], uDynLightCol[3], vPos);
                 }
             }
         }
     }
-
+    blockCol += dynAdd;
+)GLSL";
+    }
+    s += R"GLSL(
     float ndl = max(dot(N, uSunDir), 0.0);
     float wrapNdl = max(0.0, (dot(N, uSunDir) + 0.45) * 0.689655);
     float vl = max(0.0, dot(V, -uSunDir));
     float backSSS = vl * vl * vl * sss * 0.55;
     vec3 diffuseSun = uSunColor * sunVis * (mix(ndl, wrapNdl, sss * 0.65) + backSSS);
 
-    vec3 lit = alb.rgb * (kD * (ambient + diffuseSun * 1.28 + blockCol + dynAdd)) + specSun + envAdd;
+    vec3 lit = alb.rgb * (kD * (ambient + diffuseSun * 1.28 + blockCol)) + specSun + envAdd;
     lit += alb.rgb * emissive * 3.8;
-
+)GLSL";
+    if (with_fx) {
+        s += R"GLSL(
     if (uUnderwater > 0.5) {
-        float uf = clamp(dist * 0.042, 0.0, 0.92);
-        lit = mix(lit, vec3(0.04, 0.22, 0.36), uf);
-    } else if (uFogParams.x > 0.0) {
+        lit = mix(lit, vec3(0.04, 0.22, 0.36), clamp(dist * 0.042, 0.0, 0.92));
+    } else
+)GLSL";
+    }
+    s += R"GLSL(
+    if (uFogParams.x > 0.0) {
         float fogFactor = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
         fogFactor = fogFactor * fogFactor * (3.0 - 2.0 * fogFactor);
         float m1 = max(dot(-V, uSunDir), 0.0);
         float m2 = m1 * m1;
         float mie = m2 * m2 * m2 * 0.28;
         vec3 fogCol = mix(uSkyHorizon, uSunColor * 0.95, mie);
-        if (skySun < 0.15 && vPos.y < 68.0) {
-            float caveT = clamp((68.0 - vPos.y) * 0.06, 0.0, 1.0) * (1.0 - min(1.0, (vBlkSun.x + dot(dynAdd, vec3(0.4)))));
-            float caveFog = clamp(dist * 0.032, 0.0, 0.72) * caveT;
-            lit = mix(lit, vec3(0.015, 0.022, 0.040), caveFog);
-        }
+        float caveFog = clamp((68.0 - vPos.y) * 0.0018 * dist, 0.0, 0.55) * step(skySun, 0.15) * clamp(1.0 - vBlkSun.x, 0.0, 1.0);
+        lit = mix(lit, vec3(0.015, 0.022, 0.040), caveFog);
         lit = mix(lit, fogCol, fogFactor);
     }
 
     outColor = vec4(lit, 1.0);
 }
 )GLSL";
+    return s;
+}
 
 // ---- Cutout Foliage & Alpha-Masked Shader ----
 const char* kWorldCutoutVS = R"GLSL(#version 460 core
@@ -447,10 +460,7 @@ layout(location = 6) out float vSunVis;
 
 vec3 evalCutoutDyn(vec4 posR, vec4 col, vec3 wp) {
     vec3 ld = posR.xyz - wp;
-    float r2 = posR.w * posR.w;
-    float d2 = dot(ld, ld);
-    if (d2 >= r2) return vec3(0.0);
-    float att = 1.0 - d2 / r2;
+    float att = max(0.0, 1.0 - dot(ld, ld) * posR.w);
     return col.rgb * (att * att * 0.72);
 }
 
@@ -713,8 +723,8 @@ uniform vec3 uSunColor;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform float uTime;
+uniform vec2 uWaveCS;
 uniform vec2 uFogParams;
-uniform float uUnderwater;
 
 layout(location = 0) in vec3 vPos;
 layout(location = 1) in vec3 vUVLayer;
@@ -740,21 +750,22 @@ void main() {
     vec3 lit;
     float outAlpha;
     if (isWater) {
-        if (abs(vN.y) < 0.5) {
-            // Animated frothy white-water waterfall cascade!
-            vec2 wfUV = vec2((vPos.x + vPos.z) * 0.22, vPos.y * 0.14 + uTime * 0.42);
-            vec4 wf = texture(uWaveTex, wfUV);
-            float streaks = smoothstep(0.30, 0.78, wf.r * 0.6 + wf.b * 0.4);
-            float foamRim = smoothstep(0.56, 0.90, wf.g);
+        // Unified single texture(uWaveTex) fetch for both horizontal water & vertical waterfall cascade!
+        bool isVert = abs(vN.y) < 0.5;
+        vec2 wUV = isVert
+            ? vec2((vPos.x + vPos.z) * 0.22, vPos.y * 0.14 + uTime * 0.42)
+            : (vPos.xz * 0.105 + vec2(uTime * 0.015, uTime * 0.009));
+        vec4 wRaw = texture(uWaveTex, wUV);
+        if (isVert) {
+            float streaks = smoothstep(0.30, 0.78, wRaw.r * 0.6 + wRaw.b * 0.4);
+            float foamRim = smoothstep(0.56, 0.90, wRaw.g);
             vec3 waterCol = mix(vec3(0.10, 0.34, 0.58), vec3(0.92, 0.97, 1.0), streaks * 0.68 + foamRim * 0.30);
             lit = waterCol * (vAmb + uSunColor * sunVis * 0.45 + blockCol * 0.35);
             outAlpha = mix(0.68, 0.92, streaks);
         } else {
-            // Horizontal water: 1-tap 12-wave morphing normal + smooth vertex-interpolated Beer-Lambert depth + foam!
-            vec4 w = texture(uWaveTex, vPos.xz * 0.105 + vec2(uTime * 0.015, uTime * 0.009)) * 2.0 - 1.0;
+            vec4 w = wRaw * 2.0 - 1.0;
             float damp = clamp(1.0 - dist * 0.014, 0.16, 1.0);
-            float wt = uTime * 0.65;
-            vec2 rg = (w.rg * cos(wt) + w.ba * sin(wt)) * (0.20 * damp);
+            vec2 rg = (w.rg * uWaveCS.x + w.ba * uWaveCS.y) * (0.20 * damp);
             vec3 N = normalize(vN + vec3(rg.x, 0.0, rg.y));
 
             float wd = max(0.0, vWaterDepth);
@@ -762,13 +773,12 @@ void main() {
             float foam = smoothstep(0.62, 0.06, wd) * smoothstep(-0.08, 0.55, w.r * 0.55 + 0.52);
 
             float ndl = max(dot(N, uSunDir), 0.0);
-            vec3 diffuseSun = uSunColor * sunVis * ndl;
             float f1 = 1.0 - max(dot(N, V), 0.02);
             float f2 = f1 * f1;
             vec3 R = reflect(-V, N);
             vec3 tintAbs = mix(vec3(0.012, 0.075, 0.17), vec3(0.055, 0.24, 0.39), absorb.g);
             vec3 deepWater = tintAbs * (vAmb * 1.65 + uSunColor * sunVis * 0.28 + blockCol * 0.22);
-            vec3 baseWater = deepWater * (0.92 + 0.16 * w.r) + vTintLin * ((vAmb + diffuseSun * 0.50) * 0.14);
+            vec3 baseWater = deepWater * (0.92 + 0.16 * w.r) + vTintLin * ((vAmb + uSunColor * (sunVis * ndl * 0.50)) * 0.14);
             float wFres = clamp(0.08 + 0.68 * (f2 * f2), 0.08, 0.76);
             vec3 reflCol = mix(uSkyHorizon * 0.92, uSkyZenith * 1.12, clamp(R.y * 1.2, 0.0, 1.0));
             vec3 H = normalize(uSunDir + V);
@@ -781,27 +791,21 @@ void main() {
         }
     } else {
         vec4 alb = texture(uAlbedoArray, vUVLayer);
-        vec3 N = vN;
-        float ndl = max(dot(N, uSunDir), 0.0);
-        vec3 diffuseSun = uSunColor * sunVis * ndl;
-        float f1 = 1.0 - max(dot(N, V), 0.02);
+        float ndl = max(dot(vN, uSunDir), 0.0);
+        float f1 = 1.0 - max(dot(vN, V), 0.02);
         float f2 = f1 * f1;
-        float fresnel = f2 * f2 * f1;
-        vec3 R = reflect(-V, N);
+        vec3 R = reflect(-V, vN);
         vec3 envSky = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 0.8 + 0.2, 0.0, 1.0));
-        lit = mix(alb.rgb * (vAmb + diffuseSun * 0.8 + blockCol), envSky * 0.82, 0.14 + 0.42 * fresnel);
+        lit = mix(alb.rgb * (vAmb + uSunColor * (sunVis * ndl * 0.8) + blockCol), envSky * 0.82, 0.14 + 0.42 * (f2 * f2 * f1));
         outAlpha = max(0.16, alb.a * 0.38);
     }
 
-    if (uUnderwater > 0.5) {
-        lit = mix(lit, vec3(0.04, 0.22, 0.36), clamp(dist * 0.042, 0.0, 0.92));
-    } else if (uFogParams.x > 0.0) {
+    if (uFogParams.x > 0.0) {
         float fogFactor = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
         fogFactor = fogFactor * fogFactor * (3.0 - 2.0 * fogFactor);
         float m1 = max(dot(-V, uSunDir), 0.0);
         float m2 = m1 * m1;
-        float mie = m2 * m2 * m2 * 0.28;
-        vec3 fogCol = mix(uSkyHorizon, uSunColor * 0.95, mie);
+        vec3 fogCol = mix(uSkyHorizon, uSunColor * 0.95, m2 * m2 * m2 * 0.28);
         lit = mix(lit, fogCol, fogFactor);
     }
 
@@ -829,6 +833,7 @@ const char* kSkyFS = R"GLSL(#version 460 core
 layout(binding = 3) uniform sampler2D uCloudTex;
 
 uniform vec3 uSunDir;
+uniform vec3 uMoonRight;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform float uTime;
@@ -906,10 +911,10 @@ void main() {
         float mw = smoothstep(0.42, 0.0, mwDist) * smoothstep(0.02, 0.22, dir.y);
         col += vec3(0.055, 0.068, 0.13) * mw * night;
 
-        // Northern Aurora ribbons
+        // Northern Aurora ribbons (single sin, zero nested trig!)
         if (dir.y > 0.12) {
             vec2 aUV = vec2(dir.x * 2.4 + dir.z * 1.1, dir.y * 1.8);
-            float ribbon = sin(aUV.x * 2.2 + sin(aUV.x * 1.4 + uTime * 0.18) * 1.6);
+            float ribbon = sin(aUV.x * 2.4 + aUV.y * 1.1 + uTime * 0.22);
             float veil = smoothstep(0.42, 0.95, ribbon) * smoothstep(0.12, 0.28, dir.y) * smoothstep(0.88, 0.35, dir.y);
             vec3 aCol = mix(vec3(0.10, 0.82, 0.48), vec3(0.32, 0.46, 0.95), clamp(dir.y * 1.4 - 0.1, 0.0, 1.0));
             col += aCol * (veil * night * 0.24);
@@ -922,8 +927,7 @@ void main() {
         if (moonDisk > 0.001) {
             float phaseIdx = mod(floor(uTimeOfDay / 24000.0), 8.0);
             float phaseAng = phaseIdx * 0.785398;
-            vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), M) + vec3(1e-4, 0.0, 0.0));
-            float lx = dot(dir - M, right) * 32.0;
+            float lx = dot(dir - M, uMoonRight) * 32.0;
             float litSide = smoothstep(-0.3, 0.3, lx * cos(phaseAng) + sin(phaseAng) * 0.75 + 0.5);
             col += vec3(1.85, 2.05, 2.55) * moonDisk * night * mix(0.12, 1.0, litSide);
         }
@@ -1012,6 +1016,40 @@ vec3 toneMapMood(vec3 hdr, float exposure, int mood, vec2 uv, float hurtVig, flo
     return clamp(col, 0.0, 1.0);
 }
 )GLSL";
+
+std::string build_resolve_fxaa_fast_fs() {
+    return R"GLSL(#version 460 core
+layout(binding = 0) uniform sampler2D uHDR;
+uniform vec2 uInvRes;
+uniform float uExposure;
+layout(location = 0) in vec2 vUV;
+layout(location = 0) out vec4 outColor;
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+void main() {
+    vec3 hM = textureLod(uHDR, vUV, 0.0).rgb;
+    vec3 hN = textureLod(uHDR, vUV + vec2(0.0, uInvRes.y), 0.0).rgb;
+    vec3 hS = textureLod(uHDR, vUV - vec2(0.0, uInvRes.y), 0.0).rgb;
+    vec3 hE = textureLod(uHDR, vUV + vec2(uInvRes.x, 0.0), 0.0).rgb;
+    vec3 hW = textureLod(uHDR, vUV - vec2(uInvRes.x, 0.0), 0.0).rgb;
+    float lM = luma(hM); lM = lM / (1.0 + lM);
+    float lN = luma(hN); lN = lN / (1.0 + lN);
+    float lS = luma(hS); lS = lS / (1.0 + lS);
+    float lE = luma(hE); lE = lE / (1.0 + lE);
+    float lW = luma(hW); lW = lW / (1.0 + lW);
+    float lMin = min(lM, min(min(lN, lS), min(lE, lW)));
+    float lMax = max(lM, max(max(lN, lS), max(lE, lW)));
+    float range = lMax - lMin;
+    vec3 outHdr = hM;
+    if (range >= max(0.04, lMax * 0.12)) {
+        outHdr = mix(hM, (hN + hS + hE + hW) * 0.25, clamp((range - 0.04) * 2.0, 0.0, 0.5));
+    }
+    vec3 x = max(outHdr * uExposure, vec3(0.0));
+    vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+    vec3 s = sqrt(m);
+    outColor = vec4(clamp(mix(s, sqrt(s), 0.182), 0.0, 1.0), 1.0);
+}
+)GLSL";
+}
 
 std::string build_resolve_fxaa_fs() {
     return std::string(R"GLSL(#version 460 core
@@ -2113,17 +2151,24 @@ bool TexturedWorldRenderer::create_shaders() {
         u.dyn_col = gl::glGetUniformLocation(prog, "uDynLightCol");
     };
 
-    op_prog_ = gl::build_or_load_cached_program("tworld_op_v8", kWorldOpaqueVS, kWorldOpaqueFS);
+    const std::string op_lean = build_world_opaque_fs(false);
+    op_prog_ = gl::build_or_load_cached_program("tworld_op_v9", kWorldOpaqueVS, op_lean.c_str());
     if (!op_prog_) return false;
     load_wu(op_prog_, op_u_);
 
-    cu_prog_ = gl::build_or_load_cached_program("tworld_cu_v6", kWorldCutoutVS, kWorldCutoutFS);
+    const std::string op_fx = build_world_opaque_fs(true);
+    op_fx_prog_ = gl::build_or_load_cached_program("tworld_op_fx_v9", kWorldOpaqueVS, op_fx.c_str());
+    if (!op_fx_prog_) return false;
+    load_wu(op_fx_prog_, op_fx_u_);
+
+    cu_prog_ = gl::build_or_load_cached_program("tworld_cu_v7", kWorldCutoutVS, kWorldCutoutFS);
     if (!cu_prog_) return false;
     load_wu(cu_prog_, cu_u_);
 
-    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v8", kWorldTranslucentVS, kWorldTranslucentFS);
+    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v9", kWorldTranslucentVS, kWorldTranslucentFS);
     if (!tr_prog_) return false;
     load_wu(tr_prog_, tr_u_);
+    tr_u_wave_cs_ = gl::glGetUniformLocation(tr_prog_, "uWaveCS");
 
     shadow_op_prog_ = gl::build_or_load_cached_program("tworld_shadow_op_v1", kShadowOpaqueVS, kShadowEmptyFS);
     if (!shadow_op_prog_) return false;
@@ -2134,11 +2179,12 @@ bool TexturedWorldRenderer::create_shaders() {
     sh_cu_vp_ = gl::glGetUniformLocation(shadow_cu_prog_, "uLightVP");
     sh_cu_time_ = gl::glGetUniformLocation(shadow_cu_prog_, "uTime");
 
-    sky_prog_ = gl::build_or_load_cached_program("tworld_sky_v7", kSkyVS, kSkyFS);
+    sky_prog_ = gl::build_or_load_cached_program("tworld_sky_v8", kSkyVS, kSkyFS);
     if (!sky_prog_) return false;
     s_u_inv_vp_ = gl::glGetUniformLocation(sky_prog_, "uInvVP");
     s_u_eye_ = gl::glGetUniformLocation(sky_prog_, "uEyePos");
     s_u_sun_dir_ = gl::glGetUniformLocation(sky_prog_, "uSunDir");
+    s_u_moon_right_ = gl::glGetUniformLocation(sky_prog_, "uMoonRight");
     s_u_time_ = gl::glGetUniformLocation(sky_prog_, "uTime");
     s_u_tod_ = gl::glGetUniformLocation(sky_prog_, "uTimeOfDay");
     s_u_zen_ = gl::glGetUniformLocation(sky_prog_, "uSkyZenith");
@@ -2149,14 +2195,20 @@ bool TexturedWorldRenderer::create_shaders() {
     s_u_dim_ = gl::glGetUniformLocation(sky_prog_, "uDimension");
     s_u_underwater_ = gl::glGetUniformLocation(sky_prog_, "uUnderwater");
 
-    const std::string res_fxaa = build_resolve_fxaa_fs();
-    resolve_fxaa_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_v3", kResolveVS, res_fxaa.c_str());
+    const std::string res_fxaa_fast = build_resolve_fxaa_fast_fs();
+    resolve_fxaa_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_v4", kResolveVS, res_fxaa_fast.c_str());
     if (!resolve_fxaa_prog_) return false;
     r_fxaa_inv_res_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uInvRes");
     r_fxaa_exposure_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uExposure");
-    r_fxaa_mood_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uMood");
-    r_fxaa_vig_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uVignette");
-    r_fxaa_uw_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uUnderwater");
+
+    const std::string res_fxaa_mood = build_resolve_fxaa_fs();
+    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v4", kResolveVS, res_fxaa_mood.c_str());
+    if (!resolve_fxaa_mood_prog_) return false;
+    r_fxaa_m_inv_res_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uInvRes");
+    r_fxaa_m_exposure_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uExposure");
+    r_fxaa_m_mood_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uMood");
+    r_fxaa_m_vig_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uVignette");
+    r_fxaa_m_uw_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uUnderwater");
 
     const std::string res_fast = build_resolve_fast_fs();
     resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v3", kResolveVS, res_fast.c_str());
@@ -2946,7 +2998,8 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
     float dyn_pr[16]{}, dyn_c[16]{};
     for (int i = 0; i < last_light_.dyn_light_count; ++i) {
         const DynamicLight& dl = p.dyn_lights[i];
-        dyn_pr[i * 4 + 0] = dl.pos.x; dyn_pr[i * 4 + 1] = dl.pos.y; dyn_pr[i * 4 + 2] = dl.pos.z; dyn_pr[i * 4 + 3] = dl.radius;
+        dyn_pr[i * 4 + 0] = dl.pos.x; dyn_pr[i * 4 + 1] = dl.pos.y; dyn_pr[i * 4 + 2] = dl.pos.z;
+        dyn_pr[i * 4 + 3] = 1.0f / std::max(0.25f, dl.radius * dl.radius);
         dyn_c[i * 4 + 0] = dl.color.x * dl.intensity; dyn_c[i * 4 + 1] = dl.color.y * dl.intensity;
         dyn_c[i * 4 + 2] = dl.color.z * dl.intensity; dyn_c[i * 4 + 3] = 1.0f;
     }
@@ -3011,15 +3064,17 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
     });
 
     if (op_vbo_ && op_count_ > 0u) {
-        gl::glUseProgram(op_prog_);
-        bind_world_uniforms(op_u_);
+        const bool need_op_fx = (last_light_.dyn_light_count > 0 || p.wetness > 0.01f || p.underwater);
+        const WorldUniforms& ou = need_op_fx ? op_fx_u_ : op_u_;
+        gl::glUseProgram(need_op_fx ? op_fx_prog_ : op_prog_);
+        bind_world_uniforms(ou);
         gl::glVertexArrayVertexBuffer(quad_vao_, 0, op_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
         float last_fade = 1.0f;
         for (uint32_t idx : vis_secs_) {
             const TexturedSectionMesh& sm = sections_[idx];
             const float fade = (sm.spawn_sec > -1.0f) ? std::clamp((p.time_sec - sm.spawn_sec) / 0.35f, 0.0f, 1.0f) : 1.0f;
-            if (fade != last_fade && op_u_.chunk_fade >= 0) {
-                gl::glUniform1f(op_u_.chunk_fade, fade);
+            if (fade != last_fade && ou.chunk_fade >= 0) {
+                gl::glUniform1f(ou.chunk_fade, fade);
                 last_fade = fade;
             }
             const bool vis_f[7] = {
@@ -3071,6 +3126,11 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         gl::glUniformMatrix4fv(s_u_inv_vp_, 1, GL_FALSE, inv_vp.m);
         gl::glUniform3f(s_u_eye_, p.eye.x, p.eye.y, p.eye.z);
         gl::glUniform3f(s_u_sun_dir_, sun_dir.x, sun_dir.y, sun_dir.z);
+        if (s_u_moon_right_ >= 0) {
+            const Vec3 m_dir{-sun_dir.x, -sun_dir.y, -sun_dir.z};
+            const Vec3 mr = normalize(vcross({0.0f, 1.0f, 0.0f}, m_dir) + Vec3{1e-4f, 0.0f, 0.0f});
+            gl::glUniform3f(s_u_moon_right_, mr.x, mr.y, mr.z);
+        }
         gl::glUniform3f(s_u_zen_, sky_zen.x, sky_zen.y, sky_zen.z);
         gl::glUniform3f(s_u_hor_, sky_hor.x, sky_hor.y, sky_hor.z);
         gl::glUniform1f(s_u_time_, p.time_sec);
@@ -3120,9 +3180,11 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
         gl::glUniform3f(tr_u_.sky_hor, sky_hor.x, sky_hor.y, sky_hor.z);
         gl::glUniform3f(tr_u_.ground_col, ground_col.x, ground_col.y, ground_col.z);
         gl::glUniform1f(tr_u_.time, p.time_sec);
+        if (tr_u_wave_cs_ >= 0) {
+            gl::glUniform2f(tr_u_wave_cs_, std::cos(p.time_sec * 0.65f), std::sin(p.time_sec * 0.65f));
+        }
         gl::glUniform2f(tr_u_.fog_params, fog_inv, fog_bias);
         gl::glUniform1f(tr_u_.torch_flicker, torch_flicker);
-        gl::glUniform1f(tr_u_.underwater, p.underwater ? 1.0f : 0.0f);
         gl::glBindVertexArray(quad_vao_);
         gl::glVertexArrayVertexBuffer(quad_vao_, 0, tr_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
         for (uint32_t idx : vis_secs_) {
@@ -3143,12 +3205,19 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
     gl::glBindTextureUnit(0, hdr_color_tex_);
     const float exposure = 1.24f * (1.0f - day_factor) + 0.72f * day_factor;
     if (p.fxaa) {
-        gl::glUseProgram(resolve_fxaa_prog_);
-        gl::glUniform2f(r_fxaa_inv_res_, 1.0f / static_cast<float>(win_w_), 1.0f / static_cast<float>(win_h_));
-        gl::glUniform1f(r_fxaa_exposure_, exposure);
-        gl::glUniform1i(r_fxaa_mood_, p.mood_id);
-        gl::glUniform1f(r_fxaa_vig_, p.hurt_vignette);
-        gl::glUniform1f(r_fxaa_uw_, p.underwater ? 1.0f : 0.0f);
+        const bool need_mood = (p.mood_id != 0 || p.hurt_vignette > 0.01f || p.underwater);
+        if (need_mood) {
+            gl::glUseProgram(resolve_fxaa_mood_prog_);
+            gl::glUniform2f(r_fxaa_m_inv_res_, 1.0f / static_cast<float>(win_w_), 1.0f / static_cast<float>(win_h_));
+            gl::glUniform1f(r_fxaa_m_exposure_, exposure);
+            gl::glUniform1i(r_fxaa_m_mood_, p.mood_id);
+            gl::glUniform1f(r_fxaa_m_vig_, p.hurt_vignette);
+            gl::glUniform1f(r_fxaa_m_uw_, p.underwater ? 1.0f : 0.0f);
+        } else {
+            gl::glUseProgram(resolve_fxaa_prog_);
+            gl::glUniform2f(r_fxaa_inv_res_, 1.0f / static_cast<float>(win_w_), 1.0f / static_cast<float>(win_h_));
+            gl::glUniform1f(r_fxaa_exposure_, exposure);
+        }
     } else {
         gl::glUseProgram(resolve_fast_prog_);
         gl::glUniform1f(r_fast_exposure_, exposure);
@@ -3186,12 +3255,14 @@ void TexturedWorldRenderer::destroy() {
     destroy_shadow_fbos();
     destroy_hdr_fbo();
     if (op_prog_) { gl::glDeleteProgram(op_prog_); op_prog_ = 0; }
+    if (op_fx_prog_) { gl::glDeleteProgram(op_fx_prog_); op_fx_prog_ = 0; }
     if (cu_prog_) { gl::glDeleteProgram(cu_prog_); cu_prog_ = 0; }
     if (tr_prog_) { gl::glDeleteProgram(tr_prog_); tr_prog_ = 0; }
     if (sky_prog_) { gl::glDeleteProgram(sky_prog_); sky_prog_ = 0; }
     if (shadow_op_prog_) { gl::glDeleteProgram(shadow_op_prog_); shadow_op_prog_ = 0; }
     if (shadow_cu_prog_) { gl::glDeleteProgram(shadow_cu_prog_); shadow_cu_prog_ = 0; }
     if (resolve_fxaa_prog_) { gl::glDeleteProgram(resolve_fxaa_prog_); resolve_fxaa_prog_ = 0; }
+    if (resolve_fxaa_mood_prog_) { gl::glDeleteProgram(resolve_fxaa_mood_prog_); resolve_fxaa_mood_prog_ = 0; }
     if (resolve_fast_prog_) { gl::glDeleteProgram(resolve_fast_prog_); resolve_fast_prog_ = 0; }
 }
 

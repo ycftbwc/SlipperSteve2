@@ -411,7 +411,7 @@ void build_scenic_showcase_world(ChunkWorld& world) {
                         // Critic fix: coherent warped horizontal geological strata (NO polka-dot speckles!)
                         const float warp = std::sin(fx * 0.085f + fz * 0.072f) * 2.1f;
                         const int band = static_cast<int>(std::floor((static_cast<float>(y) + warp) / 3.0f)) & 3;
-                        st = (band == 0) ? blk(1, 5) : ((band == 2) ? blk(1, 0) : ((band == 3) ? blk(1, 5) : blk(4)));
+                        st = (band == 0 || band == 3) ? blk(1, 5) : blk(1, 0);
                     } else {
                         st = (biome == 5 && bank_n > 0.45f) ? blk(3, 2) : blk(2);  // podzol / grass
                     }
@@ -550,6 +550,15 @@ void build_scenic_showcase_world(ChunkWorld& world) {
             world.set_block_state(x, 62, z, blk(49));  // obsidian rim
         }
     }
+    // Clear cave entrance threshold so mine rails sit visibly leading straight into the glowing lava pool
+    for (int cx = -15; cx <= -10; ++cx) {
+        for (int cz = 23; cz <= 28; ++cz) {
+            world.set_block_state(cx, 63, cz, blk(1));
+            for (int cy = 64; cy <= 69; ++cy) {
+                world.set_block_state(cx, cy, cz, 0u);
+            }
+        }
+    }
     // Mine entrance rails leading out of the cave & wooden service ladder flush against inner cavern wall
     for (int rx = -20; rx <= -10; ++rx) {
         world.set_block_state(rx, 63, 25, blk(4));
@@ -636,7 +645,7 @@ CameraPreset get_showcase_preset(const std::string& name) {
     }
     if (name == "cave") {
         // Looking directly into moody ore-lined cavern mouth: glowing ores, rails, ladder, torches & lava pool
-        return {{-9.2f, 66.2f, 25.2f}, 95.0f, 5.0f, {-20.5f, 65.5f, 26.0f}, 11.0f, 3.0f};
+        return {{-11.5f, 66.5f, 25.5f}, 94.0f, 6.0f, {-20.5f, 65.5f, 26.0f}, 10.0f, 3.0f};
     }
     if (name == "water") {
         // Across the lake looking toward the waterfall, pier, lily pads & cottage

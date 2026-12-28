@@ -171,13 +171,10 @@ layout(location = 6) in vec3 vShadowPos;
 
 layout(location = 0) out vec4 fragColor;
 
-vec3 evalEntityDyn(vec4 posR, vec4 col, vec3 wp, vec3 N) {
+vec3 evalEntityDyn(vec4 posR, vec4 col, vec3 wp) {
     vec3 toL = posR.xyz - wp;
-    float d2 = dot(toL, toL);
-    float invR = posR.w;
-    float att = clamp(1.0 - sqrt(d2) * invR, 0.0, 1.0);
-    float ndlD = max(0.28, dot(N, toL * inversesqrt(max(d2, 1e-4))));
-    return col.rgb * (att * att * ndlD * col.w);
+    float att = max(0.0, 1.0 - dot(toL, toL) * posR.w);
+    return col.rgb * (att * att * col.w);
 }
 
 void main() {
@@ -214,13 +211,13 @@ void main() {
         float wrapNdl = max(0.0, (dot(N, uSunDir) + 0.16) * 0.862);
         vec3 dynGlow = vec3(0.0);
         if (uDynLightCount > 0) {
-            dynGlow += evalEntityDyn(uDynLightPosR[0], uDynLightCol[0], vWorldPos, N);
+            dynGlow += evalEntityDyn(uDynLightPosR[0], uDynLightCol[0], vWorldPos);
             if (uDynLightCount > 1) {
-                dynGlow += evalEntityDyn(uDynLightPosR[1], uDynLightCol[1], vWorldPos, N);
+                dynGlow += evalEntityDyn(uDynLightPosR[1], uDynLightCol[1], vWorldPos);
                 if (uDynLightCount > 2) {
-                    dynGlow += evalEntityDyn(uDynLightPosR[2], uDynLightCol[2], vWorldPos, N);
+                    dynGlow += evalEntityDyn(uDynLightPosR[2], uDynLightCol[2], vWorldPos);
                     if (uDynLightCount > 3) {
-                        dynGlow += evalEntityDyn(uDynLightPosR[3], uDynLightCol[3], vWorldPos, N);
+                        dynGlow += evalEntityDyn(uDynLightPosR[3], uDynLightCol[3], vWorldPos);
                     }
                 }
             }
@@ -793,7 +790,7 @@ bool EntityRenderer::load_skin_array(const std::string& path) {
 }
 
 bool EntityRenderer::init(const std::string& skin_pack_path) {
-    program_ = gl::build_or_load_cached_program("entity_skinned_v4", kEntityVS, kEntityFS);
+    program_ = gl::build_or_load_cached_program("entity_skinned_v5", kEntityVS, kEntityFS);
     if (!program_) return false;
     shadow_program_ = gl::build_or_load_cached_program("entity_shadow_v1", kEntityShadowVS, kEntityShadowFS);
     if (!shadow_program_) return false;
@@ -1041,7 +1038,7 @@ void EntityRenderer::draw_prepared(
         pos_r[i * 4 + 0] = lp.dyn_lights[i].pos.x;
         pos_r[i * 4 + 1] = lp.dyn_lights[i].pos.y;
         pos_r[i * 4 + 2] = lp.dyn_lights[i].pos.z;
-        pos_r[i * 4 + 3] = 1.0f / std::max(0.5f, lp.dyn_lights[i].radius);
+        pos_r[i * 4 + 3] = 1.0f / std::max(0.25f, lp.dyn_lights[i].radius * lp.dyn_lights[i].radius);
         cols[i * 4 + 0] = lp.dyn_lights[i].color.x;
         cols[i * 4 + 1] = lp.dyn_lights[i].color.y;
         cols[i * 4 + 2] = lp.dyn_lights[i].color.z;
@@ -1185,7 +1182,7 @@ void EntityRenderer::render_first_person_hand(
     gl::glUniform2f(u_fog_params_loc_, 0.0f, 0.0f);
     gl::glUniform1i(u_dyn_count_loc_, held_item_id == 50 ? 1 : 0);
     if (held_item_id == 50) {
-        float pr[16] = {arm_x - 0.06f, arm_y + 0.41f, arm_z - 0.22f, 0.25f};
+        float pr[16] = {arm_x - 0.06f, arm_y + 0.41f, arm_z - 0.22f, 1.0f / (4.0f * 4.0f)};
         float cl[16] = {1.0f, 0.72f, 0.34f, 1.35f};
         gl::glUniform4fv(u_dyn_pos_r_loc_, 4, pr);
         gl::glUniform4fv(u_dyn_col_loc_, 4, cl);
