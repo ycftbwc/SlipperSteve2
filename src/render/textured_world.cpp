@@ -55,10 +55,10 @@ layout(location = 3) out vec3 vB;
 layout(location = 4) out vec3 vN;
 layout(location = 5) flat out uint vLayer;
 layout(location = 6) flat out uint vFlags;
-layout(location = 7) out float vSky;
-layout(location = 8) out float vBlk;
+layout(location = 7) out float vSkyLin;
+layout(location = 8) out float vBlkLin;
 layout(location = 9) out float vAO;
-layout(location = 10) flat out vec3 vTint;
+layout(location = 10) flat out vec3 vTintLin;
 
 void main() {
     uint aoFlip = (aLayerFlags >> 27u) & 1u;
@@ -119,13 +119,16 @@ void main() {
     vN = N;
     vLayer = aLayerFlags & 0xFFFFu;
     vFlags = texFlags;
-    vSky = sky;
-    vBlk = blk;
+    float skyN = clamp(sky / 15.0, 0.0, 1.0);
+    float blkN = clamp(blk / 15.0, 0.0, 1.0);
+    vSkyLin = skyN * sqrt(skyN);
+    vBlkLin = blkN * blkN;
     vAO = ao;
-    vTint = vec3(
+    vec3 tint = vec3(
         float((aAoTint >> 8u) & 0xFFu),
         float((aAoTint >> 16u) & 0xFFu),
         float((aAoTint >> 24u) & 0xFFu)) / 255.0;
+    vTintLin = tint * tint;
 
     gl_Position = uViewProj * vec4(pos, 1.0);
 }
@@ -154,25 +157,17 @@ layout(location = 3) in vec3 vB;
 layout(location = 4) in vec3 vN;
 layout(location = 5) flat in uint vLayer;
 layout(location = 6) flat in uint vFlags;
-layout(location = 7) in float vSky;
-layout(location = 8) in float vBlk;
+layout(location = 7) in float vSkyLin;
+layout(location = 8) in float vBlkLin;
 layout(location = 9) in float vAO;
-layout(location = 10) flat in vec3 vTint;
+layout(location = 10) flat in vec3 vTintLin;
 
 layout(location = 0) out vec4 outColor;
 
-float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-}
-
 vec2 rippleGrad(vec2 p, float t) {
-    vec2 a = vec2(cos(p.x * 1.9 + t * 1.4) * sin(p.y * 1.7 - t * 1.1),
-                  sin(p.x * 1.9 + t * 1.4) * cos(p.y * 1.7 - t * 1.1));
-    vec2 b = vec2(cos(p.x * 3.8 - t * 2.1 + p.y * 2.1),
-                  sin(p.y * 3.6 + t * 1.9 - p.x * 2.0)) * 0.55;
-    return (a + b) * 0.14;
+    float a = p.x * 1.9 + t * 1.4;
+    float b = p.y * 1.7 - t * 1.1;
+    return vec2(cos(a) * sin(b), sin(a) * cos(b)) * 0.16;
 }
 
 float ggxD(float ndh, float a) {
@@ -189,18 +184,29 @@ void main() {
 
     vec2 uv = vUV;
     if (isWater) {
-        uv += vec2(uTime * 0.035, uTime * 0.022);
+        uv += vec2(uTime * 0.032, uTime * 0.020);
     }
 
     vec3 coord = vec3(uv, float(vLayer));
     vec4 alb = texture(uAlbedoArray, coord);
     if (uCutout != 0 && alb.a < 0.42) discard;
 
-    vec4 nrmTex = texture(uNormalArray, coord);
-    vec4 spcTex = texture(uSpecArray, coord);
+    vec3 toEye = uEyePos - vPos;
+    float dist2 = dot(toEye, toEye);
+    float invDist = inversesqrt(max(dist2, 1e-6));
+    float dist = dist2 * invDist;
+    vec3 V = toEye * invDist;
+
+    // Skip normal & spec array fetches for water and distant geometry (>48m sub-pixel!)
+    vec4 nrmTex = vec4(0.5, 0.5, 1.0, 0.5);
+    vec4 spcTex = vec4(0.20, 0.04, 0.0, isEmissiveFlag ? 0.85 : 0.0);
+    if (!isWater && dist < 48.0) {
+        nrmTex = texture(uNormalArray, coord);
+        spcTex = texture(uSpecArray, coord);
+    }
 
     // Smart biome tinting (avoids double-tinting packs that pre-color grass/leaves green)
-    vec3 tintLin = pow(max(vTint, vec3(0.0)), vec3(2.2));
+    vec3 tintLin = vTintLin;
     if (isGrassSide) {
         float lum = dot(alb.rgb, vec3(0.299, 0.587, 0.114));
         float m = clamp(alb.a, 0.0, 1.0);
@@ -214,11 +220,7 @@ void main() {
         }
     }
 
-    vec3 toEye = uEyePos - vPos;
-    float dist = length(toEye);
-    vec3 V = toEye / max(dist, 1e-4);
-
-    vec3 geomN = normalize(vN);
+    vec3 geomN = vN;
     if (uCutout != 0 && !gl_FrontFacing) {
         geomN = -geomN;
     }
@@ -226,12 +228,12 @@ void main() {
     // Tangent-space normal mapping (attenuated gracefully in far distance to kill shimmer)
     vec3 N = geomN;
     if (isWater) {
-        vec2 rg = rippleGrad(vPos.xz, uTime) + rippleGrad(vPos.xz * 2.13 + 7.4, -uTime * 0.85);
+        vec2 rg = rippleGrad(vPos.xz, uTime);
         N = normalize(geomN + vec3(rg.x, 0.0, rg.y));
-    } else {
-        float nFade = clamp(1.0 - (dist - 12.0) / 88.0, 0.15, 1.0);
+    } else if (dist < 48.0) {
+        float nFade = clamp(1.0 - (dist - 10.0) * 0.026, 0.0, 1.0);
         vec2 tn = (nrmTex.rg * 2.0 - 1.0) * nFade;
-        float tz = sqrt(max(0.05, 1.0 - dot(tn, tn)));
+        float tz = sqrt(max(0.08, 1.0 - dot(tn, tn)));
         N = normalize(vT * tn.x + vB * tn.y + geomN * tz);
     }
 
@@ -241,41 +243,40 @@ void main() {
     float isMetal = smoothstep(0.88, 0.94, f0Byte);
     vec3 F0 = mix(vec3(mix(0.035, 0.12, f0Byte)), alb.rgb, isMetal);
     float sss = smoothstep(0.26, 0.65, spcTex.b);
-    float emissive = max(spcTex.a, isEmissiveFlag ? 0.35 : 0.0);
+    float emissive = max(spcTex.a, isEmissiveFlag ? 0.38 : 0.0);
 
-    float skyLin = pow(clamp(vSky / 15.0, 0.0, 1.0), 1.35);
-    float blkLin = pow(clamp(vBlk / 15.0, 0.0, 1.0), 2.15);
-    float ao = mix(0.26, 1.0, vAO) * mix(0.42, 1.0, nrmTex.b);
+    float skyLin = vSkyLin;
+    float blkLin = vBlkLin;
+    float ao = mix(0.48, 1.0, vAO) * mix(0.66, 1.0, nrmTex.b);
 
     // Subtle candle flicker for warm torch/lava blocklight
-    float flicker = 0.94 + 0.06 * sin(uTime * 7.3 + vPos.x * 1.1 + vPos.z * 0.9) *
-                           cos(uTime * 11.1 + vPos.y * 0.7);
+    float flicker = 0.94 + 0.06 * sin(uTime * 7.3 + vPos.x * 1.1 + vPos.z * 0.9);
     vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * flicker * 3.1);
 
-    // Sky hemisphere ambient modulated by skylight + AO
+    // Lifted sky hemisphere fill eliminating dark shadow crush on stone/ledges
     float hemi = N.y * 0.5 + 0.5;
-    vec3 skyAmb = mix(uGroundBounce, uSkyZenith * 0.85 + uSkyHorizon * 0.35, hemi);
-    vec3 ambient = (skyAmb * (0.14 + 0.86 * skyLin) + vec3(0.018, 0.022, 0.032)) * ao;
+    vec3 skyAmb = mix(uGroundBounce * 1.75, uSkyZenith * 1.05 + uSkyHorizon * 0.92, 0.28 + 0.72 * hemi);
+    vec3 ambient = (skyAmb * (0.22 + 0.78 * skyLin) + vec3(0.032, 0.038, 0.052)) * ao;
 
     // Directional sun/moon light (attenuated indoors via skyLin!)
     float sunVis = smoothstep(0.18, 0.88, skyLin);
-    vec3 L = normalize(uSunDir);
+    vec3 L = uSunDir;
     float ndl = max(dot(N, L), 0.0);
     // Foliage/leaf subsurface backlit translucency
-    float wrapNdl = max(0.0, (dot(N, L) + 0.45) / 1.45);
-    float backSSS = pow(max(0.0, dot(V, -L)), 3.0) * sss * 0.55;
+    float wrapNdl = max(0.0, (dot(N, L) + 0.45) * 0.689655);
+    float vl = max(0.0, dot(V, -L));
+    float backSSS = vl * vl * vl * sss * 0.55;
     vec3 diffuseSun = uSunColor * sunVis * mix(ndl, wrapNdl, sss * 0.65) + uSunColor * sunVis * backSSS;
 
     // GGX specular highlight
     vec3 H = normalize(L + V);
     float ndh = max(dot(N, H), 0.0);
-    float ndv = max(dot(N, V), 0.02);
-    float fresnel = pow(1.0 - ndv, 5.0);
+    float f1 = 1.0 - max(dot(N, V), 0.02);
+    float f2 = f1 * f1;
+    float fresnel = f2 * f2 * f1;
     vec3 F = F0 + (1.0 - F0) * fresnel;
     float D = ggxD(ndh, roughness);
-    vec3 specSun = F * (D * 0.22) * ndl * sunVis * uSunColor;
-    // Clamp fireflies on ultra-smooth pixels
-    specSun = min(specSun, vec3(6.0));
+    vec3 specSun = min(F * (D * 0.22) * ndl * sunVis * uSunColor, vec3(6.0));
 
     // Diffuse energy conservation for metals
     vec3 kD = (1.0 - isMetal) * (1.0 - F * 0.5);
@@ -285,31 +286,33 @@ void main() {
     float reflStrength = smoothness * smoothness * (0.18 + 0.82 * fresnel) * (0.15 + 0.85 * skyLin);
     vec3 R = reflect(-V, N);
     vec3 envSky = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 0.8 + 0.2, 0.0, 1.0));
-    lit += envSky * F * reflStrength * 1.3;
+    lit += envSky * F * reflStrength * 1.25;
 
     // LabPBR Emissive glow (torches, lava, glowstone, sea lantern, glowing redstone ore)
     lit += alb.rgb * emissive * 3.8;
 
     float outAlpha = alb.a;
     if (isWater) {
-        vec3 deepWater = vec3(0.02, 0.13, 0.27) * (0.30 + 0.70 * skyLin) + blockCol * 0.22;
-        vec3 baseWater = mix(deepWater, alb.rgb * tintLin * (ambient + diffuseSun * 0.65), 0.28);
-        float wFres = clamp(0.12 + 0.84 * pow(1.0 - max(dot(N, V), 0.0), 3.6), 0.0, 0.94);
+        vec3 deepWater = vec3(0.02, 0.14, 0.28) * (0.34 + 0.66 * skyLin) + blockCol * 0.22;
+        vec3 baseWater = mix(deepWater, alb.rgb * tintLin * (ambient + diffuseSun * 0.65), 0.26);
+        float wFres = clamp(0.10 + 0.82 * (f2 * f2), 0.0, 0.92);
         vec3 reflCol = mix(uSkyHorizon * 0.95, uSkyZenith * 1.15, clamp(R.y * 1.2, 0.0, 1.0));
         float sunGlint = ggxD(ndh, 0.055) * 0.35 * ndl * sunVis;
         lit = mix(baseWater, reflCol, wFres) + uSunColor * min(sunGlint, 5.0) + blockCol * 0.14;
-        outAlpha = mix(0.68, 0.91, wFres);
+        outAlpha = mix(0.68, 0.90, wFres);
     } else if (uWaterPass != 0) {
-        // Clear/stained glass: see interior hearth warmth with crisp sky Fresnel sheen
-        lit = mix(alb.rgb * (ambient + diffuseSun + blockCol), envSky * 0.95, 0.18 + 0.55 * fresnel);
-        outAlpha = clamp(alb.a, 0.16, 0.42);
+        // Crystal clear cottage windows revealing interior hearth warmth
+        lit = mix(alb.rgb * (ambient + diffuseSun * 0.8 + blockCol), envSky * 0.85, 0.15 + 0.45 * fresnel);
+        outAlpha = 0.24;
     }
 
     // Aerial perspective distance fog with warm Mie sun glow (pushed back for crisp scenery)
     float fogFactor = clamp((dist - uFogDist * 0.62) / (uFogDist * 0.78), 0.0, 1.0);
     fogFactor = fogFactor * fogFactor * (3.0 - 2.0 * fogFactor);
-    float mie = pow(max(dot(-V, L), 0.0), 6.0) * 0.35;
-    vec3 fogCol = mix(uSkyHorizon, uSunColor * 1.05, mie);
+    float m1 = max(dot(-V, L), 0.0);
+    float m2 = m1 * m1;
+    float mie = m2 * m2 * m2 * 0.28;
+    vec3 fogCol = mix(uSkyHorizon, uSunColor * 0.95, mie);
     lit = mix(lit, fogCol, fogFactor);
 
     outColor = vec4(lit, outAlpha);
@@ -355,7 +358,7 @@ float noise(vec2 p) {
 float fbm(vec2 p) {
     float v = 0.0;
     float a = 0.5;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 3; ++i) {
         v += a * noise(p);
         p = p * 2.07 + vec2(13.1, 7.7);
         a *= 0.5;
@@ -404,8 +407,8 @@ void main() {
     if (dir.y > 0.025) {
         vec2 uv = dir.xz / (dir.y + 0.14) * 1.45 + vec2(uTime * 0.018, uTime * 0.009);
         float c1 = fbm(uv);
-        float c2 = fbm(uv * 2.1 + vec2(-uTime * 0.012, 4.2));
-        float density = smoothstep(0.46, 0.78, c1 * 0.72 + c2 * 0.36);
+        float c2 = noise(uv * 2.3 + vec2(-uTime * 0.012, 4.2));
+        float density = smoothstep(0.42, 0.74, c1 * 0.72 + c2 * 0.34);
         float horizonFade = smoothstep(0.025, 0.22, dir.y);
         float litTop = smoothstep(0.35, 0.8, c2);
         vec3 cloudBase = mix(uSkyHorizon * 0.72, vec3(1.0, 0.96, 0.90) * (0.25 + 1.15 * uDayFactor), litTop);
@@ -451,26 +454,30 @@ float luma(vec3 c) {
 }
 
 void main() {
-    vec3 cM = toneMap(textureLod(uHDR, vUV, 0.0).rgb);
+    vec3 hM = textureLod(uHDR, vUV, 0.0).rgb;
     if (uFxaa == 0) {
-        outColor = vec4(cM, 1.0);
+        outColor = vec4(toneMap(hM), 1.0);
         return;
     }
-    vec3 cN = toneMap(textureLod(uHDR, vUV + vec2(0.0, uInvRes.y), 0.0).rgb);
-    vec3 cS = toneMap(textureLod(uHDR, vUV - vec2(0.0, uInvRes.y), 0.0).rgb);
-    vec3 cE = toneMap(textureLod(uHDR, vUV + vec2(uInvRes.x, 0.0), 0.0).rgb);
-    vec3 cW = toneMap(textureLod(uHDR, vUV - vec2(uInvRes.x, 0.0), 0.0).rgb);
-    float lM = luma(cM);
-    float lMin = min(lM, min(min(luma(cN), luma(cS)), min(luma(cE), luma(cW))));
-    float lMax = max(lM, max(max(luma(cN), luma(cS)), max(luma(cE), luma(cW))));
+    vec3 hN = textureLod(uHDR, vUV + vec2(0.0, uInvRes.y), 0.0).rgb;
+    vec3 hS = textureLod(uHDR, vUV - vec2(0.0, uInvRes.y), 0.0).rgb;
+    vec3 hE = textureLod(uHDR, vUV + vec2(uInvRes.x, 0.0), 0.0).rgb;
+    vec3 hW = textureLod(uHDR, vUV - vec2(uInvRes.x, 0.0), 0.0).rgb;
+    float lM = luma(hM); lM = lM / (1.0 + lM);
+    float lN = luma(hN); lN = lN / (1.0 + lN);
+    float lS = luma(hS); lS = lS / (1.0 + lS);
+    float lE = luma(hE); lE = lE / (1.0 + lE);
+    float lW = luma(hW); lW = lW / (1.0 + lW);
+    float lMin = min(lM, min(min(lN, lS), min(lE, lW)));
+    float lMax = max(lM, max(max(lN, lS), max(lE, lW)));
     float range = lMax - lMin;
-    if (range < max(0.04, lMax * 0.12)) {
-        outColor = vec4(cM, 1.0);
-        return;
+    vec3 outHdr = hM;
+    if (range >= max(0.04, lMax * 0.12)) {
+        vec3 avg = (hN + hS + hE + hW) * 0.25;
+        float blend = clamp((range - 0.04) * 2.0, 0.0, 0.5);
+        outHdr = mix(hM, avg, blend);
     }
-    vec3 avg = (cN + cS + cE + cW) * 0.25;
-    float blend = clamp((range - 0.04) * 2.0, 0.0, 0.5);
-    outColor = vec4(mix(cM, avg, blend), 1.0);
+    outColor = vec4(toneMap(outHdr), 1.0);
 }
 )GLSL";
 
@@ -796,8 +803,8 @@ void compute_sun_and_sky(float time_ticks, Vec3& sun_dir, Vec3& sun_col,
     // MC ticks: 0=sunrise(6am), 6000=noon, 12000=sunset, 18000=midnight
     const float t = std::fmod(std::max(0.0f, time_ticks), 24000.0f) / 24000.0f;
     const float ang = t * 2.0f * kPi;
-    // Slight tilt so light rakes diagonally across cottage/cliff nicely
-    sun_dir = normalize({std::cos(ang) * 0.85f, std::sin(ang), 0.52f});
+    // Flattering 3/4 front-raking sun azimuth lighting both +X and -Z cottage/cliff faces
+    sun_dir = normalize({std::cos(ang) * 0.68f, std::sin(ang), -0.58f});
     const float h = sun_dir.y;
     day_factor = std::clamp((h + 0.08f) / 0.35f, 0.0f, 1.0f);
     const float sunset = std::clamp(1.0f - std::fabs(h - 0.12f) / 0.30f, 0.0f, 1.0f) *
@@ -1243,21 +1250,21 @@ bool TexturedWorldRenderer::upload_pack_textures(const std::string& tex_compress
     uint32_t s = res;
     while (s > 4u) { s >>= 1u; ++mip_levels; }
 
-    auto setup_arr = [&](uint32_t& tex, GLenum fmt) {
+    auto setup_arr = [&](uint32_t& tex, GLenum fmt, GLint min_filter, float max_aniso) {
         gl::glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &tex);
         gl::glTextureStorage3D(tex, static_cast<GLsizei>(mip_levels), fmt,
                                static_cast<GLsizei>(res), static_cast<GLsizei>(res),
                                static_cast<GLsizei>(layers));
         gl::glTextureParameteri(tex, GL_TEXTURE_MAX_LEVEL, static_cast<GLint>(mip_levels - 1u));
-        gl::glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        gl::glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, min_filter);
         gl::glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         gl::glTextureParameteri(tex, GL_TEXTURE_WRAP_S, GL_REPEAT);
         gl::glTextureParameteri(tex, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        gl::glTextureParameterf(tex, GL_TEXTURE_MAX_ANISOTROPY, 8.0f);
+        gl::glTextureParameterf(tex, GL_TEXTURE_MAX_ANISOTROPY, max_aniso);
     };
-    setup_arr(albedo_arr_, alb_fmt);
-    setup_arr(normal_arr_, lin_fmt);
-    setup_arr(spec_arr_, lin_fmt);
+    setup_arr(albedo_arr_, alb_fmt, GL_LINEAR_MIPMAP_LINEAR, 2.0f);
+    setup_arr(normal_arr_, lin_fmt, GL_LINEAR_MIPMAP_NEAREST, 1.0f);
+    setup_arr(spec_arr_, lin_fmt, GL_LINEAR_MIPMAP_NEAREST, 1.0f);
 
     // Check warm compressed GPU texture cache
     uint64_t hkey = fnv1a_str("SS2_GPUTEX_V1", 14695981039346656037ULL);
@@ -1554,7 +1561,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
     gl::glUniform1i(w_u_water_pass_, 0);
     gl::glBindVertexArray(quad_vao_);
 
-    // Build per-section frustum-culled list once per frame
+    // Build per-section frustum-culled list sorted front-to-back for Gen9 HiZ early-Z rejection
     vis_secs_.clear();
     vis_secs_.reserve(sections_.size());
     for (uint32_t i = 0; i < static_cast<uint32_t>(sections_.size()); ++i) {
@@ -1563,6 +1570,13 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
             vis_secs_.push_back(i);
         }
     }
+    std::sort(vis_secs_.begin(), vis_secs_.end(), [&](uint32_t a, uint32_t b) {
+        const TexturedSectionMesh& sa = sections_[a];
+        const TexturedSectionMesh& sb = sections_[b];
+        const float dax = sa.bx - p.eye.x, day = sa.by - p.eye.y, daz = sa.bz - p.eye.z;
+        const float dbx = sb.bx - p.eye.x, dby = sb.by - p.eye.y, dbz = sb.bz - p.eye.z;
+        return (dax * dax + day * day + daz * daz) < (dbx * dbx + dby * dby + dbz * dbz);
+    });
 
     // 1. Opaque pass (frustum-culled sections)
     if (op_vbo_ && op_count_ > 0u) {

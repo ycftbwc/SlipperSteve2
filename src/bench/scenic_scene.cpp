@@ -367,9 +367,12 @@ void build_scenic_showcase_world(ChunkWorld& world) {
             const float water_dist = std::min(rd, lake_d * 0.72f);
             if (water_dist < 8.5f) {
                 const float wt = water_dist / 8.5f;
-                const float carve = (1.0f - wt * wt) * 7.5f;
-                h = std::min(h, 64.5f - carve);
-                if (water_dist < 5.0f) biome = 7;  // River
+                const float carve = (1.0f - wt * wt) * 7.8f;
+                h = std::min(h, 64.2f - carve);
+                if (water_dist < 5.5f) {
+                    h = std::min(h, 59.5f);  // smooth deep sandy basin (no awkward 1-block steps)
+                    biome = 7;  // River
+                }
             }
 
             const int top_y = std::clamp(static_cast<int>(std::floor(h)), 55, 92);

@@ -41,25 +41,35 @@ def run_case(label: str, args: list[str], warmup: float = 5.0, seconds: float = 
         cmd += ["--benchmark", "--warmup", f"{warmup:.1f}", "--seconds", f"{seconds:.1f}", "--json"]
     print(f"[RUN] {label} | mem_avail={read_mem_avail_mib():.0f} MiB | gpu_mhz={read_gpu_freq_mhz()}", flush=True)
     t0 = time.monotonic()
-    p = subprocess.run(cmd, text=True, capture_output=True, timeout=180)
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    freqs = []
+    while p.poll() is None:
+        f = read_gpu_freq_mhz()
+        if f > 0:
+            freqs.append(f)
+        time.sleep(0.25)
+    out, err = p.communicate()
     dt = time.monotonic() - t0
     if p.returncode != 0:
-        print(f"  [FAIL] rc={p.returncode} stderr={p.stderr.strip()[:400]}", flush=True)
+        print(f"  [FAIL] rc={p.returncode} stderr={err.strip()[:400]}", flush=True)
         return None
     gpu_end = read_gpu_freq_mhz()
+    avg_mhz = round(sum(freqs) / len(freqs), 1) if freqs else gpu_end
     stats = None
-    for line in p.stdout.splitlines():
+    for line in out.splitlines():
         line = line.strip()
         if line.startswith("{") and '"avg_fps"' in line:
             stats = json.loads(line)
             stats["gpu_mhz_end"] = gpu_end
+            stats["avg_gpu_mhz"] = avg_mhz
             stats["wall_s"] = round(dt, 2)
     if stats:
         print(
             f"  [OK] {stats['avg_fps']:6.1f} FPS | 1%={stats['low_1pct_fps']:5.1f} | "
             f"p50={stats['p50_ms']:5.2f}ms p99={stats['p99_ms']:5.2f}ms | "
             f"cpu={stats['avg_cpu_ms']:.2f} gpu={stats['avg_gpu_ms']:.2f}ms | "
-            f"RSS={stats['rss_mib']:.1f} MiB | launch={stats['launch_ms']:.0f}ms | quads={stats['total_quads']}",
+            f"mhz={stats['avg_gpu_mhz']:.0f} | RSS={stats['rss_mib']:.1f} MiB | "
+            f"launch={stats['launch_ms']:.0f}ms | quads={stats['total_quads']}",
             flush=True,
         )
     else:
