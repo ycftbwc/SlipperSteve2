@@ -2940,6 +2940,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
     const Vec3 sky_zen = last_light_.sky_zen, sky_hor = last_light_.sky_hor, ground_col = last_light_.ground_col;
     const float fog_inv = last_light_.fog_inv, fog_bias = last_light_.fog_bias;
     const float torch_flicker = last_light_.torch_flicker;
+    const float day_factor = last_light_.day_factor;
     const bool shadows_active = last_light_.shadows_active && active_shadow_tex_ != 0u;
 
     float dyn_pr[16]{}, dyn_c[16]{};
