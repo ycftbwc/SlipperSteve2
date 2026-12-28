@@ -209,9 +209,7 @@ void build_cottage(ChunkWorld& w, int x0, int y0, int z0) {
     w.set_block_state(x0 + 8, y0 + 1, z0 - 1, blk(3));
     w.set_block_state(x0 + 8, y0 + 2, z0 - 1, blk(38, 4));  // red tulip
 
-    // Warm recessed porch glowstone lanterns flanking entrance
-    w.set_block_state(x0 + 4, y0 + 4, z0 - 1, blk(89));
-    w.set_block_state(x0 + 6, y0 + 4, z0 - 1, blk(89));
+    // Porch doorway already lit warmly by wall torches & fence-post lanterns (no bulky glowstone blocks!)
 
     // Brick chimney & interior glowing hearth
     for (int y = y0 + 1; y <= y0 + 11; ++y) {
@@ -418,7 +416,12 @@ void build_scenic_showcase_world(ChunkWorld& world) {
                         st = (biome == 5 && bank_n > 0.45f) ? blk(3, 2) : blk(2);  // podzol / grass
                     }
                 } else if (y >= top_y - 3) {
-                    st = (top_y <= kWaterY + 1) ? blk(12) : ((top_y >= 73) ? blk(1) : blk(3));
+                    if (top_y <= kWaterY + 1) st = blk(12);
+                    else if (top_y >= 73) st = blk(1);
+                    else if (top_y >= 67) {
+                        const int band = (y + static_cast<int>(std::sin(fx * 0.14f - fz * 0.11f) * 1.4f)) & 3;
+                        st = (y == top_y - 1) ? blk(3) : ((band == 0) ? blk(48) : ((band == 2) ? blk(1, 5) : blk(1)));
+                    } else st = blk(3);
                 } else if (y >= 50 && y <= 82 && top_y >= 72) {
                     // Coherent geological cliff strata instead of speckled granite/diorite/coal dots
                     const float warp = std::sin(fx * 0.09f - fz * 0.06f) * 2.0f;
@@ -456,7 +459,7 @@ void build_scenic_showcase_world(ChunkWorld& world) {
     world.set_block_state(20, 64, 10, blk(85));
     world.set_block_state(20, 65, 10, blk(50, 5));
 
-    // 4. Dramatic Waterfall tucked cleanly into a solid grounded cliff backing!
+    // 4. Dramatic Waterfall tucked cleanly into a solid grounded cliff backing (continuous vertical drop!)
     for (int x = -18; x <= -12; ++x) {
         for (int z = 13; z <= 17; ++z) {
             for (int y = 60; y <= 75; ++y) {
@@ -473,16 +476,25 @@ void build_scenic_showcase_world(ChunkWorld& world) {
             world.set_block_state(x, 76, z, blk(9));
         }
     }
-    for (int y = 72; y <= 76; ++y) {
+    for (int y = 62; y <= 76; ++y) {
         for (int z = 14; z <= 16; ++z) {
             world.set_block_state(-11, y, z, blk(8));
         }
     }
-    for (int y = 62; y <= 72; ++y) {
+    // Clear pocket directly in front of the continuous vertical cascade so it plunges cleanly into the pool
+    for (int y = 63; y <= 75; ++y) {
         for (int z = 14; z <= 16; ++z) {
-            world.set_block_state(-10, y, z, blk(8));
+            world.set_block_state(-10, y, z, 0u);
         }
     }
+    // Layered mossy cobble & stone boulders framing the waterfall flanks
+    world.set_block_state(-11, 63, 12, blk(48));
+    world.set_block_state(-10, 63, 12, blk(4));
+    world.set_block_state(-11, 64, 12, blk(1, 5));
+    world.set_block_state(-11, 63, 18, blk(48));
+    world.set_block_state(-10, 63, 18, blk(4));
+    world.set_block_state(-11, 64, 18, blk(48));
+    world.set_block_state(-12, 65, 18, blk(1, 5));
     // Organic elliptical splash plunge pool feeding smoothly into the river (zero trench or isolated dirt pillar!)
     for (int x = -11; x <= 14; ++x) {
         for (int z = 10; z <= 21; ++z) {
@@ -538,13 +550,14 @@ void build_scenic_showcase_world(ChunkWorld& world) {
             world.set_block_state(x, 62, z, blk(49));  // obsidian rim
         }
     }
-    // Mine entrance rails leading out of the cave & wooden service ladder
+    // Mine entrance rails leading out of the cave & wooden service ladder flush against inner cavern wall
     for (int rx = -20; rx <= -10; ++rx) {
         world.set_block_state(rx, 63, 25, blk(4));
         world.set_block_state(rx, 64, 25, (rx % 4 == 0) ? blk(27, 1) : blk(66, 1));
     }
     for (int ly = 64; ly <= 69; ++ly) {
-        world.set_block_state(-12, ly, 23, blk(65, 5));
+        world.set_block_state(-14, ly, 21, blk(1));
+        world.set_block_state(-14, ly, 22, blk(65, 3));  // flush against z=21 wall, facing +Z into cavern
     }
     world.set_block_state(-13, 66, 22, blk(50, 5));
     world.set_block_state(-13, 66, 30, blk(50, 5));
@@ -622,8 +635,8 @@ CameraPreset get_showcase_preset(const std::string& name) {
         return {{10.5f, 68.5f, -18.5f}, 42.0f, 7.0f, {-3.0f, 67.5f, -3.0f}, 18.0f, 8.0f};
     }
     if (name == "cave") {
-        // Looking directly into recessed cave mouth: ores, torches & glowing lava pool
-        return {{-5.5f, 66.8f, 24.5f}, 96.0f, 4.0f, {-20.0f, 65.5f, 26.0f}, 14.0f, 4.0f};
+        // Looking directly into moody ore-lined cavern mouth: glowing ores, rails, ladder, torches & lava pool
+        return {{-9.2f, 66.2f, 25.2f}, 95.0f, 5.0f, {-20.5f, 65.5f, 26.0f}, 11.0f, 3.0f};
     }
     if (name == "water") {
         // Across the lake looking toward the waterfall, pier, lily pads & cottage
@@ -669,14 +682,15 @@ void populate_combat_stress_entities(EntityManager& em, float time_sec) {
         e.pos_y = e.prev_y = e.target_y = y;
         e.pos_z = e.prev_z = e.target_z = z;
 
-        // Orient front fighters roughly toward the hero camera at (6.2, -20.5) so faces are clearly showcased
+        // Orient hero foreground fighters at dynamic 3/4 angles so billowing 3D capes & armor silhouettes shine!
         const float look_dx = 6.2f - x;
         const float look_dz = -20.5f - z;
         const float face_cam_yaw = std::atan2(look_dx, look_dz) * 57.29578f;
         const float fight_yaw = (-ang * 57.29578f) + 90.0f;
-        const float yaw = (i < 8) ? face_cam_yaw : (is_mob ? face_cam_yaw : fight_yaw);
+        float yaw = (i < 8) ? face_cam_yaw : (is_mob ? face_cam_yaw : fight_yaw);
+        if (!is_mob && (i == 0 || i == 3 || i == 6)) yaw = face_cam_yaw + ((i == 3) ? -125.0f : 122.0f);
         e.yaw = e.prev_yaw = yaw;
-        e.head_yaw = e.prev_head_yaw = face_cam_yaw;
+        e.head_yaw = e.prev_head_yaw = (!is_mob && (i == 0 || i == 3 || i == 6)) ? (yaw + 30.0f) : face_cam_yaw;
         e.pitch = std::sin(time_sec * 1.4f + i) * 6.0f;
         e.swing_ticks = (!is_mob && (i % 3 == 0)) ? ((static_cast<int>(time_sec * 10.0f) + i) % 7) : 0;
         e.hurt_ticks = (i == 5 || i == 17) ? ((static_cast<int>(time_sec * 6.0f) % 8 == 0) ? 6 : 0) : 0;

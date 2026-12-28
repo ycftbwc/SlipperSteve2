@@ -319,7 +319,7 @@ void draw_dynamic_crosshair(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h
     hud.push_rect(cx - 1.0f, cy - 1.0f, 2.0f, 2.0f, rgba);
 }
 
-constexpr int kGfxMenuRows = 11;
+constexpr int kGfxMenuRows = 12;
 
 void cycle_gfx_option(ss::Config& cfg, int row, int dir, bool& combat_toggle) {
     static const char* kQuals[] = {"low", "balanced", "high", "ultra", "pvp"};
@@ -355,6 +355,7 @@ void cycle_gfx_option(ss::Config& cfg, int row, int dir, bool& combat_toggle) {
             cfg.time_of_day = kTimes[(cur + dir + 5) % 5];
             break;
         }
+        case 11: cfg.show_fps_corner = !cfg.show_fps_corner; break;
         default: break;
     }
 }
@@ -371,7 +372,7 @@ void draw_graphics_menu(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
 
     const char* labels[kGfxMenuRows] = {
         "Quality", "Mood", "Weather", "Particles", "Shadows",
-        "Dyn Lights", "3D Capes", "Clouds", "Fog", "FXAA", "Time"
+        "Dyn Lights", "3D Capes", "Clouds", "Fog", "FXAA", "Time", "FPS Pill"
     };
     char vals[kGfxMenuRows][32]{};
     std::snprintf(vals[0], 32, "%s", cfg.quality.c_str());
@@ -385,6 +386,7 @@ void draw_graphics_menu(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
     std::snprintf(vals[8], 32, "%s", cfg.fog ? "ON" : "OFF");
     std::snprintf(vals[9], 32, "%s", cfg.fxaa ? "ON" : "OFF");
     std::snprintf(vals[10], 32, "%.0f", cfg.time_of_day);
+    std::snprintf(vals[11], 32, "%s", cfg.show_fps_corner ? "ON" : "OFF");
 
     for (int i = 0; i < kGfxMenuRows; ++i) {
         const float ry = my + 36.0f + static_cast<float>(i) * 24.0f;
@@ -514,6 +516,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
     bool gfx_menu_open = false;
     int gfx_menu_sel = 0;
     bool show_f3 = cfg.show_f3;
+    bool hide_hud = false;
     bool cinematic = cfg.cinematic_camera;
     double live_fps = 0.0;
     double live_gpu_ms = 0.0;
@@ -577,6 +580,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         fp.shadow_res = cfg.effective_shadow_res();
         fp.mood_id = cfg.effective_mood_id();
         fp.wetness = (cfg.weather == "rain") ? 0.85f : 0.0f;
+        fp.snow_amount = (cfg.weather == "snow") ? 0.85f : 0.0f;
         const int bx = static_cast<int>(std::floor(eye.x));
         const int by = static_cast<int>(std::floor(eye.y));
         const int bz = static_cast<int>(std::floor(eye.z));
@@ -596,16 +600,19 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
     collect_dyn_lights(eye, -1, combat_active ? &combat_em : nullptr, 0.0, -1,
                        cfg.dynamic_lights, fp.dyn_lights, edl, fp.dyn_light_count);
     {
-        ss::TexturedRenderStats st = tworld.begin_hdr_pass(fp);
-        if (combat_active && need_entity_gl) {
-            const auto& wl = tworld.last_lighting();
+        const bool draw_ents = (combat_active && need_entity_gl);
+        ss::Mat4 lvp{};
+        if (draw_ents) {
             entity_renderer.prepare_entities(&tworld.last_frustum(), fp.eye, combat_em, 0.0, -1, 0,
-                                             nullptr, nullptr, false, 8, 0.0f, cfg.capes, wl.day_factor);
-            ss::Mat4 lvp{};
-            if (tworld.begin_entity_shadow_pass(lvp)) {
-                entity_renderer.draw_shadow(lvp, 0);
-                tworld.end_entity_shadow_pass();
-            }
+                                             nullptr, nullptr, false, 8, 0.0f, cfg.capes, tworld.last_lighting().day_factor);
+        }
+        if (tworld.prepare_shadows(fp, draw_ents, lvp)) {
+            entity_renderer.draw_shadow(lvp, 0);
+            tworld.end_entity_shadow_pass();
+        }
+        ss::TexturedRenderStats st = tworld.begin_hdr_pass(fp);
+        if (draw_ents) {
+            const auto& wl = tworld.last_lighting();
             ss::EntityLightParams elp{wl.sun_dir, wl.sun_col, wl.sky_zen, wl.sky_hor, wl.ground_col, wl.fog_inv, wl.fog_bias};
             elp.shadows_active = wl.shadows_active;
             elp.shadow_tex = tworld.shadow_tex();
@@ -687,6 +694,8 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
                     window.set_ui_open(gfx_menu_open);
                     if (gfx_menu_open) window.unlock_pointer();
                     else window.request_auto_lock();
+                } else if (ev.evdev_code == KEY_F1) {
+                    hide_hud = !hide_hud;
                 } else if (ev.evdev_code == KEY_F3) {
                     show_f3 = !show_f3;
                 } else if (ev.evdev_code == KEY_F8) {
@@ -771,17 +780,20 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         collect_dyn_lights(eye, -1, combat_active ? &combat_em : nullptr, 0.0, -1,
                            cfg.dynamic_lights, fp.dyn_lights, edl, fp.dyn_light_count);
 
-        ss::TexturedRenderStats st = tworld.begin_hdr_pass(fp);
-        const auto& wl = tworld.last_lighting();
-        if (combat_active && need_entity_gl) {
+        const bool draw_ents = (combat_active && need_entity_gl);
+        ss::Mat4 lvp{};
+        if (draw_ents) {
             entity_renderer.prepare_entities(&tworld.last_frustum(), fp.eye, combat_em, 0.0, -1, slot % 3u,
                                              nullptr, nullptr, false, 8, static_cast<float>(t_sec),
-                                             cfg.capes, wl.day_factor);
-            ss::Mat4 lvp{};
-            if (tworld.begin_entity_shadow_pass(lvp)) {
-                entity_renderer.draw_shadow(lvp, slot % 3u);
-                tworld.end_entity_shadow_pass();
-            }
+                                             cfg.capes, tworld.last_lighting().day_factor);
+        }
+        if (tworld.prepare_shadows(fp, draw_ents, lvp)) {
+            entity_renderer.draw_shadow(lvp, slot % 3u);
+            tworld.end_entity_shadow_pass();
+        }
+        ss::TexturedRenderStats st = tworld.begin_hdr_pass(fp);
+        const auto& wl = tworld.last_lighting();
+        if (draw_ents) {
             ss::EntityLightParams elp{wl.sun_dir, wl.sun_col, wl.sky_zen, wl.sky_hor, wl.ground_col, wl.fog_inv, wl.fog_bias};
             elp.shadows_active = wl.shadows_active;
             elp.shadow_tex = tworld.shadow_tex();
@@ -803,12 +815,17 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
 
         tworld.end_hdr_and_resolve(fp, st, window.target_fbo());
 
-        if (can_draw_hud && (show_f3 || gfx_menu_open || cfg.show_hud_in_bench)) {
+        if (can_draw_hud && ((!hide_hud && (show_f3 || cfg.show_fps_corner || cfg.show_hud_in_bench)) || gfx_menu_open)) {
             hud.begin_frame(slot % 3u);
             if (show_f3) {
                 draw_better_f3(hud, window.width(), cfg, live_fps, live_gpu_ms,
                                st.visible_sections, tworld.total_quads(), particles.last_particle_count(),
                                eye, yaw_deg, pitch_deg, &world, cfg.time_of_day, cfg.weather, gl_renderer_str);
+            } else if (cfg.show_fps_corner) {
+                char fb[32];
+                std::snprintf(fb, sizeof(fb), "%.0f FPS", live_fps);
+                hud.push_rect(8.0f, 8.0f, static_cast<float>(std::strlen(fb)) * 8.0f + 10.0f, 14.0f, 0x99000000u);
+                hud.push_text(13.0f, 11.0f, 1.0f, 0xFF88FFAAu, fb);
             }
             if (gfx_menu_open) {
                 draw_graphics_menu(hud, window.width(), window.height(), cfg, gfx_menu_sel);
@@ -1299,6 +1316,7 @@ int main(int argc, char** argv) {
     bool gfx_menu_open = false;
     int gfx_menu_sel = 0;
     bool show_f3 = cfg.show_f3;
+    bool hide_hud = false;
     bool cinematic = cfg.cinematic_camera;
     float zoom_blend = 0.0f;
     float cin_yaw_vel = 0.0f, cin_pitch_vel = 0.0f;
@@ -1458,6 +1476,10 @@ int main(int argc, char** argv) {
                 if (ev.evdev_code == KEY_F6 && streaming_mode) {
                     switcher_open = !switcher_open;
                     if (switcher_open) window.unlock_pointer();
+                    continue;
+                }
+                if (ev.evdev_code == KEY_F1) {
+                    hide_hud = !hide_hud;
                     continue;
                 }
                 if (ev.evdev_code == KEY_F3) {
@@ -1979,7 +2001,8 @@ int main(int argc, char** argv) {
         const float t_anim_sec = static_cast<float>(static_cast<double>(t_frame_start - t_loop_start) * 1e-9);
         bool hud_2d_state = false;
         ss::RenderFrameMetrics rm{};
-        const bool draw_hud = (!offline_bench || cfg.show_hud_in_bench || online_mode || switcher_open || gfx_menu_open || show_f3);
+        const bool draw_hud = (!hide_hud || gfx_menu_open || switcher_open) &&
+                              (!offline_bench || cfg.show_hud_in_bench || online_mode || switcher_open || gfx_menu_open || show_f3 || cfg.show_fps_corner);
 
         if (use_textured_world) {
             ss::TexturedFrameParams fp{};
@@ -1999,6 +2022,7 @@ int main(int argc, char** argv) {
             std::string active_weather = cfg.weather;
             if (online_mode && session.rain_strength > 0.1f && active_weather == "clear") active_weather = "rain";
             fp.wetness = (active_weather == "rain") ? (online_mode && session.rain_strength > 0.05f ? session.rain_strength : 0.85f) : 0.0f;
+            fp.snow_amount = (active_weather == "snow") ? 0.85f : 0.0f;
             fp.hurt_vignette = (online_mode && t_frame_start < hurt_flash_until_ns) ? 0.85f : 0.0f;
             const int ebb = world.get_block_state(static_cast<int>(std::floor(eye.x)),
                                                   static_cast<int>(std::floor(eye.y)),
@@ -2012,6 +2036,17 @@ int main(int argc, char** argv) {
                                frame_alpha, online_mode ? session.entity_id : -1,
                                cfg.dynamic_lights, fp.dyn_lights, edl, fp.dyn_light_count);
 
+            if (online_mode) {
+                entity_renderer.prepare_entities(&tworld.last_frustum(), eye, session.entities, frame_alpha,
+                                                 session.entity_id, online_slot, &world, &palette,
+                                                 cfg.entity_culling, cfg.render_distance, t_anim_sec,
+                                                 cfg.capes, tworld.last_lighting().day_factor);
+            }
+            ss::Mat4 lvp{};
+            if (tworld.prepare_shadows(fp, online_mode, lvp)) {
+                entity_renderer.draw_shadow(lvp, online_slot);
+                tworld.end_entity_shadow_pass();
+            }
             ss::TexturedRenderStats trs = tworld.begin_hdr_pass(fp);
             const auto& wl = tworld.last_lighting();
             ss::EntityLightParams elp{wl.sun_dir, wl.sun_col, wl.sky_zen, wl.sky_hor, wl.ground_col, wl.fog_inv, wl.fog_bias};
@@ -2023,15 +2058,6 @@ int main(int argc, char** argv) {
             elp.capes_enabled = cfg.capes;
             elp.day_factor = wl.day_factor;
             if (online_mode) {
-                entity_renderer.prepare_entities(&tworld.last_frustum(), eye, session.entities, frame_alpha,
-                                                 session.entity_id, online_slot, &world, &palette,
-                                                 cfg.entity_culling, cfg.render_distance, t_anim_sec,
-                                                 cfg.capes, wl.day_factor);
-                ss::Mat4 lvp{};
-                if (tworld.begin_entity_shadow_pass(lvp)) {
-                    entity_renderer.draw_shadow(lvp, online_slot);
-                    tworld.end_entity_shadow_pass();
-                }
                 entity_renderer.draw_prepared(vp, eye, online_slot, &elp);
             }
             const ss::Vec3 cfwd = ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg));
@@ -2628,6 +2654,11 @@ int main(int argc, char** argv) {
                                last_vis_sections, q, particles.last_particle_count(),
                                eye, yaw_deg, pitch_deg, online_mode ? &world : nullptr,
                                tod, cfg.weather, gl_renderer);
+            } else if (cfg.show_fps_corner) {
+                char fb[32];
+                std::snprintf(fb, sizeof(fb), "%.0f FPS", live_fps);
+                hud.push_rect(8.0f, 8.0f, static_cast<float>(std::strlen(fb)) * 8.0f + 10.0f, 14.0f, 0x99000000u);
+                hud.push_text(13.0f, 11.0f, 1.0f, 0xFF88FFAAu, fb);
             }
             if (gfx_menu_open) {
                 draw_graphics_menu(hud, window.width(), window.height(), cfg, gfx_menu_sel);

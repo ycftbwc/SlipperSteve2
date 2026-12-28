@@ -130,10 +130,11 @@ struct TexturedFrameParams {
     bool fxaa = true;
     bool clouds_enabled = true;
     bool fog_enabled = true;
-    int shadow_res = 768;
+    int shadow_res = 512;
     int dimension = 0;         // 0=Overworld, -1=Nether, 1=End
     int mood_id = 0;           // 0=Natural, 1=Vibrant, 2=Cinematic, 3=Nostalgia, 4=Horror
     float wetness = 0.0f;      // 0..1 rain puddle gloss
+    float snow_amount = 0.0f;  // 0..1 cool winter sky/haze
     float hurt_vignette = 0.0f;
     bool underwater = false;
     DynamicLight dyn_lights[4]{};
@@ -151,9 +152,9 @@ public:
     TexturedWorldRenderer& operator=(const TexturedWorldRenderer&) = delete;
 
     bool init(uint32_t win_w, uint32_t win_h, const std::string& pack_path,
-              const std::string& tex_compress, BlockPalette& pal, int shadow_res = 768);
+              const std::string& tex_compress, BlockPalette& pal, int shadow_res = 512);
     bool init_streaming(uint32_t win_w, uint32_t win_h, const std::string& pack_path,
-                        const std::string& tex_compress, BlockPalette& pal, int shadow_res = 768);
+                        const std::string& tex_compress, BlockPalette& pal, int shadow_res = 512);
     void destroy();
     void resize(uint32_t win_w, uint32_t win_h);
     void set_shadow_res(int shadow_res);
@@ -170,17 +171,21 @@ public:
     uint32_t tile_res() const { return pack_meta_.tile_res; }
     uint32_t layer_count() const { return pack_meta_.layer_count; }
     const std::string& tex_format_name() const { return tex_format_name_; }
-    uint32_t shadow_tex() const { return shadow_tex_; }
+    uint32_t shadow_tex() const { return active_shadow_tex_; }
     uint32_t hdr_fbo() const { return hdr_fbo_; }
     uint32_t hdr_depth_tex() const { return hdr_depth_tex_; }
     uint32_t albedo_arr() const { return albedo_arr_; }
     bool is_streaming() const { return streaming_; }
 
+    // Prepares lighting + world shadow map BEFORE begin_hdr_pass.
+    // Returns true (and binds shadow_fbo_ for entity depth draws) only when entity shadows should be stamped;
+    // when false, active_shadow_tex_ points directly at world_shadow_tex_ with zero FBO blit!
+    bool prepare_shadows(const TexturedFrameParams& p, bool will_draw_entity_shadows, Mat4& out_light_vp);
     TexturedRenderStats begin_hdr_pass(const TexturedFrameParams& p);
     // Optional hook right after begin_hdr_pass to stamp moving entities into the active shadow_fbo_.
     bool begin_entity_shadow_pass(Mat4& out_light_vp);
     void end_entity_shadow_pass();
-    // Draws translucent pass (depth copy + Beer-Lambert water + foam + waterfall) and resolves HDR -> target_fbo.
+    // Draws translucent pass (vertex-interpolated Beer-Lambert water + foam + waterfall) and resolves HDR -> target_fbo.
     void end_hdr_and_resolve(const TexturedFrameParams& p, TexturedRenderStats& stats,
                              uint32_t target_fbo = 0);
 
@@ -234,16 +239,16 @@ private:
     uint32_t hdr_fbo_ = 0;
     uint32_t hdr_color_tex_ = 0;
     uint32_t hdr_depth_tex_ = 0;
-    uint32_t depth_copy_fbo_ = 0;
-    uint32_t scene_depth_copy_ = 0;
     uint32_t win_w_ = 1024;
     uint32_t win_h_ = 768;
 
-    int shadow_res_ = 768;
+    int shadow_res_ = 512;
     uint32_t world_shadow_fbo_ = 0;
     uint32_t world_shadow_tex_ = 0;
     uint32_t shadow_fbo_ = 0;
     uint32_t shadow_tex_ = 0;
+    uint32_t active_shadow_tex_ = 0;
+    bool shadow_prepared_ = false;
     bool shadow_world_dirty_ = true;
     bool shadow_valid_ = false;
     Vec3 last_shadow_eye_{1e9f, 1e9f, 1e9f};
@@ -272,7 +277,7 @@ private:
     int32_t sh_op_vp_ = -1, sh_cu_vp_ = -1, sh_cu_time_ = -1;
     int32_t s_u_inv_vp_ = -1, s_u_eye_ = -1, s_u_sun_dir_ = -1, s_u_time_ = -1;
     int32_t s_u_tod_ = -1, s_u_zen_ = -1, s_u_hor_ = -1, s_u_day_ = -1;
-    int32_t s_u_clouds_ = -1, s_u_dim_ = -1, s_u_underwater_ = -1;
+    int32_t s_u_clouds_ = -1, s_u_dim_ = -1, s_u_underwater_ = -1, s_u_wetness_ = -1;
     int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1, r_fxaa_mood_ = -1, r_fxaa_vig_ = -1, r_fxaa_uw_ = -1;
     int32_t r_fast_exposure_ = -1, r_fast_mood_ = -1, r_fast_vig_ = -1, r_fast_uw_ = -1;
 };

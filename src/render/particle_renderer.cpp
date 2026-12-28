@@ -393,7 +393,7 @@ void ParticleRenderer::update_and_render(
             float sy = eye.y + 10.0f - std::fmod(by + time_sec * fall_speed + 2000.0f, box_h);
             if (is_snow) {
                 const float drift = std::sin(time_sec * 1.6f + hash_f01(s + 4) * 6.28f) * 0.55f;
-                const float psize = 0.055f + 0.045f * hash_f01(s + 5);
+                const float psize = 0.070f + 0.045f * hash_f01(s + 5);
                 if (world) {
                     const uint8_t sl = world->get_sky_light(
                         static_cast<int>(std::floor(sx + drift)),
@@ -402,7 +402,7 @@ void ParticleRenderer::update_and_render(
                     if (sl < 12u) continue;
                 }
                 staging_.push_back({{sx + drift, sy, sz}, psize, {0, 0, 0},
-                                    pack_pr_color(0.95f, 0.97f, 1.0f, 0.78f, kModeSoft)});
+                                    pack_pr_color(0.96f, 0.98f, 1.0f, 0.86f, kModeSoft)});
             } else {
                 const int ix = static_cast<int>(std::floor(sx));
                 const int iy = static_cast<int>(std::floor(sy));
@@ -411,16 +411,16 @@ void ParticleRenderer::update_and_render(
                     const uint8_t sl = world->get_sky_light(ix, iy, iz);
                     if (sl < 12u) continue;
                 }
-                staging_.push_back({{sx, sy, sz}, 0.14f, {wind_x * 0.06f, 0.92f, wind_z * 0.06f},
-                                    pack_pr_color(0.74f, 0.84f, 0.96f, 0.42f, kModeStreak)});
+                staging_.push_back({{sx, sy, sz}, 0.22f, {wind_x * 0.08f, 1.25f, wind_z * 0.08f},
+                                    pack_pr_color(0.80f, 0.88f, 0.98f, 0.66f, kModeStreak)});
                 // Periodic splash ripple on surface right under a subset of raindrops
-                if (i < 120 && world && staging_.size() < kMaxParticles) {
+                if (i < 180 && world && staging_.size() < kMaxParticles) {
                     const uint16_t cur = world->get_block_state(ix, iy - 1, iz);
                     const uint16_t at  = world->get_block_state(ix, iy, iz);
                     if (cur != 0u && at == 0u) {
                         staging_.push_back({{sx, static_cast<float>(iy) + 0.04f, sz},
-                                            0.26f, {0, 0, 0},
-                                            pack_pr_color(0.84f, 0.92f, 1.0f, 0.34f, kModeSplash)});
+                                            0.34f, {0, 0, 0},
+                                            pack_pr_color(0.88f, 0.94f, 1.0f, 0.50f, kModeSplash)});
                     }
                 }
             }

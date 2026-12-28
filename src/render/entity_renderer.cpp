@@ -138,7 +138,7 @@ void main() {
     vTintLin = tint * tint;
     vHurt = float((aColorFlags >> 24u) & 0xFu) / 15.0;
     vFlags = flags;
-    vec4 sc = uLightVP * vec4(wp + wn * 0.08, 1.0);
+    vec4 sc = uLightVP * vec4(wp + wn * 0.06, 1.0);
     vShadowPos = vec3(sc.xy * 0.5 + 0.5, sc.z);
     gl_Position = uViewProj * vec4(wp, 1.0);
 }
@@ -171,6 +171,15 @@ layout(location = 6) in vec3 vShadowPos;
 
 layout(location = 0) out vec4 fragColor;
 
+vec3 evalEntityDyn(vec4 posR, vec4 col, vec3 wp, vec3 N) {
+    vec3 toL = posR.xyz - wp;
+    float d2 = dot(toL, toL);
+    float invR = posR.w;
+    float att = clamp(1.0 - sqrt(d2) * invR, 0.0, 1.0);
+    float ndlD = max(0.28, dot(N, toL * inversesqrt(max(d2, 1e-4))));
+    return col.rgb * (att * att * ndlD * col.w);
+}
+
 void main() {
     vec3 col;
     if ((vFlags & 4u) != 0u) {
@@ -194,35 +203,40 @@ void main() {
         vec3 V = toEye * invDist;
 
         float shadowVis = 1.0;
-        if (uShadowEnabled > 0.5 && dist < 34.0) {
-            float fade = clamp((34.0 - dist) * 0.166667, 0.0, 1.0);
+        if (uShadowEnabled > 0.5 && dist2 < 961.0) {
+            float fade = clamp((31.0 - dist) * 0.166667, 0.0, 1.0);
             float sh = texture(uShadowMap, vShadowPos);
             shadowVis = mix(1.0, sh, fade * 0.85);
         }
 
         float hemi = N.y * 0.5 + 0.5;
-        vec3 skyAmb = mix(uGroundBounce * 1.75, uSkyZenith * 1.05 + uSkyHorizon * 0.92, 0.28 + 0.72 * hemi);
+        vec3 skyAmb = mix(uGroundBounce * 1.05, uSkyZenith * 0.46 + uSkyHorizon * 0.48, 0.25 + 0.75 * hemi);
         float wrapNdl = max(0.0, (dot(N, uSunDir) + 0.16) * 0.862);
         vec3 dynGlow = vec3(0.0);
-        for (int i = 0; i < uDynLightCount; ++i) {
-            vec3 lp = uDynLightPosR[i].xyz;
-            float invR = uDynLightPosR[i].w;
-            vec3 toL = lp - vWorldPos;
-            float d2 = dot(toL, toL);
-            float att = clamp(1.0 - sqrt(d2) * invR, 0.0, 1.0);
-            float ndlD = max(0.28, dot(N, toL * inversesqrt(max(d2, 1e-4))));
-            dynGlow += uDynLightCol[i].rgb * (att * att * ndlD * uDynLightCol[i].w);
+        if (uDynLightCount > 0) {
+            dynGlow += evalEntityDyn(uDynLightPosR[0], uDynLightCol[0], vWorldPos, N);
+            if (uDynLightCount > 1) {
+                dynGlow += evalEntityDyn(uDynLightPosR[1], uDynLightCol[1], vWorldPos, N);
+                if (uDynLightCount > 2) {
+                    dynGlow += evalEntityDyn(uDynLightPosR[2], uDynLightCol[2], vWorldPos, N);
+                    if (uDynLightCount > 3) {
+                        dynGlow += evalEntityDyn(uDynLightPosR[3], uDynLightCol[3], vWorldPos, N);
+                    }
+                }
+            }
         }
-        lit = col * (skyAmb * 0.72 + vec3(0.028, 0.034, 0.048) + dynGlow + uSunColor * wrapNdl * 0.78 * shadowVis);
+        lit = col * (skyAmb * 0.82 + vec3(0.018, 0.022, 0.032) + dynGlow + uSunColor * wrapNdl * 1.05 * shadowVis);
         lit = mix(lit, vec3(1.15, 0.14, 0.12), vHurt * 0.62);
 
-        float fogFactor = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
-        fogFactor = fogFactor * fogFactor * (3.0 - 2.0 * fogFactor);
-        float m1 = max(dot(-V, uSunDir), 0.0);
-        float m2 = m1 * m1;
-        float mie = m2 * m2 * m2 * 0.28;
-        vec3 fogCol = mix(uSkyHorizon, uSunColor * 0.95, mie);
-        lit = mix(lit, fogCol, fogFactor);
+        if (uFogParams.x > 0.0) {
+            float fogFactor = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
+            fogFactor = fogFactor * fogFactor * (3.0 - 2.0 * fogFactor);
+            float m1 = max(dot(-V, uSunDir), 0.0);
+            float m2 = m1 * m1;
+            float mie = m2 * m2 * m2 * 0.28;
+            vec3 fogCol = mix(uSkyHorizon, uSunColor * 0.95, mie);
+            lit = mix(lit, fogCol, fogFactor);
+        }
     }
 
     fragColor = vec4(lit, 1.0);
@@ -333,7 +347,7 @@ void armor_layer_and_tint(int16_t id, uint32_t dye_rgba, uint8_t enc_mask, int s
     else if (id >= 306 && id <= 309) {
         // Critic fix: crisp steel contrast so iron armor doesn't wash out into pale white!
         out_layer = kLayerArmorIron;
-        r = 0.76f; g = 0.79f; b = 0.84f;
+        r = 0.68f; g = 0.71f; b = 0.77f;
     } else if (id >= 314 && id <= 317) { out_layer = kLayerArmorGold; }
     else if (id >= 302 && id <= 305) { out_layer = kLayerArmorIron; r = 0.56f; g = 0.59f; b = 0.65f; }
     else if (id >= 298 && id <= 301) {
@@ -632,22 +646,22 @@ void push_creeper(std::vector<EntityPartGPU>& out, const Entity& e,
     const float hp = e.pitch * kDegToRad;
     push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, 6.0f * kPx, 4.0f * kPx,
               0.0f, -3.0f * kPx, 0.0f, 4.0f * kPx, 6.0f * kPx, 4.0f * kPx,
-              0, 16, 4, 6, 4, kLayerCreeper, body_yaw, s, 0.0f, 1, 1, 1, hurt, 0u);
+              0, 16, 4, 6, 4, kLayerCreeper, body_yaw, s, 0.0f, 0.84f, 0.88f, 0.84f, hurt, 0u);
     push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, 6.0f * kPx, 4.0f * kPx,
               0.0f, -3.0f * kPx, 0.0f, 4.0f * kPx, 6.0f * kPx, 4.0f * kPx,
-              0, 16, 4, 6, 4, kLayerCreeper, body_yaw, -s, 0.0f, 1, 1, 1, hurt, 0u);
+              0, 16, 4, 6, 4, kLayerCreeper, body_yaw, -s, 0.0f, 0.84f, 0.88f, 0.84f, hurt, 0u);
     push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, 6.0f * kPx, -4.0f * kPx,
               0.0f, -3.0f * kPx, 0.0f, 4.0f * kPx, 6.0f * kPx, 4.0f * kPx,
-              0, 16, 4, 6, 4, kLayerCreeper, body_yaw, -s, 0.0f, 1, 1, 1, hurt, 0u);
+              0, 16, 4, 6, 4, kLayerCreeper, body_yaw, -s, 0.0f, 0.84f, 0.88f, 0.84f, hurt, 0u);
     push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, 6.0f * kPx, -4.0f * kPx,
               0.0f, -3.0f * kPx, 0.0f, 4.0f * kPx, 6.0f * kPx, 4.0f * kPx,
-              0, 16, 4, 6, 4, kLayerCreeper, body_yaw, s, 0.0f, 1, 1, 1, hurt, 0u);
+              0, 16, 4, 6, 4, kLayerCreeper, body_yaw, s, 0.0f, 0.84f, 0.88f, 0.84f, hurt, 0u);
     push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 18.0f * kPx, 0.0f,
               0.0f, -6.0f * kPx, 0.0f, 8.0f * kPx, 12.0f * kPx, 4.0f * kPx,
-              16, 16, 8, 12, 4, kLayerCreeper, body_yaw, 0.0f, 0.0f, 1, 1, 1, hurt, 0u);
+              16, 16, 8, 12, 4, kLayerCreeper, body_yaw, 0.0f, 0.0f, 0.84f, 0.88f, 0.84f, hurt, 0u);
     push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 18.0f * kPx, 0.0f,
               0.0f, 4.0f * kPx, 0.0f, 8.0f * kPx, 8.0f * kPx, 8.0f * kPx,
-              0, 0, 8, 8, 8, kLayerCreeper, head_yaw, hp, 0.0f, 1, 1, 1, hurt, 0u);
+              0, 0, 8, 8, 8, kLayerCreeper, head_yaw, hp, 0.0f, 0.84f, 0.88f, 0.84f, hurt, 0u);
     if (day_factor < 0.72f) {
         const float eg = std::clamp((0.72f - day_factor) / 0.5f, 0.0f, 1.0f);
         push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 18.0f * kPx, 0.0f,
@@ -779,7 +793,7 @@ bool EntityRenderer::load_skin_array(const std::string& path) {
 }
 
 bool EntityRenderer::init(const std::string& skin_pack_path) {
-    program_ = gl::build_or_load_cached_program("entity_skinned_v3", kEntityVS, kEntityFS);
+    program_ = gl::build_or_load_cached_program("entity_skinned_v4", kEntityVS, kEntityFS);
     if (!program_) return false;
     shadow_program_ = gl::build_or_load_cached_program("entity_shadow_v1", kEntityShadowVS, kEntityShadowFS);
     if (!shadow_program_) return false;

@@ -178,6 +178,7 @@ struct Config {
     bool better_snow = true;
     bool connected_textures = true;
     bool show_f3 = false;
+    bool show_fps_corner = false;
     bool cinematic_camera = false;
     float zoom_factor = 3.5f;
 
@@ -185,7 +186,7 @@ struct Config {
         if (!shadows || quality == "low" || quality == "pvp") return 0;
         if (shadow_res >= 0) return shadow_res;
         if (quality == "high" || quality == "ultra") return 1024;
-        return 768;
+        return 512;
     }
 
     int effective_mood_id() const {
@@ -351,6 +352,8 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
         {"--ctm", &Config::connected_textures, true},
         {"--no-ctm", &Config::connected_textures, false},
         {"--f3", &Config::show_f3, true},
+        {"--fps-hud", &Config::show_fps_corner, true},
+        {"--no-fps-hud", &Config::show_fps_corner, false},
         {"--cinematic", &Config::cinematic_camera, true},
     };
 
@@ -471,6 +474,7 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 "  --biome-blend N         0 (1x1) | 1 (3x3) | 2 (5x5)\n"
                 "  --zoom-factor F         Zoom multiplier for C key (default 3.5)\n"
                 "  --f3 / --cinematic      Start with F3 debug / F8 cinematic camera\n"
+                "  --fps-hud/--no-fps-hud  Compact top-left FPS pill (Sodium Extra)\n"
                 "  --legacy-flat           Force Phase 0 flat renderer in online mode\n"
                 "  --log-gl-caps           Log GPU texture/compression/anisotropy caps\n"
                 "  --headless              Silent offscreen UHD 605 EGL mode (no window/audio)\n");
