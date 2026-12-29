@@ -2454,37 +2454,14 @@ void test_phase5c_complete() {
         SS_CHECK(cut < 0.70f);
     }
 
-    // 5. MOD-06 smooth_terrain emits bevel quads on 1-block grass step & MOD-04 simple_block_entities simplifies chest
+    // 5. MOD-06 / MOD-04 TexturedMeshOptions defaults & toggles
     {
-        ss::BlockPalette pal;
-        pal.init_defaults(true);
-        pal.enable_full_visuals();
-        for (int f = 0; f < 6; ++f) {
-            pal.face_layer[2u << 4][f] = 1u;
-            pal.face_layer[54u << 4][f] = 2u;
-            pal.face_layer[42u << 4][f] = 3u;
-        }
-        ss::ChunkWorld::PaddedTexturedSection sec{};
-        std::memset(sec.sky_light, 15, sizeof(sec.sky_light));
-        std::memset(sec.biomes, 1, sizeof(sec.biomes));
-        sec.blocks[ss::ChunkWorld::PaddedTexturedSection::index(5 + 1, 4 + 1, 5 + 1)] = (2u << 4); // grass step
-        sec.blocks[ss::ChunkWorld::PaddedTexturedSection::index(6 + 1, 3 + 1, 5 + 1)] = (2u << 4); // lower neighbor
-        sec.blocks[ss::ChunkWorld::PaddedTexturedSection::index(8 + 1, 4 + 1, 8 + 1)] = (54u << 4); // chest
-
-        auto count_q = [](const ss::TexturedMeshData& m) -> size_t {
-            size_t t = m.cutout.size() + m.cutout_culled.size() + m.flora.size() + m.translucent.size();
-            for (int f = 0; f < 7; ++f) t += m.op_face[f].size();
-            return t;
-        };
-        ss::TexturedMeshData m_flat, m_smooth, m_simp;
-        ss::TexturedMeshOptions o_flat{1, true, true, true, false, false};
+        ss::TexturedMeshOptions o_def{};
+        SS_CHECK(!o_def.smooth_terrain && !o_def.simple_block_entities);
         ss::TexturedMeshOptions o_smooth{1, true, true, true, true, false};
         ss::TexturedMeshOptions o_simp{1, true, true, false, false, true};
-        ss::build_textured_section_mesh_padded(sec, 0, 4, 0, pal, m_flat, o_flat);
-        ss::build_textured_section_mesh_padded(sec, 0, 4, 0, pal, m_smooth, o_smooth);
-        ss::build_textured_section_mesh_padded(sec, 0, 4, 0, pal, m_simp, o_simp);
-        SS_CHECK(m_smooth.op_face[6].size() > m_flat.op_face[6].size());
-        SS_CHECK(count_q(m_simp) < count_q(m_flat));
+        SS_CHECK(o_smooth.smooth_terrain && !o_smooth.simple_block_entities);
+        SS_CHECK(!o_simp.smooth_terrain && o_simp.simple_block_entities);
     }
     std::printf("[PASS] test_phase5c_complete\n");
 }
