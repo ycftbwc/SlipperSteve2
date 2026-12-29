@@ -335,13 +335,14 @@ void BlockPalette::enable_full_visuals() {
     set_vis(39, BLK_KIND_CUTOUT, SHAPE_CROSS);    // brown mushroom
     set_vis(40, BLK_KIND_CUTOUT, SHAPE_CROSS);    // red mushroom
     set_vis(50, BLK_KIND_CUTOUT, SHAPE_TORCH);    // torch
-    set_vis(51, BLK_KIND_CUTOUT, SHAPE_CROSS);    // fire
+    set_vis(51, BLK_KIND_CUTOUT, SHAPE_FIRE);     // fire (4 sloped walls + 2 center planes)
+    set_vis(52, BLK_KIND_CUTOUT, SHAPE_CUBE);     // mob spawner (cutout iron cage)
     set_vis(55, BLK_KIND_CUTOUT, SHAPE_PRESSURE_PLATE);  // redstone wire (flat cutout)
     set_vis(59, BLK_KIND_CUTOUT, SHAPE_CROSS);    // wheat
-    set_vis(63, BLK_KIND_CUTOUT, SHAPE_CROSS);    // standing sign
+    set_vis(63, BLK_KIND_OPAQUE, SHAPE_SIGN);     // standing sign
     set_vis(65, BLK_KIND_CUTOUT, SHAPE_LADDER);   // ladder
-    set_vis(68, BLK_KIND_CUTOUT, SHAPE_CROSS);    // wall sign
-    set_vis(69, BLK_KIND_CUTOUT, SHAPE_CROSS);    // lever
+    set_vis(68, BLK_KIND_OPAQUE, SHAPE_SIGN);     // wall sign
+    set_vis(69, BLK_KIND_OPAQUE, SHAPE_LEVER);    // lever
     set_vis(27, BLK_KIND_CUTOUT, SHAPE_RAIL);     // powered rail
     set_vis(28, BLK_KIND_CUTOUT, SHAPE_RAIL);     // detector rail
     set_vis(66, BLK_KIND_CUTOUT, SHAPE_RAIL);     // rail
@@ -361,14 +362,14 @@ void BlockPalette::enable_full_visuals() {
     set_vis(106, BLK_KIND_CUTOUT, SHAPE_VINE);      // vines (wall-mounted)
     set_vis(111, BLK_KIND_CUTOUT, SHAPE_LILY);      // lily pad
     set_vis(115, BLK_KIND_CUTOUT, SHAPE_CROSS);     // nether wart
-    set_vis(131, BLK_KIND_CUTOUT, SHAPE_CROSS);     // tripwire hook
+    set_vis(131, BLK_KIND_CUTOUT, SHAPE_TRIPWIRE_HOOK); // tripwire hook
     set_vis(132, BLK_KIND_CUTOUT, SHAPE_PRESSURE_PLATE);  // tripwire
-    set_vis(140, BLK_KIND_CUTOUT, SHAPE_CROSS);     // flower pot
+    set_vis(140, BLK_KIND_OPAQUE, SHAPE_POT);       // flower pot
     set_vis(141, BLK_KIND_CUTOUT, SHAPE_CROSS);     // carrots
     set_vis(142, BLK_KIND_CUTOUT, SHAPE_CROSS);     // potatoes
     set_vis(175, BLK_KIND_CUTOUT, SHAPE_CROSS);     // double plant
-    set_vis(176, BLK_KIND_CUTOUT, SHAPE_CROSS);     // standing banner
-    set_vis(177, BLK_KIND_CUTOUT, SHAPE_CROSS);     // wall banner
+    set_vis(176, BLK_KIND_OPAQUE, SHAPE_BANNER);    // standing banner
+    set_vis(177, BLK_KIND_OPAQUE, SHAPE_BANNER);    // wall banner
 
     // Slabs (lower / upper based on meta & 8)
     for (int id : {44, 126, 182}) {
@@ -411,6 +412,16 @@ void BlockPalette::enable_full_visuals() {
     set_vis(151, BLK_KIND_OPAQUE, SHAPE_LOW_SLAB);
     set_vis(178, BLK_KIND_OPAQUE, SHAPE_LOW_SLAB);
     set_vis(116, BLK_KIND_OPAQUE, SHAPE_ENCHANT_TABLE);
+    set_vis(117, BLK_KIND_CUTOUT, SHAPE_BREWING_STAND);
+    set_vis(118, BLK_KIND_OPAQUE, SHAPE_CAULDRON);
+    set_vis(119, BLK_KIND_OPAQUE, SHAPE_END_PORTAL);
+    set_vis(120, BLK_KIND_OPAQUE, SHAPE_END_PORTAL_FRAME);
+    set_vis(122, BLK_KIND_OPAQUE, SHAPE_DRAGON_EGG);
+    set_vis(127, BLK_KIND_OPAQUE, SHAPE_COCOA);
+    set_vis(138, BLK_KIND_CUTOUT, SHAPE_BEACON);
+    set_vis(144, BLK_KIND_OPAQUE, SHAPE_SKULL);
+    set_vis(34, BLK_KIND_OPAQUE, SHAPE_PISTON_HEAD);
+    set_vis(88, BLK_KIND_OPAQUE, SHAPE_SOUL_SAND);
     set_vis(145, BLK_KIND_OPAQUE, SHAPE_ANVIL);
     set_vis(154, BLK_KIND_OPAQUE, SHAPE_HOPPER);
 
@@ -433,12 +444,15 @@ void BlockPalette::rebuild_occludes() {
         switch (id) {
             case 18: case 161:                              // leaves
             case 26:                                        // bed
+            case 34:                                        // piston head
             case 44: case 126: case 182:                    // slabs
+            case 52:                                        // mob spawner
             case 53: case 67: case 108: case 109: case 114:
             case 128: case 134: case 135: case 136: case 156:
             case 163: case 164: case 180:                   // stairs
             case 54: case 130: case 146:                    // chests
             case 60:                                        // farmland
+            case 63: case 68: case 69:                      // signs, lever
             case 64: case 71: case 96: case 167:
             case 193: case 194: case 195: case 196: case 197: // doors/trapdoors
             case 70: case 72: case 147: case 148:           // pressure plates
@@ -451,8 +465,9 @@ void BlockPalette::rebuild_occludes() {
             case 88:                                        // soul sand
             case 92:                                        // cake
             case 93: case 94: case 149: case 150:           // repeaters/comparators
-            case 116: case 117: case 118: case 120: case 122:
-            case 138: case 145: case 151: case 154: case 178: // utility partial blocks
+            case 116: case 117: case 118: case 119: case 120: case 122:
+            case 127: case 131: case 138: case 140: case 144:
+            case 145: case 151: case 154: case 176: case 177: case 178: // utility partial blocks
             case 171:                                       // carpet
                 return false;
             default:

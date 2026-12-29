@@ -50,7 +50,10 @@ public:
         int particle_level,  // 0=off, 1=minimal, 2=decreased, 3=all
         float dt_sec,
         float time_sec,
-        uint32_t frame_slot);
+        uint32_t frame_slot,
+        float wind_x = 1.0f,
+        float wind_z = 0.45f,
+        bool underwater = false);
 
     uint32_t last_particle_count() const { return last_count_; }
 

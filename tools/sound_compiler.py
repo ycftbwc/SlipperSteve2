@@ -176,6 +176,23 @@ CUE_SOURCES: list[tuple[str, list[str], float]] = [
     ("BreakTool", [
         "minecraft/sounds/random/break.ogg",
     ], 0.70),
+    ("Anvil", [
+        "minecraft/sounds/random/anvil_land.ogg",
+    ], 0.60),
+    ("Portal", [
+        "minecraft/sounds/portal/travel.ogg",
+    ], 0.55),
+    ("Fire", [
+        "minecraft/sounds/fire/fire.ogg",
+    ], 0.50),
+    ("Teleport", [
+        "minecraft/sounds/mob/endermen/portal.ogg",
+        "minecraft/sounds/mob/endermen/portal2.ogg",
+    ], 0.65),
+    ("Splash", [
+        "minecraft/sounds/liquid/splash.ogg",
+        "minecraft/sounds/liquid/splash2.ogg",
+    ], 0.60),
 ]
 
 

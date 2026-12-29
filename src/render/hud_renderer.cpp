@@ -200,7 +200,7 @@ HudRenderer::~HudRenderer() {
 }
 
 bool HudRenderer::init() {
-    program_ = gl::build_or_load_cached_program("hud_v2", kHudVS, kHudFS);
+    program_ = gl::build_or_load_cached_program("hud_v3", kHudVS, kHudFS);
     if (!program_) return false;
     u_screen_loc_ = gl::glGetUniformLocation(program_, "uScreen");
 
@@ -227,44 +227,44 @@ bool HudRenderer::init() {
     staging_.reserve(1024u);
     last_uploaded_.reserve(1024u);
 
-    // Unified 512x320 RGBA8 atlas: y=0..255 item icons, y=256..319 font + solid white + cursor
-    std::vector<uint8_t> atlas_bot(512u * 64u * 4u, 0u);
+    // Unified 1024x640 RGBA8 atlas: y=0..511 Faithful 32x32 item icons, y=512..639 font + solid white + cursor
+    std::vector<uint8_t> atlas_bot(1024u * 128u * 4u, 0u);
     for (int g = 0; g < 95; ++g) {
         const int gx = (g % 16) * 8;
         const int gy = (g / 16) * 8;
         for (int row = 0; row < 8; ++row) {
             const uint8_t bits = kFont8x8[g][row];
             for (int col = 0; col < 8; ++col) {
-                const size_t idx = (static_cast<size_t>(gy + row) * 512u + static_cast<size_t>(gx + col)) * 4u;
+                const size_t idx = (static_cast<size_t>(gy + row) * 1024u + static_cast<size_t>(gx + col)) * 4u;
                 atlas_bot[idx + 0] = 255u;
                 atlas_bot[idx + 1] = 255u;
                 atlas_bot[idx + 2] = 255u;
                 atlas_bot[idx + 3] = ((bits >> col) & 1u) ? 255u : 0u;
             }
         }
-        const float u0 = static_cast<float>(gx) / 512.0f;
-        const float v0 = (256.0f + static_cast<float>(gy)) / 320.0f;
-        const float u1 = static_cast<float>(gx + 8) / 512.0f;
-        const float v1 = (256.0f + static_cast<float>(gy + 8)) / 320.0f;
+        const float u0 = static_cast<float>(gx) / 1024.0f;
+        const float v0 = (512.0f + static_cast<float>(gy)) / 640.0f;
+        const float u1 = static_cast<float>(gx + 8) / 1024.0f;
+        const float v1 = (512.0f + static_cast<float>(gy + 8)) / 640.0f;
         glyph_uv_[g] = {pack_unorm2x16(u0, v0), pack_unorm2x16(u1, v1)};
     }
 
-    // Pixel (128, 256): solid white texel for colored solid rectangles
+    // Pixel (128, 512): solid white texel for colored solid rectangles
     {
         const size_t widx = 128u * 4u;
         atlas_bot[widx + 0] = 255u;
         atlas_bot[widx + 1] = 255u;
         atlas_bot[widx + 2] = 255u;
         atlas_bot[widx + 3] = 255u;
-        white_uv_ = pack_unorm2x16(128.5f / 512.0f, 256.5f / 320.0f);
+        white_uv_ = pack_unorm2x16(128.5f / 1024.0f, 512.5f / 640.0f);
     }
 
-    // Rect (144, 256, 12, 17): pixel-art arrow cursor
+    // Rect (144, 512, 12, 17): pixel-art arrow cursor
     for (int r = 0; r < 17; ++r) {
         for (int c = 0; c < 12; ++c) {
             const char ch = kCursorBmp[r][c];
             if (ch == ' ') continue;
-            const size_t cidx = (static_cast<size_t>(r) * 512u + static_cast<size_t>(144 + c)) * 4u;
+            const size_t cidx = (static_cast<size_t>(r) * 1024u + static_cast<size_t>(144 + c)) * 4u;
             const uint8_t v = (ch == '#') ? 0u : 255u;
             atlas_bot[cidx + 0] = v;
             atlas_bot[cidx + 1] = v;
@@ -272,13 +272,13 @@ bool HudRenderer::init() {
             atlas_bot[cidx + 3] = 255u;
         }
     }
-    cursor_uv0_ = pack_unorm2x16(144.0f / 512.0f, 256.0f / 320.0f);
-    cursor_uv1_ = pack_unorm2x16(156.0f / 512.0f, 273.0f / 320.0f);
+    cursor_uv0_ = pack_unorm2x16(144.0f / 1024.0f, 512.0f / 640.0f);
+    cursor_uv1_ = pack_unorm2x16(156.0f / 1024.0f, 529.0f / 640.0f);
 
     gl::glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     gl::glCreateTextures(GL_TEXTURE_2D, 1, &atlas_tex_);
-    gl::glTextureStorage2D(atlas_tex_, 1, GL_RGBA8, 512, 320);
-    gl::glTextureSubImage2D(atlas_tex_, 0, 0, 256, 512, 64, GL_RGBA, GL_UNSIGNED_BYTE, atlas_bot.data());
+    gl::glTextureStorage2D(atlas_tex_, 1, GL_RGBA8, 1024, 640);
+    gl::glTextureSubImage2D(atlas_tex_, 0, 0, 512, 1024, 128, GL_RGBA, GL_UNSIGNED_BYTE, atlas_bot.data());
     gl::glTextureParameteri(atlas_tex_, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     gl::glTextureParameteri(atlas_tex_, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     gl::glTextureParameteri(atlas_tex_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -318,10 +318,10 @@ void HudRenderer::begin_frame(uint32_t) {
     staging_.clear();
 }
 
-void HudRenderer::upload_item_atlas(const uint8_t* rgba512x256) {
-    if (!atlas_tex_ || !rgba512x256) return;
+void HudRenderer::upload_item_atlas(const uint8_t* rgba1024x512) {
+    if (!atlas_tex_ || !rgba1024x512) return;
     gl::glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    gl::glTextureSubImage2D(atlas_tex_, 0, 0, 0, 512, 256, GL_RGBA, GL_UNSIGNED_BYTE, rgba512x256);
+    gl::glTextureSubImage2D(atlas_tex_, 0, 0, 0, 1024, 512, GL_RGBA, GL_UNSIGNED_BYTE, rgba1024x512);
 }
 
 void HudRenderer::push_rect(float x, float y, float w, float h, uint32_t rgba) {

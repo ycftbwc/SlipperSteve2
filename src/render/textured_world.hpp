@@ -101,9 +101,18 @@ struct WorldLightingState {
     bool underwater = false;
 };
 
+struct PackAnimInfo {
+    uint16_t base_layer = 0;
+    uint16_t frame_count = 1;
+    uint16_t frametime_ticks = 2;
+    uint16_t flags = 0;  // bit0 = ping-pong
+};
+
 struct Ss2PackMeta {
     uint32_t tile_res = 0;
     uint32_t layer_count = 0;
+    size_t pixel_data_offset = 0;
+    std::vector<PackAnimInfo> anims;
     std::string path;
 };
 
@@ -142,7 +151,17 @@ struct TexturedFrameParams {
     float wetness = 0.0f;      // 0..1 rain puddle gloss
     float snow_amount = 0.0f;  // 0..1 cool winter sky/haze
     float hurt_vignette = 0.0f;
+    float low_hp_vignette = 0.0f;
+    float on_fire_vignette = 0.0f;
     bool underwater = false;
+    bool in_lava = false;
+    float pbr_strength = 1.0f; // 0.35 (vanilla-preserving) .. 1.0 (full LabPBR)
+    float exposure_bias = 1.0f;
+    float render_scale = 1.0f;
+    float wind_x = 1.0f;
+    float wind_z = 0.45f;
+    Vec3 player_pos{0.0f, -1000.0f, 0.0f};
+    Vec3 season_tint{1.0f, 1.0f, 1.0f};
     DynamicLight dyn_lights[4]{};
     int dyn_light_count = 0;
     uint32_t win_w = 1024;
@@ -255,6 +274,10 @@ private:
     uint32_t hdr_depth_tex_ = 0;
     uint32_t win_w_ = 1024;
     uint32_t win_h_ = 768;
+    uint32_t hdr_w_ = 1024;
+    uint32_t hdr_h_ = 768;
+    float hdr_scale_ = 1.0f;
+    float adapted_exposure_ = 0.85f;
 
     int shadow_res_ = 512;
     uint32_t world_shadow_fbo_ = 0;
@@ -284,19 +307,22 @@ private:
         int32_t vp = -1, light_vp = -1, eye = -1, sun_dir = -1, sun_col = -1;
         int32_t sky_zen = -1, sky_hor = -1, ground_col = -1;
         int32_t time = -1, fog_params = -1, torch_flicker = -1;
-        int32_t shadow_en = -1, wetness = -1, underwater = -1, fog_en = -1;
+        int32_t shadow_en = -1, wetness = -1, underwater = -1, in_lava = -1, fog_en = -1;
         int32_t depth_params = -1, chunk_fade = -1;
         int32_t dyn_count = -1, dyn_pos_r = -1, dyn_col = -1;
+        int32_t anim_count = -1, anim_remap = -1;
+        int32_t wind_vec = -1, player_pos = -1, season_tint = -1;
+        int32_t pbr_strength = -1, mood_id = -1;
     };
     WorldUniforms op_u_{}, op_fx_u_{}, cu_u_{}, tr_u_{};
     int32_t tr_u_wave_cs_ = -1;
     int32_t sh_op_vp_ = -1, sh_cu_vp_ = -1, sh_cu_time_ = -1;
     int32_t s_u_inv_vp_ = -1, s_u_eye_ = -1, s_u_sun_dir_ = -1, s_u_time_ = -1;
     int32_t s_u_tod_ = -1, s_u_zen_ = -1, s_u_hor_ = -1, s_u_day_ = -1;
-    int32_t s_u_clouds_ = -1, s_u_dim_ = -1, s_u_underwater_ = -1, s_u_wetness_ = -1, s_u_moon_right_ = -1;
+    int32_t s_u_clouds_ = -1, s_u_dim_ = -1, s_u_underwater_ = -1, s_u_in_lava_ = -1, s_u_wetness_ = -1, s_u_moon_right_ = -1;
     int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1;
-    int32_t r_fxaa_m_inv_res_ = -1, r_fxaa_m_exposure_ = -1, r_fxaa_m_mood_ = -1, r_fxaa_m_vig_ = -1, r_fxaa_m_uw_ = -1;
-    int32_t r_fast_exposure_ = -1, r_fast_mood_ = -1, r_fast_vig_ = -1, r_fast_uw_ = -1;
+    int32_t r_fxaa_m_inv_res_ = -1, r_fxaa_m_exposure_ = -1, r_fxaa_m_mood_ = -1, r_fxaa_m_vig_ = -1, r_fxaa_m_uw_ = -1, r_fxaa_m_extra_ = -1;
+    int32_t r_fast_exposure_ = -1, r_fast_mood_ = -1, r_fast_vig_ = -1, r_fast_uw_ = -1, r_fast_extra_ = -1;
 };
 
 }  // namespace ss

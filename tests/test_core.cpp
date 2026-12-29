@@ -2256,6 +2256,58 @@ void test_phase32_streaming_clear_anims_and_vanilla_sounds() {
     std::printf("[PASS] test_phase32_streaming_clear_anims_and_vanilla_sounds\n");
 }
 
+void test_phase4_blocks_lighting_sounds_and_atlas() {
+    ss::BlockPalette pal;
+    pal.init_defaults(false);
+
+    // 1. All 11 newly shaped MC 1.8.9 non-full blocks must NOT occlude adjacent faces
+    const uint16_t nonfull_ids[] = {34, 52, 88, 117, 118, 119, 120, 122, 127, 138, 144};
+    for (uint16_t bid : nonfull_ids) {
+        const uint16_t st = static_cast<uint16_t>(bid << 4);
+        SS_CHECK(!pal.occludes_for_state(st));
+        if (bid == 52) {
+            SS_CHECK(pal.shape_for_state(st) == ss::SHAPE_CUBE);  // cutout cage cube
+        } else {
+            SS_CHECK(pal.shape_for_state(st) != ss::SHAPE_CUBE);
+        }
+    }
+    // Upgraded shapes also non-occluding
+    for (uint16_t bid : {uint16_t{51}, uint16_t{63}, uint16_t{68}, uint16_t{69}, uint16_t{131}, uint16_t{140}, uint16_t{176}, uint16_t{177}}) {
+        SS_CHECK(!pal.occludes_for_state(static_cast<uint16_t>(bid << 4)));
+    }
+
+    // 2. Dynamic sky light refresh when breaking a block under sunlit air
+    ss::ChunkWorld w;
+    w.ensure_chunk(0, 0);
+    w.set_block_state(4, 65, 4, static_cast<uint16_t>(1 << 4));
+    w.set_block_state(4, 64, 4, static_cast<uint16_t>(1 << 4));
+    w.set_sky_light(4, 66, 4, 15u);
+    w.set_sky_light(4, 65, 4, 0u);
+    w.set_sky_light(4, 64, 4, 0u);
+    SS_CHECK(w.set_block_state(4, 65, 4, 0u));
+    SS_CHECK(w.get_sky_light(4, 65, 4) == 15u);
+
+    // 3. Expanded sound name mapping (minecraft: prefix, fire, portal, anvil, ui, note)
+    ss::SoundCue sc{};
+    SS_CHECK(ss::map_mc189_sound_name("minecraft:fire.fire", sc) && sc == ss::SoundCue::Fire);
+    SS_CHECK(ss::map_mc189_sound_name("fire.fire", sc) && sc == ss::SoundCue::Fire);
+    SS_CHECK(ss::map_mc189_sound_name("portal.travel", sc) && sc == ss::SoundCue::Portal);
+    SS_CHECK(ss::map_mc189_sound_name("random.anvil_land", sc) && sc == ss::SoundCue::Anvil);
+    SS_CHECK(ss::map_mc189_sound_name("ui.button.click", sc) && sc == ss::SoundCue::MenuClick);
+    SS_CHECK(ss::map_mc189_sound_name("note.pling", sc) && sc == ss::SoundCue::Orb);
+
+    // 4. ItemTextureAtlas 32x32 fallback sanity (1024x512)
+    ss::ItemTextureAtlas atlas;
+    atlas.init_fallbacks();
+    SS_CHECK(atlas.kTile == 32u && atlas.kAtlasW == 1024u && atlas.kAtlasH == 512u);
+    SS_CHECK(atlas.pixels.size() == static_cast<size_t>(1024u * 512u * 4u));
+    const ss::IconUV sword_uv = atlas.lookup(276, 0);
+    SS_CHECK(sword_uv.u1 > sword_uv.u0 && sword_uv.v1 > sword_uv.v0);
+    SS_CHECK((sword_uv.u1 - sword_uv.u0) > 0.03f && (sword_uv.u1 - sword_uv.u0) < 0.032f);
+
+    std::printf("[PASS] test_phase4_blocks_lighting_sounds_and_atlas\n");
+}
+
 }  // namespace
 
 int main() {
@@ -2273,6 +2325,7 @@ int main() {
     test_optimizations_and_autotool();
     test_chunk_light_biomes_and_visual_palette();
     test_phase32_streaming_clear_anims_and_vanilla_sounds();
+    test_phase4_blocks_lighting_sounds_and_atlas();
     std::printf("All SlipperSteve2 tests passed.\n");
     return 0;
 }

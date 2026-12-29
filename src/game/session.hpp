@@ -97,7 +97,12 @@ public:
         out_bid = pending_block_id_;
         return v;
     }
-    void drain_server_sounds(std::vector<SoundCue>& out) {
+    struct PendingServerSound {
+        SoundCue cue = SoundCue::Hit;
+        float volume = 1.0f;
+        float pitch = 1.0f;
+    };
+    void drain_server_sounds(std::vector<PendingServerSound>& out) {
         out.swap(pending_server_sounds_);
         pending_server_sounds_.clear();
     }
@@ -129,7 +134,7 @@ public:
     uint16_t pending_block_id_ = 0;
     bool pending_hit_cue = false;
     bool pending_crit_cue = false;
-    std::vector<SoundCue> pending_server_sounds_;
+    std::vector<PendingServerSound> pending_server_sounds_;
     int haste_amp = -1;
     int mining_fatigue_amp = -1;
 

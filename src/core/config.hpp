@@ -177,6 +177,8 @@ struct Config {
     int biome_blend = 1;                        // 0=1x1, 1=3x3, 2=5x5
     bool better_snow = true;
     bool connected_textures = true;
+    std::string season = "default";             // default | spring | summer | autumn | winter
+    float pbr_strength = 1.0f;                  // 0.25 .. 1.0
     bool show_f3 = false;
     bool show_fps_corner = false;
     bool cinematic_camera = false;
@@ -358,6 +360,9 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
     };
 
     bool port_overridden = false;
+    bool shadows_explicit = false;
+    bool dyn_lights_explicit = false;
+    bool particles_explicit = false;
     for (int i = 1; i < argc; ++i) {
         const char* raw_a = argv[i];
         const char* eq = (std::strncmp(raw_a, "--", 2) == 0) ? std::strchr(raw_a, '=') : nullptr;
@@ -472,6 +477,8 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 "  --ctm/--no-ctm          Toggle connected borderless glass/grass\n"
                 "  --better-snow/--no-better-snow Toggle OptiFine Better Snow\n"
                 "  --biome-blend N         0 (1x1) | 1 (3x3) | 2 (5x5)\n"
+                "  --season NAME           default | spring | summer | autumn | winter\n"
+                "  --pbr-strength F        LabPBR specular/normal strength 0.25..1.0\n"
                 "  --zoom-factor F         Zoom multiplier for C key (default 3.5)\n"
                 "  --f3 / --cinematic      Start with F3 debug / F8 cinematic camera\n"
                 "  --fps-hud/--no-fps-hud  Compact top-left FPS pill (Sodium Extra)\n"
@@ -486,6 +493,8 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             if (key == bf.name) {
                 if (reject_eq()) return CliParseStatus::Error;
                 cfg.*(bf.member) = bf.value;
+                if (bf.member == &Config::shadows) shadows_explicit = true;
+                if (bf.member == &Config::dynamic_lights) dyn_lights_explicit = true;
                 matched_bool = true;
                 break;
             }
@@ -677,6 +686,15 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;
             cfg.particles = v;
+            particles_explicit = true;
+        } else if (key == "--season") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.season = v;
+        } else if (key == "--pbr-strength") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.pbr_strength = std::clamp(static_cast<float>(std::strtod(v, nullptr)), 0.25f, 1.0f);
         } else if (key == "--shadow-res") {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;
@@ -694,6 +712,11 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             std::fprintf(stderr, "Unknown argument: %s (run with --help for options)\n", raw_a);
             return CliParseStatus::Error;
         }
+    }
+    if (cfg.quality == "pvp") {
+        if (!shadows_explicit) cfg.shadows = false;
+        if (!dyn_lights_explicit) cfg.dynamic_lights = false;
+        if (!particles_explicit) cfg.particles = "minimal";
     }
     if (cfg.low_latency) {
         cfg.disable_glthread = true;

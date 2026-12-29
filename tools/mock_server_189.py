@@ -100,7 +100,7 @@ def read_str_buf(buf: bytes, pos: int):
     return buf[pos:pos + ln].decode("utf-8", "replace"), pos + ln
 
 
-def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False) -> bytearray:
+def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False, lobby_stress: bool = False) -> bytearray:
     """Builds 16x16x16 uint16 LE block-state array (id<<4 | meta) for a test BedWars arena."""
     blocks = bytearray(4096 * 2)
     base_x = cx * 16
@@ -207,32 +207,116 @@ def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False
         set_w(-2, 64, -16, 171, 14)
         set_w(-1, 64, -16, 70, 0)
         set_w(0, 65, -16, 77, 4)
+    if lobby_stress:
+        # Realistic bustling 1.8.9 server lobby plaza (non-full blocks, fire, chests, fountain, trees)
+        for wz in range(-28, 18):
+            for wx in range(-18, 19):
+                set_w(wx, 62, wz, 1)
+                set_w(wx, 63, wz, 98 if (abs(wx) <= 10 and -18 <= wz <= 8) else 2)
+        # Decorative non-full gallery strip right in view from spawn (0.5, 65.5, -24.5) looking +Z
+        set_w(-6, 63, -16, 87); set_w(-6, 64, -16, 51, 0)     # fire on netherrack
+        set_w(-5, 64, -16, 54, 2)                              # chest facing -Z
+        set_w(-4, 64, -16, 130, 2)                             # ender chest
+        set_w(-3, 64, -16, 146, 2)                             # trapped chest
+        set_w(-2, 64, -16, 145, 0)                             # anvil
+        set_w(-1, 64, -16, 118, 3)                             # full cauldron
+        set_w(0,  64, -16, 117, 7)                             # brewing stand
+        set_w(1,  63, -16, 57); set_w(1, 64, -16, 138, 0)      # beacon
+        set_w(2,  64, -16, 116, 0)                             # enchanting table
+        set_w(3,  64, -16, 140, 1)                             # flower pot
+        set_w(4,  64, -16, 63, 8)                              # sign
+        set_w(5,  64, -16, 120, 4)                             # end portal frame + eye
+        set_w(6,  64, -16, 144, 1)                             # skull
+        set_w(-5, 63, -14, 60, 7); set_w(-5, 64, -14, 59, 7)   # farmland + wheat (dark-top stress!)
+        set_w(-4, 64, -14, 44, 0)                              # stone slab
+        set_w(-3, 64, -14, 53, 2)                              # oak stair
+        set_w(-2, 64, -14, 34, 2)                              # piston head
+        set_w(-1, 64, -14, 52, 0)                              # spawner
+        set_w(0,  64, -14, 88, 0)                              # soul sand
+        set_w(1,  64, -14, 122, 0)                             # dragon egg
+        set_w(2,  64, -14, 31, 1)                              # tall grass
+        set_w(3,  64, -14, 17, 3); set_w(3, 64, -15, 127, 8)   # jungle log + cocoa
+        # Central water fountain
+        for fx in range(-3, 4):
+            for fz in range(-5, 2):
+                edge = abs(fx) == 3 or fz == -5 or fz == 1
+                set_w(fx, 64, fz, 44 if edge else 9, 0)
+        for fy in range(64, 68):
+            set_w(0, fy, -2, 155, 0)
+        set_w(0, 68, -2, 8, 0)
+        # Flanking oak trees
+        for tx, tz in [(-12, -12), (12, -12), (-12, 6), (12, 6)]:
+            for ty in range(64, 69):
+                set_w(tx, ty, tz, 17, 0)
+            for lx in range(tx - 2, tx + 3):
+                for lz in range(tz - 2, tz + 3):
+                    for ly in (67, 68, 69):
+                        if ly == 69 and abs(lx - tx) + abs(lz - tz) > 2:
+                            continue
+                        if not (lx == tx and lz == tz and ly < 69):
+                            set_w(lx, ly, lz, 18, 0)
     return blocks
 
 
-def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False) -> bytes:
+def compute_real_lighting(blocks: bytearray):
+    """Computes realistic MC 1.8.9 nibbles: sky=0/block=0 inside solid/slab/stair/farmland/chest blocks."""
+    blk_light = bytearray(2048)
+    sky_light = bytearray(2048)
+
+    def get_bid(lx: int, ly: int, lz: int) -> int:
+        idx = ((ly * 16 + lz) * 16 + lx) * 2
+        return (blocks[idx] | (blocks[idx + 1] << 8)) >> 4
+
+    def set_nibble(buf: bytearray, lx: int, ly: int, lz: int, val: int):
+        idx = (ly * 16 + lz) * 16 + lx
+        b = idx >> 1
+        if idx & 1:
+            buf[b] = (buf[b] & 0x0F) | ((val & 0x0F) << 4)
+        else:
+            buf[b] = (buf[b] & 0xF0) | (val & 0x0F)
+
+    for ly in range(16):
+        for lz in range(16):
+            for lx in range(16):
+                bid = get_bid(lx, ly, lz)
+                if bid in (50, 51, 89, 138, 130):
+                    set_nibble(blk_light, lx, ly, lz, 14)
+                    set_nibble(sky_light, lx, ly, lz, 15)
+                elif bid == 0 or bid in (8, 9, 18, 31, 37, 38, 59, 63, 66, 83, 106, 111, 127, 140, 144, 175):
+                    set_nibble(sky_light, lx, ly, lz, 15)
+                else:
+                    # Realistic server storage: 0 light INSIDE slabs/stairs/farmland/chests/solid blocks!
+                    set_nibble(sky_light, lx, ly, lz, 0)
+                    set_nibble(blk_light, lx, ly, lz, 0)
+    return blk_light, sky_light
+
+
+def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_stress: bool = False) -> bytes:
     cols = []
     data_buf = bytearray()
     for cz in range(-radius, radius + 1):
         for cx in range(-radius, radius + 1):
-            sec3 = build_pvp_chunk_section(cx, cz, 3, demo_blocks)
-            sec4 = build_pvp_chunk_section(cx, cz, 4, demo_blocks)
+            sec3 = build_pvp_chunk_section(cx, cz, 3, demo_blocks, lobby_stress)
+            sec4 = build_pvp_chunk_section(cx, cz, 4, demo_blocks, lobby_stress)
             bitmask = 0
             col_blocks = bytearray()
-            if any(sec3):
-                bitmask |= (1 << 3)
-                col_blocks.extend(sec3)
-            if any(sec4):
-                bitmask |= (1 << 4)
-                col_blocks.extend(sec4)
-            if bitmask == 0:
-                bitmask = (1 << 3)
-                col_blocks.extend(sec3)
-            n_secs = bin(bitmask).count("1")
+            col_blk_l = bytearray()
+            col_sky_l = bytearray()
+            for bit, sec in ((3, sec3), (4, sec4)):
+                if any(sec) or (bit == 3 and bitmask == 0):
+                    bitmask |= (1 << bit)
+                    col_blocks.extend(sec)
+                    if lobby_stress:
+                        bl, sl = compute_real_lighting(sec)
+                        col_blk_l.extend(bl)
+                        col_sky_l.extend(sl)
+                    else:
+                        col_blk_l.extend(b"\xFF" * 2048)
+                        col_sky_l.extend(b"\xFF" * 2048)
             cols.append((cx, cz, bitmask))
             data_buf.extend(col_blocks)
-            data_buf.extend(b"\xFF" * (n_secs * 2048))  # block light
-            data_buf.extend(b"\xFF" * (n_secs * 2048))  # sky light
+            data_buf.extend(col_blk_l)
+            data_buf.extend(col_sky_l)
             data_buf.extend(b"\x01" * 256)              # biomes
 
     out = bytearray()
@@ -245,10 +329,13 @@ def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False) -> byte
 
 
 class ClientSession:
-    def __init__(self, conn: socket.socket, radius: int, demo_blocks: bool = False):
+    def __init__(self, conn: socket.socket, radius: int, demo_blocks: bool = False,
+                 lobby_stress: bool = False, hold_slot: int = -1):
         self.conn = conn
         self.radius = radius
         self.demo_blocks = demo_blocks
+        self.lobby_stress = lobby_stress
+        self.hold_slot = hold_slot
         self.thr = -1
         self.tx_lock = threading.Lock()
         self.alive = True
@@ -320,21 +407,34 @@ class ClientSession:
             # JoinGame
             self.send_packet(0x01, struct.pack(">iBbBB", 1, 0, 0, 1, 20) + pack_str("default") + b"\x00")
             # Stream PvP arena chunks (S26 MapChunkBulk)
-            self.send_packet(0x26, build_map_chunk_bulk_payload(self.radius, self.demo_blocks))
-            # PosLook (spawn overlooking mid or demo garden)
-            if self.demo_blocks:
+            self.send_packet(0x26, build_map_chunk_bulk_payload(self.radius, self.demo_blocks, self.lobby_stress))
+            # PosLook (spawn overlooking mid, demo garden, or lobby plaza)
+            if self.lobby_stress:
+                self.send_packet(0x08, struct.pack(">dddffB", 0.5, 65.8, -22.5, 0.0, 12.0, 0))
+            elif self.demo_blocks:
                 self.send_packet(0x08, struct.pack(">dddffB", 0.0, 65.5, -22.5, 0.0, 14.0, 0))
             else:
                 self.send_packet(0x08, struct.pack(">dddffB", 0.5, 66.0, -24.5, 0.0, 12.0, 0))
             # Send S29 SoundEffect (real vanilla 1.8.9 sound packet smoke test)
-            self.send_packet(0x29, pack_str("random.orb") + struct.pack(">iiifB", 4, 66 * 8, -24 * 8, 0.5, 63))
+            if self.lobby_stress:
+                self.send_packet(0x29, pack_str("note.pling") + struct.pack(">iiifB", 4, 66 * 8, -22 * 8, 2.0, 63))
+                self.send_packet(0x29, pack_str("fire.fire") + struct.pack(">iiifB", -48, 64 * 8, -128, 1.0, 63))
+            else:
+                self.send_packet(0x29, pack_str("random.orb") + struct.pack(">iiifB", 4, 66 * 8, -24 * 8, 0.5, 63))
             # Send S32 ConfirmTransaction (unaccepted -> client must reply C0F)
             self.send_packet(0x32, struct.pack(">bhB", 0, 101, 0))
-            # Send hotbar items (Compass "Game Selector" in slot 36, Diamond Sword 37, Gapples 38)
-            self.send_packet(0x09, struct.pack(">b", 0))
-            self.send_packet(0x2F, struct.pack(">bh", 0, 36) + pack_slot(345, 1, 0, "§aGame Selector", ["§7Right-click to open menu"]))
-            self.send_packet(0x2F, struct.pack(">bh", 0, 37) + pack_slot(276, 1, 0, "§bPvP Sword"))
-            self.send_packet(0x2F, struct.pack(">bh", 0, 38) + pack_slot(322, 8, 0, "§eGolden Apple"))
+            # Send hotbar items
+            sel_slot = self.hold_slot if 0 <= self.hold_slot <= 8 else 0
+            self.send_packet(0x09, struct.pack(">b", sel_slot))
+            if self.lobby_stress:
+                self.send_packet(0x2F, struct.pack(">bh", 0, 36) + pack_slot(276, 1, 0, "§bLobby Sword"))
+                self.send_packet(0x2F, struct.pack(">bh", 0, 37) + pack_slot(345, 1, 0, "§aGame Selector", ["§7Right-click to open menu"]))
+                self.send_packet(0x2F, struct.pack(">bh", 0, 38) + pack_slot(2, 64, 0, "§2Grass Block"))
+                self.send_packet(0x2F, struct.pack(">bh", 0, 39) + pack_slot(322, 8, 0, "§eGolden Apple"))
+            else:
+                self.send_packet(0x2F, struct.pack(">bh", 0, 36) + pack_slot(345, 1, 0, "§aGame Selector", ["§7Right-click to open menu"]))
+                self.send_packet(0x2F, struct.pack(">bh", 0, 37) + pack_slot(276, 1, 0, "§bPvP Sword"))
+                self.send_packet(0x2F, struct.pack(">bh", 0, 38) + pack_slot(322, 8, 0, "§eGolden Apple"))
             # Send M7 Tab list (S38 + S47), Scoreboard Sidebar/Team (S3B..S3E), ActionBar (S02 pos=2)
             self_uuid = b"\x00" * 6 + b"\x30\x00\x80\x00" + b"\x00" * 5 + b"\x01"
             bot_uuid = b"\x00" * 15 + b"\x02"
@@ -359,6 +459,41 @@ class ClientSession:
             self.send_packet(0x0C, pack_varint(200) + bot_uuid + struct.pack(">iiibb", bx, by, bz, -128, 0) + struct.pack(">h", 276) + b"\x7f")
             self.send_packet(0x04, pack_varint(200) + struct.pack(">h", 3) + pack_slot(311, 1, 0))
             self.send_packet(0x0F, pack_varint(201) + struct.pack(">Biiibbbhhh", 54, zx, zy, zz, 0, 0, 0, 0, 0, 0) + b"\x7f")
+            if self.lobby_stress:
+                # 30 animated players + 12 mobs + 8 hologram armor stand markers (realistic busy lobby!)
+                import math
+                armor_sets = [(310, 311, 312, 313), (306, 307, 308, 309), (314, 315, 316, 317), (-1, -1, -1, -1)]
+                for i in range(30):
+                    eid = 300 + i
+                    ring = 6.0 if (i % 3 == 0) else (9.5 if (i % 3 == 1) else 13.5)
+                    ang = (i * 2.0 * math.pi / 30.0)
+                    px = int(round(math.cos(ang) * ring * 32.0))
+                    pz = int(round((-8.0 + math.sin(ang) * ring) * 32.0))
+                    py = int(round(64.0 * 32.0))
+                    yaw_b = int(round(((math.degrees(math.atan2(-math.cos(ang), -math.sin(ang)))) % 360.0) * 256.0 / 360.0)) & 0xFF
+                    if yaw_b >= 128:
+                        yaw_b -= 256
+                    pu = b"\x00" * 14 + struct.pack(">H", 100 + i)
+                    held_id = 50 if i in (3, 18) else (276 if (i % 2 == 0) else 261)
+                    self.send_packet(0x0C, pack_varint(eid) + pu + struct.pack(">iiibb", px, py, pz, yaw_b, 0) + struct.pack(">h", held_id) + b"\x7f")
+                    aset = armor_sets[i & 3]
+                    if aset[0] > 0:
+                        self.send_packet(0x04, pack_varint(eid) + struct.pack(">h", 3) + pack_slot(aset[1], 1, 0))
+                        self.send_packet(0x04, pack_varint(eid) + struct.pack(">h", 4) + pack_slot(aset[0], 1, 0))
+                mobs = [54, 51, 50, 120]
+                for i in range(12):
+                    eid = 400 + i
+                    ang = i * 2.0 * math.pi / 12.0 + 0.25
+                    mx = int(round(math.cos(ang) * 11.5 * 32.0))
+                    mz = int(round((-8.0 + math.sin(ang) * 11.5) * 32.0))
+                    self.send_packet(0x0F, pack_varint(eid) + struct.pack(">Biiibbbhhh", mobs[i & 3], mx, int(64 * 32), mz, 0, 0, 0, 0, 0, 0) + b"\x7f")
+                for i in range(8):
+                    eid = 450 + i
+                    hx = int(round((-7.0 + i * 2.0) * 32.0))
+                    hz = int(round(-12.0 * 32.0))
+                    # Armor stand (type=30) with index 10 byte bit 0x10 = marker flag
+                    meta = bytes([10, 0x10, 0x7F])
+                    self.send_packet(0x0F, pack_varint(eid) + struct.pack(">Biiibbbhhh", 30, hx, int(66.5 * 32), hz, 0, 0, 0, 0, 0, 0) + meta)
             self.send_chat("Welcome to Mock189! Type /register or /login or /switch.")
 
             def keepalive_loop():
@@ -477,6 +612,8 @@ def main():
     ap.add_argument("--port", type=int, default=25569)
     ap.add_argument("--chunks", type=int, default=8)
     ap.add_argument("--demo-blocks", action="store_true")
+    ap.add_argument("--lobby-stress", action="store_true")
+    ap.add_argument("--hold-slot", type=int, default=-1)
     ap.add_argument("--once", action="store_true")
     args = ap.parse_args()
 
@@ -484,11 +621,11 @@ def main():
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((args.host, args.port))
     srv.listen(8)
-    print(f"[mock] Listening on {args.host}:{args.port} (chunks={args.chunks}, demo={args.demo_blocks})", flush=True)
+    print(f"[mock] Listening on {args.host}:{args.port} (chunks={args.chunks}, demo={args.demo_blocks}, lobby={args.lobby_stress}, slot={args.hold_slot})", flush=True)
 
     while True:
         conn, _ = srv.accept()
-        sess = ClientSession(conn, args.chunks, args.demo_blocks)
+        sess = ClientSession(conn, args.chunks, args.demo_blocks, args.lobby_stress, args.hold_slot)
         if args.once:
             sess.run()
             break

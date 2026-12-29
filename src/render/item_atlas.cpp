@@ -285,12 +285,18 @@ void draw_bitmap_16(uint8_t* dst_atlas, uint32_t slot, const uint16_t rows[16], 
     const uint32_t row = slot / ItemTextureAtlas::kCols;
     const uint32_t bx = col * ItemTextureAtlas::kTile;
     const uint32_t by = row * ItemTextureAtlas::kTile;
+    const uint32_t scale = ItemTextureAtlas::kTile / 16u;
     for (uint32_t y = 0; y < 16u; ++y) {
         const uint16_t bits = rows[y];
         for (uint32_t x = 0; x < 16u; ++x) {
             if ((bits & static_cast<uint16_t>(0x8000u >> x)) == 0u) continue;
-            const size_t off = (static_cast<size_t>(by + y) * ItemTextureAtlas::kAtlasW + (bx + x)) * 4u;
-            std::memcpy(dst_atlas + off, &rgba_le, 4u);
+            for (uint32_t sy = 0; sy < scale; ++sy) {
+                for (uint32_t sx = 0; sx < scale; ++sx) {
+                    const size_t off = (static_cast<size_t>(by + y * scale + sy) * ItemTextureAtlas::kAtlasW +
+                                        (bx + x * scale + sx)) * 4u;
+                    std::memcpy(dst_atlas + off, &rgba_le, 4u);
+                }
+            }
         }
     }
 }
@@ -378,6 +384,9 @@ void ItemTextureAtlas::load(const std::string& pack_dir, const std::string& jar_
     init_fallbacks();
 
     std::vector<std::string> archive_paths;
+    // Prefer high-res Faithful 64x item/block PNGs first (838 items at 64x64!)
+    archive_paths.push_back("assets/packs/faithful_64.zip");
+    archive_paths.push_back("../assets/packs/faithful_64.zip");
     if (!pack_dir.empty()) {
         archive_paths.push_back(pack_dir + "/F8thful - 1.8.9 - v1.2.zip");
         archive_paths.push_back(pack_dir + "/OneCraft-1.8.zip");
@@ -397,11 +406,11 @@ void ItemTextureAtlas::load(const std::string& pack_dir, const std::string& jar_
         uint32_t key;
         uint32_t slot;
     };
-    constexpr uint32_t kAtlasMagic = 0x53534932u;
+    constexpr uint32_t kAtlasMagic = 0x53534933u;
     constexpr size_t kPixBytes = static_cast<size_t>(kAtlasW) * kAtlasH * 4u;
-    uint64_t cache_key = fnv1a_str("SS_IATLAS_V2", 14695981039346656037ULL);
+    uint64_t cache_key = fnv1a_str("SS_IATLAS_V3", 14695981039346656037ULL);
     cache_key = fingerprint_files(cache_key, archive_paths);
-    const std::string cache_path = cache_dir_path() + "/item_atlas_v2.bin";
+    const std::string cache_path = cache_dir_path() + "/item_atlas_v3.bin";
 
     std::vector<uint8_t> cached;
     if (read_cache_file(cache_path, cached, sizeof(AtlasCacheHeader) + kPixBytes + kMaxSlots * sizeof(AtlasMapEntry)) &&
@@ -440,12 +449,99 @@ void ItemTextureAtlas::load(const std::string& pack_dir, const std::string& jar_
 
     std::vector<uint8_t> png_bytes;
     std::vector<uint8_t> rgba;
+    auto try_alias_path = [](const std::string& p) -> std::string {
+        const std::string old_items = "assets/minecraft/textures/items/";
+        const std::string old_blocks = "assets/minecraft/textures/blocks/";
+        bool is_item = false;
+        std::string stem;
+        if (p.rfind(old_items, 0) == 0 && p.size() > old_items.size() + 4) {
+            is_item = true;
+            stem = p.substr(old_items.size(), p.size() - old_items.size() - 4);
+        } else if (p.rfind(old_blocks, 0) == 0 && p.size() > old_blocks.size() + 4) {
+            stem = p.substr(old_blocks.size(), p.size() - old_blocks.size() - 4);
+        } else {
+            return {};
+        }
+        static constexpr struct { const char* old_n; const char* new_n; } kMap[] = {
+            {"wood_sword", "wooden_sword"}, {"wood_shovel", "wooden_shovel"}, {"wood_pickaxe", "wooden_pickaxe"},
+            {"wood_axe", "wooden_axe"}, {"wood_hoe", "wooden_hoe"}, {"gold_sword", "golden_sword"},
+            {"gold_shovel", "golden_shovel"}, {"gold_pickaxe", "golden_pickaxe"}, {"gold_axe", "golden_axe"},
+            {"gold_hoe", "golden_hoe"}, {"gold_helmet", "golden_helmet"}, {"gold_chestplate", "golden_chestplate"},
+            {"gold_leggings", "golden_leggings"}, {"gold_boots", "golden_boots"},
+            {"compass", "compass_16"}, {"clock", "clock_00"}, {"apple_golden", "golden_apple"},
+            {"reeds", "sugar_cane"}, {"bow_standby", "bow"}, {"potion_bottle_drinkable", "potion"},
+            {"potion_bottle_splash", "splash_potion"}, {"potion_bottle_empty", "glass_bottle"},
+            {"fish_cod_raw", "cod"}, {"fish_cod_cooked", "cooked_cod"},
+            {"porkchop_raw", "porkchop"}, {"porkchop_cooked", "cooked_porkchop"},
+            {"beef_raw", "beef"}, {"beef_cooked", "cooked_beef"},
+            {"chicken_raw", "chicken"}, {"chicken_cooked", "cooked_chicken"},
+            {"mutton_raw", "mutton"}, {"mutton_cooked", "cooked_mutton"},
+            {"rabbit_raw", "rabbit"}, {"rabbit_cooked", "cooked_rabbit"},
+            {"book_normal", "book"}, {"book_enchanted", "enchanted_book"},
+            {"book_writable", "writable_book"}, {"book_written", "written_book"},
+            {"door_wood", "oak_door"}, {"door_iron", "iron_door"},
+            {"sign", "oak_sign"}, {"boat", "oak_boat"},
+            {"bucket_empty", "bucket"}, {"bucket_water", "water_bucket"},
+            {"bucket_lava", "lava_bucket"}, {"bucket_milk", "milk_bucket"},
+            {"slimeball", "slime_ball"}, {"seeds_wheat", "wheat_seeds"},
+            {"redstone_dust", "redstone"}, {"netherbrick", "nether_brick"},
+            {"wooden_armorstand", "armor_stand"}, {"fireball", "fire_charge"},
+            {"melon_speckled", "glistering_melon_slice"}, {"potato_baked", "baked_potato"},
+            {"carrot_golden", "golden_carrot"}, {"potato_poisonous", "poisonous_potato"},
+            {"fishing_rod_uncast", "fishing_rod"}, {"map_filled", "filled_map"},
+            {"fireworks", "firework_rocket"}, {"spider_eye_fermented", "fermented_spider_eye"},
+            {"melon", "melon_slice"}, {"grass_side", "grass_block_side"},
+            {"planks_oak", "oak_planks"}, {"planks_spruce", "spruce_planks"},
+            {"planks_birch", "birch_planks"}, {"planks_jungle", "jungle_planks"},
+            {"planks_acacia", "acacia_planks"}, {"planks_big_oak", "dark_oak_planks"},
+            {"log_oak", "oak_log"}, {"leaves_oak", "oak_leaves"},
+            {"torch_on", "torch"}, {"web", "cobweb"}, {"brick", "bricks"},
+            {"stonebrick", "stone_bricks"}, {"waterlily", "lily_pad"},
+            {"trapdoor", "oak_trapdoor"}, {"hardened_clay", "terracotta"},
+            {"noteblock", "note_block"}, {"anvil_base", "anvil"},
+            {"sandstone_normal", "sandstone"}, {"red_sandstone_normal", "red_sandstone"},
+            {"cobblestone_mossy", "mossy_cobblestone"}, {"stone_slab_side", "smooth_stone_slab_side"},
+            {"pumpkin_face_off", "carved_pumpkin"}, {"ice_packed", "packed_ice"},
+            {"prismarine_rough", "prismarine"}, {"furnace_front_off", "furnace_front"},
+            {"dispenser_front_horizontal", "dispenser_front"}, {"dropper_front_horizontal", "dropper_front"},
+            {"piston_top_normal", "piston_top"}, {"slime", "slime_block"},
+        };
+        std::string mapped = stem;
+        for (const auto& e : kMap) {
+            if (stem == e.old_n) { mapped = e.new_n; break; }
+        }
+        if (mapped == stem) {
+            if (stem.rfind("dye_powder_", 0) == 0) {
+                std::string col = stem.substr(11);
+                if (col == "silver") col = "light_gray";
+                mapped = col + "_dye";
+            } else if (stem.rfind("wool_colored_", 0) == 0) {
+                std::string col = stem.substr(13);
+                if (col == "silver") col = "light_gray";
+                mapped = col + "_wool";
+            } else if (stem.rfind("glass_", 0) == 0) {
+                std::string col = stem.substr(6);
+                if (col == "silver") col = "light_gray";
+                mapped = col + "_stained_glass";
+            } else if (stem.rfind("hardened_clay_stained_", 0) == 0) {
+                std::string col = stem.substr(22);
+                if (col == "silver") col = "light_gray";
+                mapped = col + "_terracotta";
+            }
+        }
+        return std::string(is_item ? "assets/minecraft/textures/item/" : "assets/minecraft/textures/block/") + mapped + ".png";
+    };
+
     auto load_one = [&](int16_t id, int16_t damage, const std::string& rel_path) {
         const uint32_t key = make_key(id, damage);
         if (slot_map_.find(key) != slot_map_.end() || next_slot_ >= kMaxSlots) return;
+        const std::string modern_path = try_alias_path(rel_path);
         for (const ZipArchive& za : archives) {
-            if (!za.has(rel_path)) continue;
-            if (!za.read_file(rel_path, png_bytes)) continue;
+            const std::string* hit = nullptr;
+            if (!modern_path.empty() && za.has(modern_path)) hit = &modern_path;
+            else if (za.has(rel_path)) hit = &rel_path;
+            if (!hit) continue;
+            if (!za.read_file(*hit, png_bytes)) continue;
             uint32_t w = 0, h = 0;
             if (!decode_png_rgba(png_bytes.data(), png_bytes.size(), w, h, rgba)) continue;
             const uint32_t slot = next_slot_++;

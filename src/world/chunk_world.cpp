@@ -202,6 +202,61 @@ bool ChunkWorld::set_block_state(int wx, int wy, int wz, uint16_t state) {
         it->second.priority_dirty_mask |= static_cast<uint16_t>(1u << sy);
     }
     mark_block_dirty(wx, wy, wz);
+    // Refresh sky/block light immediately on dynamic block breaks/placements so tops never stay dark!
+    {
+        const uint16_t state = static_cast<uint16_t>(block_state);
+        const uint16_t bid = state >> 4;
+        const bool is_transparent = (bid == 0 || bid == 6 || bid == 18 || bid == 20 || bid == 26 ||
+                                     bid == 27 || bid == 28 || bid == 30 || bid == 31 || bid == 32 ||
+                                     bid == 34 || bid == 37 || bid == 38 || bid == 39 || bid == 40 ||
+                                     bid == 44 || bid == 50 || bid == 51 || bid == 52 || bid == 53 ||
+                                     bid == 54 || bid == 55 || bid == 59 || bid == 60 || bid == 63 ||
+                                     bid == 64 || bid == 65 || bid == 66 || bid == 67 || bid == 68 ||
+                                     bid == 69 || bid == 70 || bid == 71 || bid == 72 || bid == 75 ||
+                                     bid == 76 || bid == 77 || bid == 78 || bid == 79 || bid == 81 ||
+                                     bid == 83 || bid == 85 || bid == 88 || bid == 92 || bid == 93 ||
+                                     bid == 94 || bid == 95 || bid == 96 || bid == 101 || bid == 102 ||
+                                     bid == 104 || bid == 105 || bid == 106 || bid == 107 || bid == 108 ||
+                                     bid == 109 || bid == 111 || bid == 113 || bid == 114 || bid == 115 ||
+                                     bid == 116 || bid == 117 || bid == 118 || bid == 119 || bid == 120 ||
+                                     bid == 122 || bid == 126 || bid == 127 || bid == 128 || bid == 130 ||
+                                     bid == 131 || bid == 132 || bid == 134 || bid == 135 || bid == 136 ||
+                                     bid == 138 || bid == 139 || bid == 140 || bid == 141 || bid == 142 ||
+                                     bid == 143 || bid == 144 || bid == 145 || bid == 146 || bid == 147 ||
+                                     bid == 148 || bid == 149 || bid == 150 || bid == 151 || bid == 154 ||
+                                     bid == 156 || bid == 157 || bid == 160 || bid == 161 || bid == 163 ||
+                                     bid == 164 || bid == 165 || bid == 167 || bid == 171 || bid == 175 ||
+                                     bid == 176 || bid == 177 || bid == 178 || bid == 180 || bid == 182 ||
+                                     (bid >= 183 && bid <= 197));
+        if (is_transparent) {
+            static constexpr int kD6[6][3] = {
+                {0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}
+            };
+            const uint8_t above_sky = get_sky_light(wx, wy + 1, wz);
+            int best_sky = 0;
+            int best_blk = 0;
+            for (const auto& d : kD6) {
+                best_sky = std::max(best_sky, static_cast<int>(get_sky_light(wx + d[0], wy + d[1], wz + d[2])));
+                best_blk = std::max(best_blk, static_cast<int>(get_block_light(wx + d[0], wy + d[1], wz + d[2])));
+            }
+            const uint8_t new_sky = (above_sky == 15u)
+                ? 15u
+                : static_cast<uint8_t>(std::max(0, best_sky - 1));
+            uint8_t emit_blk = 0u;
+            if (bid == 10 || bid == 11 || bid == 51 || bid == 89 || bid == 138 || bid == 169) emit_blk = 15u;
+            else if (bid == 50) emit_blk = 14u;
+            const uint8_t new_blk = std::max(emit_blk, static_cast<uint8_t>(std::max(0, best_blk - 1)));
+            set_sky_light(wx, wy, wz, new_sky);
+            set_block_light(wx, wy, wz, new_blk);
+            if (state == 0u && new_sky == 15u) {
+                for (int dy = 1; dy <= 16 && wy - dy >= 0; ++dy) {
+                    if (get_block_state(wx, wy - dy, wz) != 0u) break;
+                    set_sky_light(wx, wy - dy, wz, 15u);
+                    mark_block_dirty(wx, wy - dy, wz);
+                }
+            }
+        }
+    }
     if (emptied) {
         const uint16_t bit = static_cast<uint16_t>(1u << sy);
         it->second.dirty_mask &= static_cast<uint16_t>(~bit);
@@ -434,6 +489,61 @@ bool ChunkWorld::apply_block_change(const uint8_t* data, size_t size) {
         col.priority_dirty_mask |= static_cast<uint16_t>(1u << sy);
     }
     mark_block_dirty(wx, wy, wz);
+    // Refresh sky/block light immediately on dynamic block breaks/placements so tops never stay dark!
+    {
+        const uint16_t state = static_cast<uint16_t>(block_state);
+        const uint16_t bid = state >> 4;
+        const bool is_transparent = (bid == 0 || bid == 6 || bid == 18 || bid == 20 || bid == 26 ||
+                                     bid == 27 || bid == 28 || bid == 30 || bid == 31 || bid == 32 ||
+                                     bid == 34 || bid == 37 || bid == 38 || bid == 39 || bid == 40 ||
+                                     bid == 44 || bid == 50 || bid == 51 || bid == 52 || bid == 53 ||
+                                     bid == 54 || bid == 55 || bid == 59 || bid == 60 || bid == 63 ||
+                                     bid == 64 || bid == 65 || bid == 66 || bid == 67 || bid == 68 ||
+                                     bid == 69 || bid == 70 || bid == 71 || bid == 72 || bid == 75 ||
+                                     bid == 76 || bid == 77 || bid == 78 || bid == 79 || bid == 81 ||
+                                     bid == 83 || bid == 85 || bid == 88 || bid == 92 || bid == 93 ||
+                                     bid == 94 || bid == 95 || bid == 96 || bid == 101 || bid == 102 ||
+                                     bid == 104 || bid == 105 || bid == 106 || bid == 107 || bid == 108 ||
+                                     bid == 109 || bid == 111 || bid == 113 || bid == 114 || bid == 115 ||
+                                     bid == 116 || bid == 117 || bid == 118 || bid == 119 || bid == 120 ||
+                                     bid == 122 || bid == 126 || bid == 127 || bid == 128 || bid == 130 ||
+                                     bid == 131 || bid == 132 || bid == 134 || bid == 135 || bid == 136 ||
+                                     bid == 138 || bid == 139 || bid == 140 || bid == 141 || bid == 142 ||
+                                     bid == 143 || bid == 144 || bid == 145 || bid == 146 || bid == 147 ||
+                                     bid == 148 || bid == 149 || bid == 150 || bid == 151 || bid == 154 ||
+                                     bid == 156 || bid == 157 || bid == 160 || bid == 161 || bid == 163 ||
+                                     bid == 164 || bid == 165 || bid == 167 || bid == 171 || bid == 175 ||
+                                     bid == 176 || bid == 177 || bid == 178 || bid == 180 || bid == 182 ||
+                                     (bid >= 183 && bid <= 197));
+        if (is_transparent) {
+            static constexpr int kD6[6][3] = {
+                {0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}
+            };
+            const uint8_t above_sky = get_sky_light(wx, wy + 1, wz);
+            int best_sky = 0;
+            int best_blk = 0;
+            for (const auto& d : kD6) {
+                best_sky = std::max(best_sky, static_cast<int>(get_sky_light(wx + d[0], wy + d[1], wz + d[2])));
+                best_blk = std::max(best_blk, static_cast<int>(get_block_light(wx + d[0], wy + d[1], wz + d[2])));
+            }
+            const uint8_t new_sky = (above_sky == 15u)
+                ? 15u
+                : static_cast<uint8_t>(std::max(0, best_sky - 1));
+            uint8_t emit_blk = 0u;
+            if (bid == 10 || bid == 11 || bid == 51 || bid == 89 || bid == 138 || bid == 169) emit_blk = 15u;
+            else if (bid == 50) emit_blk = 14u;
+            const uint8_t new_blk = std::max(emit_blk, static_cast<uint8_t>(std::max(0, best_blk - 1)));
+            set_sky_light(wx, wy, wz, new_sky);
+            set_block_light(wx, wy, wz, new_blk);
+            if (state == 0u && new_sky == 15u) {
+                for (int dy = 1; dy <= 16 && wy - dy >= 0; ++dy) {
+                    if (get_block_state(wx, wy - dy, wz) != 0u) break;
+                    set_sky_light(wx, wy - dy, wz, 15u);
+                    mark_block_dirty(wx, wy - dy, wz);
+                }
+            }
+        }
+    }
     if (emptied) {
         const uint16_t bit = static_cast<uint16_t>(1u << sy);
         col.dirty_mask &= static_cast<uint16_t>(~bit);

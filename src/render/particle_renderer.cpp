@@ -180,48 +180,74 @@ void ParticleRenderer::clear_emitters() {
 
 void ParticleRenderer::scan_world(const ChunkWorld& world, const Vec3& center, float radius) {
     emitters_.clear();
-    const int min_x = static_cast<int>(std::floor(center.x - radius));
-    const int max_x = static_cast<int>(std::floor(center.x + radius));
-    const int min_z = static_cast<int>(std::floor(center.z - radius));
-    const int max_z = static_cast<int>(std::floor(center.z + radius));
-    const int min_y = std::max(1, static_cast<int>(std::floor(center.y - 24.0f)));
-    const int max_y = std::min(254, static_cast<int>(std::floor(center.y + 32.0f)));
+    const int min_cx = static_cast<int>(std::floor(center.x - radius)) >> 4;
+    const int max_cx = static_cast<int>(std::floor(center.x + radius)) >> 4;
+    const int min_cz = static_cast<int>(std::floor(center.z - radius)) >> 4;
+    const int max_cz = static_cast<int>(std::floor(center.z + radius)) >> 4;
+    const int min_sy = std::max(0, static_cast<int>(std::floor(center.y - 24.0f)) >> 4);
+    const int max_sy = std::min(15, static_cast<int>(std::floor(center.y + 32.0f)) >> 4);
+    const float r2 = radius * radius;
 
     int mist_n = 0, smoke_n = 0, ember_n = 0, leaf_n = 0, firefly_n = 0;
-    for (int wx = min_x; wx <= max_x; ++wx) {
-        for (int wz = min_z; wz <= max_z; ++wz) {
-            const uint32_t col_h = hash_u32(static_cast<uint32_t>(wx * 73856093 ^ wz * 19349663));
-            for (int wy = min_y; wy <= max_y; ++wy) {
-                const uint16_t st = world.get_block_state(wx, wy, wz);
-                if (st == 0u) continue;
-                const int id = st >> 4;
-                if (id == 8 && mist_n < 18) {
-                    const int below = world.get_block_state(wx, wy - 1, wz) >> 4;
-                    if (below == 9 || (below != 8 && below != 0)) {
-                        emitters_.push_back({{wx + 0.5f, wy + 0.25f, wz + 0.5f}, 0});
-                        ++mist_n;
-                    }
-                } else if ((id == 45 || id == 62) && smoke_n < 16) {
-                    const int above = world.get_block_state(wx, wy + 1, wz) >> 4;
-                    if (above == 0) {
-                        emitters_.push_back({{wx + 0.5f, wy + 1.05f, wz + 0.5f}, 1});
-                        ++smoke_n;
-                    }
-                } else if ((id == 50 || id == 10 || id == 11) && ember_n < 36) {
-                    if (id == 50 || (hash_u32(col_h ^ static_cast<uint32_t>(wy * 131)) % 5u) == 0u) {
-                        emitters_.push_back({{wx + 0.5f, wy + (id == 50 ? 0.65f : 0.95f), wz + 0.5f}, 2});
-                        ++ember_n;
-                    }
-                } else if ((id == 18 || id == 161) && leaf_n < 40) {
-                    if (world.get_block_state(wx, wy - 1, wz) == 0u &&
-                        (hash_u32(col_h + static_cast<uint32_t>(wy * 97)) % 19u) == 0u) {
-                        emitters_.push_back({{wx + 0.5f, wy - 0.1f, wz + 0.5f}, 3});
-                        ++leaf_n;
-                    }
-                } else if ((id == 31 || id == 37 || id == 38 || id == 111) && firefly_n < 28) {
-                    if ((col_h % 13u) == 0u && world.get_sky_light(wx, wy, wz) >= 11u) {
-                        emitters_.push_back({{wx + 0.5f, wy + 1.2f, wz + 0.5f}, 4});
-                        ++firefly_n;
+    for (int cx = min_cx; cx <= max_cx; ++cx) {
+        for (int cz = min_cz; cz <= max_cz; ++cz) {
+            const ChunkColumn16* col = world.find_chunk(cx, cz);
+            if (!col) continue;
+            for (int sy = min_sy; sy <= max_sy; ++sy) {
+                const auto& sec = col->sections[sy];
+                if (!sec) continue;
+                const int base_x = cx << 4, base_y = sy << 4, base_z = cz << 4;
+                for (int ly = 0; ly < 16; ++ly) {
+                    const int wy = base_y + ly;
+                    if (wy < 1 || wy > 254) continue;
+                    const float dy = static_cast<float>(wy) - center.y;
+                    if (dy < -24.0f || dy > 32.0f) continue;
+                    for (int lz = 0; lz < 16; ++lz) {
+                        const int wz = base_z + lz;
+                        const float dz = static_cast<float>(wz) - center.z;
+                        for (int lx = 0; lx < 16; ++lx) {
+                            const uint16_t st = sec[ChunkColumn16::idx(lx, ly, lz)];
+                            if (st == 0u) continue;
+                            const int id = st >> 4;
+                            if (id != 8 && id != 45 && id != 62 && id != 50 && id != 51 &&
+                                id != 10 && id != 11 && id != 18 && id != 161 &&
+                                id != 31 && id != 37 && id != 38 && id != 111) {
+                                continue;
+                            }
+                            const int wx = base_x + lx;
+                            const float dx = static_cast<float>(wx) - center.x;
+                            if (dx * dx + dz * dz > r2) continue;
+                            const uint32_t col_h = hash_u32(static_cast<uint32_t>(wx * 73856093 ^ wz * 19349663));
+                            if (id == 8 && mist_n < 18) {
+                                const int below = world.get_block_state(wx, wy - 1, wz) >> 4;
+                                if (below == 9 || (below != 8 && below != 0)) {
+                                    emitters_.push_back({{wx + 0.5f, wy + 0.25f, wz + 0.5f}, 0});
+                                    ++mist_n;
+                                }
+                            } else if ((id == 45 || id == 62) && smoke_n < 16) {
+                                const int above = world.get_block_state(wx, wy + 1, wz) >> 4;
+                                if (above == 0) {
+                                    emitters_.push_back({{wx + 0.5f, wy + 1.05f, wz + 0.5f}, 1});
+                                    ++smoke_n;
+                                }
+                            } else if ((id == 50 || id == 51 || id == 10 || id == 11) && ember_n < 44) {
+                                if (id == 50 || id == 51 || (hash_u32(col_h ^ static_cast<uint32_t>(wy * 131)) % 5u) == 0u) {
+                                    emitters_.push_back({{wx + 0.5f, wy + (id == 50 ? 0.65f : (id == 51 ? 0.45f : 0.95f)), wz + 0.5f}, 2});
+                                    ++ember_n;
+                                }
+                            } else if ((id == 18 || id == 161) && leaf_n < 40) {
+                                if (world.get_block_state(wx, wy - 1, wz) == 0u &&
+                                    (hash_u32(col_h + static_cast<uint32_t>(wy * 97)) % 19u) == 0u) {
+                                    emitters_.push_back({{wx + 0.5f, wy - 0.1f, wz + 0.5f}, 3});
+                                    ++leaf_n;
+                                }
+                            } else if ((id == 31 || id == 37 || id == 38 || id == 111) && firefly_n < 28) {
+                                if ((col_h % 13u) == 0u && world.get_sky_light(wx, wy, wz) >= 11u) {
+                                    emitters_.push_back({{wx + 0.5f, wy + 1.2f, wz + 0.5f}, 4});
+                                    ++firefly_n;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -261,7 +287,10 @@ void ParticleRenderer::update_and_render(
     int particle_level,
     float dt_sec,
     float time_sec,
-    uint32_t frame_slot) {
+    uint32_t frame_slot,
+    float wind_x_in,
+    float wind_z_in,
+    bool underwater) {
     last_count_ = 0;
     staging_.clear();
     if (!ring_ptr_ || particle_level <= 0) return;
@@ -319,8 +348,8 @@ void ParticleRenderer::update_and_render(
             for (int k = 0; k < n && staging_.size() < kMaxParticles; ++k) {
                 const uint32_t s = seed ^ static_cast<uint32_t>(k * 131);
                 const float ph = std::fmod(time_sec * 0.24f + hash_f01(s), 1.0f);
-                const float wind_x = ph * 2.2f + std::sin(time_sec * 0.7f + k) * 0.25f;
-                const float wind_z = ph * 0.85f;
+                const float wind_x = ph * 2.2f * wind_x_in + std::sin(time_sec * 0.7f + k) * 0.25f;
+                const float wind_z = ph * 2.2f * wind_z_in;
                 const float oy = ph * 5.8f;
                 const float a = std::sin(ph * 3.14159f) * 0.34f;
                 const float shade = 0.68f + 0.16f * ph;
@@ -346,8 +375,8 @@ void ParticleRenderer::update_and_render(
             // Gently drifting autumn/green leaves under tree canopies
             const uint32_t s = seed ^ 0x55AAu;
             const float ph = std::fmod(time_sec * 0.18f + hash_f01(s), 1.0f);
-            const float ox = std::sin(time_sec * 1.1f + s) * 1.4f + ph * 1.8f;
-            const float oz = std::cos(time_sec * 0.9f + s) * 1.1f + ph * 0.9f;
+            const float ox = std::sin(time_sec * 1.1f + s) * 1.4f + ph * 1.8f * wind_x_in;
+            const float oz = std::cos(time_sec * 0.9f + s) * 1.1f + ph * 1.8f * wind_z_in;
             const float oy = -ph * 4.5f;
             const float a = std::sin(ph * 3.14159f) * 0.82f;
             const bool warm = (hash_u32(s) & 3u) == 0u;
@@ -371,7 +400,19 @@ void ParticleRenderer::update_and_render(
         }
     }
 
-    // 3. Camera-wrapped Rain / Snow Weather Volume (culled indoors where sky_light < 12!)
+    // 3. Camera-wrapped Rain / Snow Weather Volume (culled indoors where sky_light < 12!) + underwater bubbles (WTR-04)
+    if (underwater) {
+        const int bn = static_cast<int>(28.0f * density);
+        for (int i = 0; i < bn && staging_.size() < kMaxParticles; ++i) {
+            const uint32_t s = static_cast<uint32_t>(i) * 2654435761u ^ 0x5A5A5A5Au;
+            const float ph = std::fmod(time_sec * 0.45f + hash_f01(s), 1.0f);
+            const float bx = eye.x + (hash_f01(s + 1) - 0.5f) * 12.0f + std::sin(time_sec * 2.2f + i) * 0.25f;
+            const float bz = eye.z + (hash_f01(s + 2) - 0.5f) * 12.0f + std::cos(time_sec * 1.9f + i) * 0.25f;
+            const float by = eye.y - 4.0f + ph * 9.0f;
+            staging_.push_back({{bx, by, bz}, 0.055f + 0.03f * hash_f01(s + 3), {0, 0, 0},
+                                pack_pr_color(0.75f, 0.94f, 1.0f, std::sin(ph * 3.14159f) * 0.72f, kModeSplash)});
+        }
+    }
     const bool is_rain = (weather == "rain");
     const bool is_snow = (weather == "snow");
     if (is_rain || is_snow) {
@@ -379,8 +420,8 @@ void ParticleRenderer::update_and_render(
         const float box_r = 22.0f;
         const float box_h = 20.0f;
         const float fall_speed = is_rain ? 17.5f : 2.1f;
-        const float wind_x = is_rain ? 2.4f : 0.8f;
-        const float wind_z = is_rain ? 0.9f : 0.4f;
+        const float wind_x = (is_rain ? 2.4f : 0.8f) * wind_x_in;
+        const float wind_z = (is_rain ? 2.4f : 0.8f) * wind_z_in;
 
         for (int i = 0; i < target_n && staging_.size() < kMaxParticles; ++i) {
             const uint32_t s = static_cast<uint32_t>(i) * 1597334677u ^ 0xA341316Cu;

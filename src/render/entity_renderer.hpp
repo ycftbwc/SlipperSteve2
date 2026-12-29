@@ -3,6 +3,7 @@
 #include "core/types.hpp"
 #include "game/entities.hpp"
 #include "render/frustum.hpp"
+#include "render/item_atlas.hpp"
 #include "world/block_palette.hpp"
 #include "world/chunk_world.hpp"
 
@@ -98,15 +99,18 @@ public:
         bool entity_culling = true, int render_distance = 8,
         const EntityLightParams* light = nullptr, float anim_time_sec = 0.0f);
 
-    // View-space first-person Steve Faithful 64x arm + held sword/pickaxe/torch/block with walk bob & swing arc.
+    // View-space first-person Steve Faithful 64x arm + REAL texture-pack item sprite or textured 3D block cube!
     void render_first_person_hand(
         uint32_t win_w, uint32_t win_h,
         int16_t held_item_id, int16_t held_damage,
         uint32_t held_dye_rgba, bool enchanted,
         float swing_progress, float walk_bob, float anim_time_sec,
-        uint32_t frame_slot, const EntityLightParams* light = nullptr);
+        uint32_t frame_slot, const EntityLightParams* light = nullptr,
+        uint32_t item_atlas_tex = 0, const IconUV* held_uv = nullptr,
+        uint32_t block_albedo_arr = 0, const BlockPalette* pal = nullptr);
 
     uint32_t last_box_count() const { return last_box_count_; }
+    uint32_t last_shadow_box_count() const { return last_shadow_box_count_; }
     const std::vector<const Entity*>& visible_nametags() const { return visible_nametags_; }
 
 private:
@@ -119,7 +123,10 @@ private:
 
     uint32_t program_ = 0;
     uint32_t shadow_program_ = 0;
+    uint32_t hand_item_prog_ = 0;
     uint32_t skin_tex_ = 0;
+    int32_t hi_vp_ = -1, hi_piv_ = -1, hi_ypr_ = -1, hi_scale_ = -1;
+    int32_t hi_mode_ = -1, hi_uv_ = -1, hi_layers_ = -1, hi_tint_ = -1, hi_sun_ = -1, hi_amb_ = -1, hi_enc_ = -1, hi_time_ = -1;
     int32_t u_view_proj_loc_ = -1;
     int32_t u_light_vp_loc_ = -1;
     int32_t u_shadow_en_loc_ = -1;
@@ -139,11 +146,14 @@ private:
     uint32_t cube_vbo_ = 0;
     uint32_t cube_ebo_ = 0;
     uint32_t ring_vbo_ = 0;
+    uint32_t hand_item_vao_ = 0;
     EntityPartGPU* ring_ptr_ = nullptr;
     std::vector<EntityPartGPU> staging_;
+    std::vector<EntityPartGPU> shadow_staging_;
     std::vector<EntityPartGPU> hand_staging_;
     std::vector<const Entity*> visible_nametags_;
     uint32_t last_box_count_ = 0;
+    uint32_t last_shadow_box_count_ = 0;
 };
 
 }  // namespace ss

@@ -26,7 +26,8 @@ public:
     void destroy();
 
     void begin_frame(uint32_t frame_slot);
-    void upload_item_atlas(const uint8_t* rgba512x256);
+    void upload_item_atlas(const uint8_t* rgba1024x512);
+    uint32_t atlas_tex() const { return atlas_tex_; }
     void push_rect(float x, float y, float w, float h, uint32_t rgba);
     void push_textured_rect(float x, float y, float w, float h,
                             float u0, float v0, float u1, float v1, uint32_t rgba = 0xFFFFFFFFu);

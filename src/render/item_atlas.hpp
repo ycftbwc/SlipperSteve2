@@ -15,12 +15,12 @@ struct IconUV {
     bool tint_fallback = false;
 };
 
-/// 512x256 RGBA8 item/block icon atlas (512 16x16 slots) loaded from local 1.8.9 packs with procedural fallbacks.
+/// 1024x512 RGBA8 item/block icon atlas (512 32x32 slots) loaded from Faithful 64x / local 1.8.9 packs with procedural fallbacks.
 class ItemTextureAtlas {
 public:
-    static constexpr uint32_t kAtlasW = 512;
-    static constexpr uint32_t kAtlasH = 256;
-    static constexpr uint32_t kTile = 16;
+    static constexpr uint32_t kAtlasW = 1024;
+    static constexpr uint32_t kAtlasH = 512;
+    static constexpr uint32_t kTile = 32;
     static constexpr uint32_t kCols = 32;
     static constexpr uint32_t kRows = 16;
     static constexpr uint32_t kMaxSlots = 512;

@@ -319,13 +319,22 @@ void draw_dynamic_crosshair(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h
     hud.push_rect(cx - 1.0f, cy - 1.0f, 2.0f, 2.0f, rgba);
 }
 
-constexpr int kGfxMenuRows = 12;
+constexpr int kGfxMenuRows = 14;
+
+ss::Vec3 season_tint_for(const std::string& season) {
+    if (season == "spring") return {1.05f, 1.08f, 0.95f};
+    if (season == "autumn") return {1.28f, 0.88f, 0.48f};
+    if (season == "winter") return {0.82f, 0.90f, 1.08f};
+    return {1.0f, 1.0f, 1.0f};
+}
 
 void cycle_gfx_option(ss::Config& cfg, int row, int dir, bool& combat_toggle) {
     static const char* kQuals[] = {"low", "balanced", "high", "ultra", "pvp"};
     static const char* kMoods[] = {"natural", "vibrant", "cinematic", "nostalgia", "horror"};
     static const char* kWeath[] = {"clear", "rain", "snow"};
     static const char* kParts[] = {"off", "minimal", "decreased", "all"};
+    static const char* kSeasons[] = {"default", "spring", "summer", "autumn", "winter"};
+    static const float kPbrSteps[] = {0.35f, 0.65f, 1.0f};
     static const float kTimes[] = {1800.0f, 6000.0f, 11400.0f, 18000.0f, 23000.0f};
     auto cycle_str = [&](std::string& s, const char* const* arr, int n) {
         int cur = 0;
@@ -356,6 +365,17 @@ void cycle_gfx_option(ss::Config& cfg, int row, int dir, bool& combat_toggle) {
             break;
         }
         case 11: cfg.show_fps_corner = !cfg.show_fps_corner; break;
+        case 12: cycle_str(cfg.season, kSeasons, 5); break;
+        case 13: {
+            int cur = 2;
+            float best = 1e9f;
+            for (int i = 0; i < 3; ++i) {
+                const float d = std::fabs(cfg.pbr_strength - kPbrSteps[i]);
+                if (d < best) { best = d; cur = i; }
+            }
+            cfg.pbr_strength = kPbrSteps[(cur + dir + 3) % 3];
+            break;
+        }
         default: break;
     }
 }
@@ -372,7 +392,8 @@ void draw_graphics_menu(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
 
     const char* labels[kGfxMenuRows] = {
         "Quality", "Mood", "Weather", "Particles", "Shadows",
-        "Dyn Lights", "3D Capes", "Clouds", "Fog", "FXAA", "Time", "FPS Pill"
+        "Dyn Lights", "3D Capes", "Clouds", "Fog", "FXAA", "Time", "FPS Pill",
+        "Season", "PBR Str"
     };
     char vals[kGfxMenuRows][32]{};
     std::snprintf(vals[0], 32, "%s", cfg.quality.c_str());
@@ -387,6 +408,8 @@ void draw_graphics_menu(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
     std::snprintf(vals[9], 32, "%s", cfg.fxaa ? "ON" : "OFF");
     std::snprintf(vals[10], 32, "%.0f", cfg.time_of_day);
     std::snprintf(vals[11], 32, "%s", cfg.show_fps_corner ? "ON" : "OFF");
+    std::snprintf(vals[12], 32, "%s", cfg.season.c_str());
+    std::snprintf(vals[13], 32, "%.2f", cfg.pbr_strength);
 
     for (int i = 0; i < kGfxMenuRows; ++i) {
         const float ry = my + 36.0f + static_cast<float>(i) * 24.0f;
@@ -504,6 +527,10 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         hud.init();
     }
 
+    ss::SoundCueEngine audio;
+    const bool showcase_audio_ready = !cfg.headless && audio.init(cfg.enable_audio);
+    (void)showcase_audio_ready;
+
     const ss::CameraPreset preset = ss::get_showcase_preset(cfg.preset);
     const bool capture_mode = !cfg.screenshot_path.empty() || !cfg.record_path.empty();
     const bool free_roam = !window.is_headless() && !cfg.benchmark && !cfg.orbit && !capture_mode;
@@ -581,11 +608,18 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         fp.mood_id = cfg.effective_mood_id();
         fp.wetness = (cfg.weather == "rain") ? 0.85f : 0.0f;
         fp.snow_amount = (cfg.weather == "snow") ? 0.85f : 0.0f;
+        fp.render_scale = cfg.render_scale;
+        fp.season_tint = season_tint_for(cfg.season);
+        fp.pbr_strength = cfg.pbr_strength;
+        fp.wind_x = (cfg.weather == "rain") ? 1.85f : 1.0f;
+        fp.wind_z = (cfg.weather == "rain") ? 0.85f : 0.45f;
+        fp.player_pos = eye;
         const int bx = static_cast<int>(std::floor(eye.x));
         const int by = static_cast<int>(std::floor(eye.y));
         const int bz = static_cast<int>(std::floor(eye.z));
         const int bid = world.get_block_state(bx, by, bz) >> 4;
         fp.underwater = (bid == 8 || bid == 9);
+        fp.in_lava = (bid == 10 || bid == 11);
         fp.win_w = window.width();
         fp.win_h = window.height();
     };
@@ -694,6 +728,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
                     window.set_ui_open(gfx_menu_open);
                     if (gfx_menu_open) window.unlock_pointer();
                     else window.request_auto_lock();
+                    audio.play(ss::SoundCue::MenuClick);
                 } else if (ev.evdev_code == KEY_F1) {
                     hide_hud = !hide_hud;
                 } else if (ev.evdev_code == KEY_F3) {
@@ -702,6 +737,10 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
                     cinematic = !cinematic;
                 } else if (ev.evdev_code == KEY_F2) {
                     save_f2_screenshot(window.target_fbo(), window.width(), window.height(), frame_counter);
+                } else if (ev.evdev_code == KEY_T && window.is_key_down(KEY_F3)) {
+                    tworld.mark_shadow_dirty();
+                    particles.scan_world(world, roam_eye, 42.0f);
+                    std::printf("[F3+T] Refreshed shadows & particles\n");
                 } else if (ev.evdev_code == KEY_T && !gfx_menu_open) {
                     cycle_gfx_option(cfg, 10, 1, combat_active);
                 } else if (ev.evdev_code == KEY_R && !gfx_menu_open) {
@@ -711,10 +750,10 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
                     if (combat_active) ss::populate_combat_stress_entities(combat_em, 0.0f);
                     else combat_em.clear();
                 } else if (gfx_menu_open) {
-                    if (ev.evdev_code == KEY_UP) gfx_menu_sel = (gfx_menu_sel + kGfxMenuRows - 1) % kGfxMenuRows;
-                    else if (ev.evdev_code == KEY_DOWN) gfx_menu_sel = (gfx_menu_sel + 1) % kGfxMenuRows;
-                    else if (ev.evdev_code == KEY_LEFT) cycle_gfx_option(cfg, gfx_menu_sel, -1, combat_active);
-                    else if (ev.evdev_code == KEY_RIGHT || ev.evdev_code == KEY_ENTER) cycle_gfx_option(cfg, gfx_menu_sel, 1, combat_active);
+                    if (ev.evdev_code == KEY_UP) { gfx_menu_sel = (gfx_menu_sel + kGfxMenuRows - 1) % kGfxMenuRows; audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_DOWN) { gfx_menu_sel = (gfx_menu_sel + 1) % kGfxMenuRows; audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_LEFT) { cycle_gfx_option(cfg, gfx_menu_sel, -1, combat_active); audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_RIGHT || ev.evdev_code == KEY_ENTER) { cycle_gfx_option(cfg, gfx_menu_sel, 1, combat_active); audio.play(ss::SoundCue::MenuClick); }
                 }
             }
             if (gfx_menu_open) {
@@ -728,6 +767,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
                         if (row >= 0 && row < kGfxMenuRows) {
                             gfx_menu_sel = row;
                             cycle_gfx_option(cfg, row, me.button == BTN_RIGHT ? -1 : 1, combat_active);
+                            audio.play(ss::SoundCue::MenuClick);
                         }
                     }
                 }
@@ -810,7 +850,8 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         const ss::Vec3 cam_up = ss::normalize(ss::cross(cam_right, cam_fwd));
         particles.update_and_render(fp.view_proj, fp.eye, cam_right, cam_up, &world,
                                     cfg.weather, wl.day_factor, cfg.effective_particle_level(),
-                                    dt_sec, static_cast<float>(t_sec), slot % 3u);
+                                    dt_sec, static_cast<float>(t_sec), slot % 3u,
+                                    fp.wind_x, fp.wind_z, fp.underwater);
         if (particles.last_particle_count() > 0u) ++st.draw_calls;
 
         tworld.end_hdr_and_resolve(fp, st, window.target_fbo());
@@ -1326,6 +1367,8 @@ int main(int argc, char** argv) {
     bool has_prev_step = false;
     float swing_anim = 0.0f;
     uint64_t last_particle_scan_ns = 0;
+    ss::Vec3 last_particle_scan_pos{0.0f, -1000.0f, 0.0f};
+    uint64_t last_particle_scan_edit = UINT64_MAX;
     ss::TexturedMeshData tmd_scratch;
     ss::PlayerInput live_input{};
     double mouse_rem_x = 0.0;
@@ -1492,6 +1535,16 @@ int main(int argc, char** argv) {
                 }
                 if (ev.evdev_code == KEY_F8) {
                     cinematic = !cinematic;
+                    continue;
+                }
+                if (ev.evdev_code == KEY_T && window.is_key_down(KEY_F3)) {
+                    item_atlas.load(cfg.pack_dir, cfg.jar_path);
+                    hud.upload_item_atlas(item_atlas.pixels.data());
+                    if (use_textured_world) {
+                        tworld.mark_shadow_dirty();
+                        last_particle_scan_ns = 0;
+                    }
+                    std::printf("[F3+T] Reloaded item atlas & refreshed shadow/particles\n");
                     continue;
                 }
                 if (ev.evdev_code == KEY_O || ev.evdev_code == KEY_F9) {
@@ -1782,9 +1835,20 @@ int main(int argc, char** argv) {
                                                     palette, tmd_scratch, mopts);
                     tworld.upsert_section(snap.key, tmd_scratch, now_s);
                 }
-                if (session.has_spawned && (last_particle_scan_ns == 0 || (t_frame_start - last_particle_scan_ns) > 2500000000ULL)) {
-                    particles.scan_world(world, eye, 34.0f);
-                    last_particle_scan_ns = t_frame_start;
+                if (session.has_spawned) {
+                    const float p_dx = eye.x - last_particle_scan_pos.x;
+                    const float p_dy = eye.y - last_particle_scan_pos.y;
+                    const float p_dz = eye.z - last_particle_scan_pos.z;
+                    const bool moved_far = (p_dx * p_dx + p_dy * p_dy + p_dz * p_dz) > 64.0f;
+                    const uint64_t cur_ed = world.edit_version();
+                    const bool edit_chg = (cur_ed != last_particle_scan_edit);
+                    if (last_particle_scan_ns == 0 ||
+                        ((t_frame_start - last_particle_scan_ns) > 1500000000ULL && (moved_far || edit_chg))) {
+                        particles.scan_world(world, eye, 22.0f);
+                        last_particle_scan_ns = t_frame_start;
+                        last_particle_scan_pos = eye;
+                        last_particle_scan_edit = cur_ed;
+                    }
                 }
             } else {
                 const bool initial_load = (renderer.total_quads() == 0u);
@@ -1818,12 +1882,21 @@ int main(int argc, char** argv) {
             }
 
             if (session.has_spawned) {
-                // Material footstep cues + cave echo reverb
+                // Material footstep cues + 6-direction enclosure cave echo reverb
                 const int ix = static_cast<int>(std::floor(session.physics.pos_x));
                 const int iy = static_cast<int>(std::floor(session.physics.pos_y));
                 const int iz = static_cast<int>(std::floor(session.physics.pos_z));
                 const uint8_t sl = world.get_sky_light(ix, iy + 1, iz);
-                audio.set_cave_reverb(sl <= 4u ? (1.0f - static_cast<float>(sl) / 4.0f) * 0.72f : 0.0f);
+                static constexpr int kEnc[6][3] = {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+                int solid_sides = 0;
+                for (int d = 0; d < 6; ++d) {
+                    if (palette.occludes_for_state(world.get_block_state(ix + kEnc[d][0] * 2, iy + 1 + kEnc[d][1] * 2, iz + kEnc[d][2] * 2))) {
+                        ++solid_sides;
+                    }
+                }
+                const float sky_rev = (sl <= 5u) ? (1.0f - static_cast<float>(sl) / 5.0f) * 0.65f : 0.0f;
+                const float enc_rev = (solid_sides >= 4) ? static_cast<float>(solid_sides - 3) * 0.12f : 0.0f;
+                audio.set_cave_reverb(std::min(0.75f, sky_rev + enc_rev));
                 if (has_prev_step) {
                     const double dstep = std::hypot(session.physics.pos_x - prev_step_x,
                                                     session.physics.pos_z - prev_step_z);
@@ -1934,10 +2007,10 @@ int main(int argc, char** argv) {
                 hurt_flash_until_ns = t_frame_start + 140000000ULL;
             }
             {
-                std::vector<ss::SoundCue> srv_sounds;
+                std::vector<ss::GameSession::PendingServerSound> srv_sounds;
                 session.drain_server_sounds(srv_sounds);
-                for (ss::SoundCue sc : srv_sounds) {
-                    audio.play(sc);
+                for (const auto& sc : srv_sounds) {
+                    audio.play(sc.cue, sc.volume, sc.pitch);
                 }
             }
 
@@ -2034,10 +2107,26 @@ int main(int argc, char** argv) {
             fp.wetness = (active_weather == "rain") ? (online_mode && session.rain_strength > 0.05f ? session.rain_strength : 0.85f) : 0.0f;
             fp.snow_amount = (active_weather == "snow") ? 0.85f : 0.0f;
             fp.hurt_vignette = (online_mode && t_frame_start < hurt_flash_until_ns) ? 0.85f : 0.0f;
+            fp.low_hp_vignette = (online_mode && session.has_spawned && session.health < 6.0f)
+                ? std::clamp((6.0f - session.health) / 6.0f, 0.0f, 1.0f) * 0.75f
+                : 0.0f;
+            fp.on_fire_vignette = 0.0f;
+            fp.render_scale = cfg.render_scale;
+            fp.season_tint = season_tint_for(cfg.season);
+            fp.pbr_strength = cfg.pbr_strength;
+            fp.wind_x = (active_weather == "rain") ? 1.85f : 1.0f;
+            fp.wind_z = (active_weather == "rain") ? 0.85f : 0.45f;
+            fp.player_pos = online_mode && session.has_spawned
+                ? ss::Vec3{static_cast<float>(session.physics.pos_x),
+                           static_cast<float>(session.physics.pos_y),
+                           static_cast<float>(session.physics.pos_z)}
+                : eye;
             const int ebb = world.get_block_state(static_cast<int>(std::floor(eye.x)),
                                                   static_cast<int>(std::floor(eye.y)),
                                                   static_cast<int>(std::floor(eye.z))) >> 4;
             fp.underwater = (ebb == 8 || ebb == 9);
+            fp.in_lava = (ebb == 10 || ebb == 11);
+            audio.set_underwater(fp.underwater);
             fp.win_w = window.width();
             fp.win_h = window.height();
             ss::EntityDynLight edl[4]{};
@@ -2054,7 +2143,7 @@ int main(int argc, char** argv) {
                                                  cfg.capes, tworld.last_lighting().day_factor);
             }
             ss::Mat4 lvp{};
-            const bool want_ent_shadow = online_mode && (entity_renderer.last_box_count() > 0u);
+            const bool want_ent_shadow = online_mode && (entity_renderer.last_shadow_box_count() > 0u);
             if (tworld.prepare_shadows(fp, want_ent_shadow, lvp)) {
                 entity_renderer.draw_shadow(lvp, online_slot);
                 tworld.end_entity_shadow_pass();
@@ -2077,13 +2166,16 @@ int main(int argc, char** argv) {
             const ss::Vec3 cup = ss::normalize(ss::cross(cright, cfwd));
             particles.update_and_render(vp, eye, cright, cup, &world, active_weather,
                                         wl.day_factor, cfg.effective_particle_level(),
-                                        static_cast<float>(dt_s), t_anim_sec, online_slot);
+                                        static_cast<float>(dt_s), t_anim_sec, online_slot,
+                                        fp.wind_x, fp.wind_z, fp.underwater);
             tworld.draw_translucent_pass(fp, trs);
             if (online_mode && !switcher_open && !gfx_menu_open && !session.inv.any_window_open()) {
                 const ss::ItemStack& held = session.inv.held_item();
+                const ss::IconUV held_uv = item_atlas.lookup(held.id, held.damage);
                 entity_renderer.render_first_person_hand(
                     window.width(), window.height(), held.id, held.damage, 0u, false,
-                    swing_anim, walk_bob_phase, t_anim_sec, online_slot, &elp);
+                    swing_anim, walk_bob_phase, t_anim_sec, online_slot, &elp,
+                    hud.atlas_tex(), &held_uv, tworld.albedo_arr(), &palette);
             }
             tworld.resolve_hdr(fp, trs, window.target_fbo());
             rm.draw_calls = trs.draw_calls;

@@ -44,18 +44,24 @@ enum class SoundCue : uint8_t {
     NoteHarp = 30,
     Fizz = 31,
     BreakTool = 32,
+    Anvil = 33,
+    Portal = 34,
+    Fire = 35,
+    Teleport = 36,
+    Splash = 37,
 };
 
 /// Generates crisp 44.1 kHz 16-bit mono PCM waveforms as fallback when vanilla_sounds.bin is absent.
 std::vector<int16_t> generate_cue_pcm(SoundCue cue);
 
-/// Maps a Protocol 47 (Minecraft 1.8.9) S29 SoundEffect name to a SoundCue.
+/// Maps a Protocol 47 (Minecraft 1.8.9) or ViaVersion S29 SoundEffect name to a SoundCue.
 bool map_mc189_sound_name(std::string_view name, SoundCue& out_cue);
 
 /// Maps a broken/placed Minecraft 1.8.9 block ID to its authentic material dig sound cue.
 SoundCue dig_cue_for_block(uint16_t block_id);
 
-/// Asynchronous zero-blocking audio cue engine with optional subtle Schroeder cave reverb.
+/// Asynchronous 16-voice polyphonic 48 kHz stereo audio mixer with Schroeder cave reverb,
+/// underwater muffled low-pass, PipeWire idle wake lead-in, and pa_simple_drain.
 /// Strict no-op under --no-audio / --headless.
 class SoundCueEngine {
 public:
@@ -68,22 +74,24 @@ public:
     bool init(bool enabled);
     void destroy();
 
-    void play(SoundCue cue);
+    void play(SoundCue cue, float volume = 1.0f, float pitch = 1.0f);
     void set_cave_reverb(float amount);  // 0.0 (open sky) .. 1.0 (deep cave echo)
+    void set_underwater(bool uw);
     bool is_ready() const { return ready_.load(std::memory_order_acquire); }
 
 private:
     void worker_loop();
 
-    static constexpr uint32_t kNumCues = 33;
-    static constexpr uint32_t kRingSize = 32;
+    static constexpr uint32_t kNumCues = 38;
+    static constexpr uint32_t kRingSize = 64;
 
     std::atomic<bool> ready_{false};
     std::atomic<bool> stop_{false};
     std::atomic<float> cave_reverb_{0.0f};
+    std::atomic<bool> underwater_{false};
     std::atomic<uint32_t> write_idx_{0};
     std::atomic<uint32_t> read_idx_{0};
-    std::atomic<uint8_t> ring_[kRingSize]{};
+    std::atomic<uint32_t> ring_[kRingSize]{};
 
     std::vector<int16_t> pcm_[kNumCues];
     std::vector<std::vector<int16_t>> variants_[kNumCues];

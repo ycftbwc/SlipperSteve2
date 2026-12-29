@@ -912,14 +912,22 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             uint8_t pitch = 63u;
             if (r.read_string(sname) && r.read_i32(sx) && r.read_i32(sy) && r.read_i32(sz) &&
                 r.read_f32(vol) && r.read_u8(pitch)) {
-                const double dx = static_cast<double>(sx) / 8.0 - physics.pos_x;
-                const double dy = static_cast<double>(sy) / 8.0 - physics.pos_y;
-                const double dz = static_cast<double>(sz) / 8.0 - physics.pos_z;
-                const double max_d = 16.0 * std::max(1.0, static_cast<double>(vol));
-                if (dx * dx + dy * dy + dz * dz <= max_d * max_d && pending_server_sounds_.size() < 8u) {
-                    SoundCue cue{};
-                    if (map_mc189_sound_name(sname, cue)) {
-                        pending_server_sounds_.push_back(cue);
+                SoundCue cue{};
+                if (pending_server_sounds_.size() < 12u && map_mc189_sound_name(sname, cue)) {
+                    const float pitch_f = std::clamp(static_cast<float>(pitch) / 63.0f, 0.5f, 2.0f);
+                    const bool is_global = (sx == 0 && sy == 0 && sz == 0) || (vol >= 2.0f);
+                    if (is_global) {
+                        pending_server_sounds_.push_back({cue, std::clamp(vol, 0.25f, 1.0f), pitch_f});
+                    } else {
+                        const double dx = static_cast<double>(sx) / 8.0 - physics.pos_x;
+                        const double dy = static_cast<double>(sy) / 8.0 - physics.pos_y;
+                        const double dz = static_cast<double>(sz) / 8.0 - physics.pos_z;
+                        const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
+                        const double max_d = 16.0 * std::max(1.0, static_cast<double>(vol));
+                        if (d <= max_d) {
+                            const float att = static_cast<float>(std::clamp(1.0 - d / max_d, 0.15, 1.0));
+                            pending_server_sounds_.push_back({cue, std::clamp(vol, 0.2f, 1.2f) * att, pitch_f});
+                        }
                     }
                 }
             }

@@ -17,7 +17,18 @@ import numpy as np
 from PIL import Image
 
 MAGIC = b"SS2P"
-VERSION = 1
+VERSION = 2
+
+ANIMATED_STEMS: dict[str, tuple[int, int]] = {
+    # stem: (default_frametime_ticks, flags: bit0=ping_pong)
+    "fire_0": (1, 0),
+    "fire_1": (1, 0),
+    "lava_still": (2, 1),
+    "nether_portal": (1, 0),
+    "sea_lantern": (5, 0),
+    "prismarine": (40, 1),
+    "command_block_front": (10, 0),
+}
 
 # Must match C++ world/block_palette.hpp
 TEX_FLAG_BIOME_TINT = 1 << 0
@@ -160,12 +171,13 @@ def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
         return top_bot_side(FaceSpec(top_n, 0, "stone"), FaceSpec(bot_n, 0, "stone"), FaceSpec(side_n, 0, "stone"))
     if bid == 25:
         return all6(FaceSpec(_c("note_block", "noteblock"), 0, "wood"))
-    if bid == 26:  # bed
-        top_tex = _c("red_wool", "wool_colored_red")
+    if bid == 26:  # bed (meta & 8 = head with white pillow; foot = red blanket)
+        top_tex = _c("white_wool", "wool_colored_white") if (meta & 8) else _c("red_wool", "wool_colored_red")
+        side_tex = _c("red_wool", "wool_colored_red")
         return top_bot_side(
             FaceSpec(top_tex, 0, "cloth"),
             FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"),
-            FaceSpec(top_tex, 0, "cloth"),
+            FaceSpec(side_tex, 0, "cloth"),
         )
     if bid == 27:
         return all6(FaceSpec(_c("powered_rail", "rail_golden"), TEX_FLAG_CUTOUT, "metal"))
@@ -187,6 +199,12 @@ def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
         return all6(FaceSpec(_c("short_grass", "grass", "tallgrass"), TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
     if bid == 32:
         return all6(FaceSpec(_c("dead_bush", "deadbush"), TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
+    if bid == 34:  # piston_head
+        return top_bot_side(
+            FaceSpec(_c("piston_top", "piston_top_normal"), 0, "wood"),
+            FaceSpec(_c("piston_inner", "piston_bottom"), 0, "wood"),
+            FaceSpec(_c("piston_side"), 0, "stone"),
+        )
     if bid == 35:  # wool
         c = meta & 15
         return all6(FaceSpec(_c(f"{COLORS_MOD[c]}_wool", f"wool_colored_{COLORS_18[c]}"), 0, "cloth"))
@@ -234,13 +252,22 @@ def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
     if bid == 50:
         return all6(FaceSpec(_c("torch", "torch_on"), TEX_FLAG_CUTOUT | TEX_FLAG_EMISSIVE, "emissive"))
     if bid == 51:
-        return all6(FaceSpec(_c("fire_0", "fire_layer_0"), TEX_FLAG_CUTOUT | TEX_FLAG_EMISSIVE | TEX_FLAG_WIND_SWAY, "lava"))
+        f0 = FaceSpec(_c("fire_0", "fire_layer_0"), TEX_FLAG_CUTOUT | TEX_FLAG_EMISSIVE | TEX_FLAG_WIND_SWAY, "lava")
+        f1 = FaceSpec(_c("fire_1", "fire_layer_1", "fire_0"), TEX_FLAG_CUTOUT | TEX_FLAG_EMISSIVE | TEX_FLAG_WIND_SWAY, "lava")
+        return (f0, f0, f1, f0, f0, f0)
     if bid == 52:
         return all6(FaceSpec(_c("spawner", "mob_spawner"), TEX_FLAG_CUTOUT, "metal"))
     if bid == 53:
         return all6(FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"))
     if bid == 54:
-        return top_side(FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"), FaceSpec(_c("oak_log", "log_oak"), 0, "wood"))
+        return (
+            FaceSpec(_c("__chest_normal_side__"), 0, "wood"),
+            FaceSpec(_c("__chest_normal_side__"), 0, "wood"),
+            FaceSpec(_c("__chest_normal_top__"), 0, "wood"),
+            FaceSpec(_c("__chest_normal_top__"), 0, "wood"),
+            FaceSpec(_c("__chest_normal_front__"), 0, "wood"),
+            FaceSpec(_c("__chest_normal_side__"), 0, "wood"),
+        )
     if bid == 55:
         return all6(FaceSpec(_c("redstone_dust_line0", "redstone_block"), TEX_FLAG_CUTOUT | TEX_FLAG_EMISSIVE, "emissive"))
     if bid == 56:
@@ -390,8 +417,37 @@ def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
         return all6(FaceSpec(_c("nether_bricks", "nether_brick"), 0, "stone"))
     if bid == 116:
         return top_bot_side(FaceSpec(_c("enchanting_table_top"), 0, "polished"), FaceSpec(_c("obsidian"), 0, "polished"), FaceSpec(_c("enchanting_table_side"), 0, "polished"))
+    if bid == 117:  # brewing_stand (FACE_POS_Y=base plate, sides=cutout stand arms)
+        return top_bot_side(
+            FaceSpec(_c("brewing_stand_base"), 0, "stone"),
+            FaceSpec(_c("brewing_stand_base"), 0, "stone"),
+            FaceSpec(_c("brewing_stand"), TEX_FLAG_CUTOUT, "metal"),
+        )
+    if bid == 118:  # cauldron (+Y=top rim, -Y=bottom, -Z=inner, others=side)
+        return (
+            FaceSpec(_c("cauldron_side"), 0, "metal"),
+            FaceSpec(_c("cauldron_side"), 0, "metal"),
+            FaceSpec(_c("cauldron_top"), 0, "metal"),
+            FaceSpec(_c("cauldron_bottom"), 0, "metal"),
+            FaceSpec(_c("cauldron_side"), 0, "metal"),
+            FaceSpec(_c("cauldron_inner", "cauldron_bottom"), 0, "metal"),
+        )
+    if bid == 119:  # end_portal
+        return all6(FaceSpec(_c("black_wool", "wool_colored_black", "obsidian"), TEX_FLAG_EMISSIVE, "emissive"))
+    if bid == 120:  # end_portal_frame (meta & 4 stores eye texture on FACE_NEG_Y for mesher)
+        bot = FaceSpec(_c("end_portal_frame_eye"), 0, "gem") if (meta & 4) else FaceSpec(_c("end_stone"), 0, "stone")
+        return top_bot_side(
+            FaceSpec(_c("end_portal_frame_top"), 0, "stone"),
+            bot,
+            FaceSpec(_c("end_portal_frame_side"), 0, "stone"),
+        )
     if bid == 121:
         return all6(FaceSpec(_c("end_stone"), TEX_FLAG_RAND_ROT, "stone"))
+    if bid == 122:
+        return all6(FaceSpec(_c("dragon_egg"), 0, "polished"))
+    if bid == 127:
+        st = min(2, (meta >> 2) & 3)
+        return all6(FaceSpec(_c(f"cocoa_stage{st}", f"cocoa_stage_{st}"), 0, "wood"))
     if bid == 123:
         return all6(FaceSpec(_c("redstone_lamp", "redstone_lamp_off"), 0, "glass"))
     if bid == 124:
@@ -403,14 +459,35 @@ def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
         return all6(FaceSpec(_c("sandstone"), 0, "stone"))
     if bid == 129:
         return all6(FaceSpec(_c("emerald_ore"), 0, "ore_gem"))
+    if bid == 130:  # ender_chest
+        return (
+            FaceSpec(_c("__chest_ender_side__"), 0, "polished"),
+            FaceSpec(_c("__chest_ender_side__"), 0, "polished"),
+            FaceSpec(_c("__chest_ender_top__"), 0, "polished"),
+            FaceSpec(_c("__chest_ender_top__"), 0, "polished"),
+            FaceSpec(_c("__chest_ender_front__"), 0, "polished"),
+            FaceSpec(_c("__chest_ender_side__"), 0, "polished"),
+        )
     if bid == 133:
         return all6(FaceSpec(_c("emerald_block"), 0, "gem"))
+    if bid == 138:  # beacon (+Y=core, -Y=obsidian, sides=glass cutout)
+        return top_bot_side(
+            FaceSpec(_c("beacon"), TEX_FLAG_EMISSIVE, "emissive"),
+            FaceSpec(_c("obsidian"), 0, "polished"),
+            FaceSpec(_c("glass"), TEX_FLAG_CUTOUT, "glass"),
+        )
     if bid in (134, 135, 136, 163, 164):
         wmap = {134: 1, 135: 2, 136: 3, 163: 4, 164: 5}
         w = wmap[bid]
         return all6(FaceSpec(_c(f"{WOOD_MOD[w]}_planks", f"planks_{WOOD_18[w]}"), 0, "wood"))
     if bid == 139:
         return all6(FaceSpec(_c("mossy_cobblestone", "cobblestone_mossy") if meta == 1 else _c("cobblestone"), 0, "stone"))
+    if bid == 140:  # flower_pot
+        return top_bot_side(
+            FaceSpec(_c("dirt"), 0, "dirt"),
+            FaceSpec(_c("flower_pot"), 0, "stone"),
+            FaceSpec(_c("flower_pot"), 0, "stone"),
+        )
     if bid == 141:
         st = min(3, meta >> 1)
         return all6(FaceSpec(_c(f"carrots_stage{st}", f"carrots_stage_{st}"), TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
@@ -419,9 +496,27 @@ def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
         return all6(FaceSpec(_c(f"potatoes_stage{st}", f"potatoes_stage_{st}"), TEX_FLAG_CUTOUT | TEX_FLAG_WIND_SWAY, "foliage"))
     if bid == 143:
         return all6(FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"))
+    if bid == 144:  # skull
+        return (
+            FaceSpec(_c("__skull_side__"), 0, "stone"),
+            FaceSpec(_c("__skull_side__"), 0, "stone"),
+            FaceSpec(_c("__skull_top__"), 0, "stone"),
+            FaceSpec(_c("__skull_top__"), 0, "stone"),
+            FaceSpec(_c("__skull_front__"), 0, "stone"),
+            FaceSpec(_c("__skull_side__"), 0, "stone"),
+        )
     if bid == 145:
         return top_side(FaceSpec(_c("anvil_top", "anvil_top_damaged_0"), 0, "metal"),
                         FaceSpec(_c("anvil", "anvil_base"), 0, "metal"))
+    if bid == 146:  # trapped_chest
+        return (
+            FaceSpec(_c("__chest_trapped_side__"), 0, "wood"),
+            FaceSpec(_c("__chest_trapped_side__"), 0, "wood"),
+            FaceSpec(_c("__chest_trapped_top__"), 0, "wood"),
+            FaceSpec(_c("__chest_trapped_top__"), 0, "wood"),
+            FaceSpec(_c("__chest_trapped_front__"), 0, "wood"),
+            FaceSpec(_c("__chest_trapped_side__"), 0, "wood"),
+        )
     if bid == 147:
         return all6(FaceSpec(_c("gold_block"), 0, "metal_gold"))
     if bid == 148:
@@ -514,6 +609,12 @@ def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
         return all6(FaceSpec(tex, TEX_FLAG_CUTOUT | TEX_FLAG_BIOME_TINT | TEX_FLAG_WIND_SWAY, "foliage"))
     if bid == 179:
         return top_side(FaceSpec(_c("red_sandstone_top"), 0, "stone"), FaceSpec(_c("red_sandstone", "red_sandstone_normal"), 0, "stone"))
+    if bid in (176, 177):  # banners
+        return top_bot_side(
+            FaceSpec(_c("white_wool", "wool_colored_white"), 0, "cloth"),
+            FaceSpec(_c("oak_planks", "planks_oak"), 0, "wood"),
+            FaceSpec(_c("white_wool", "wool_colored_white"), 0, "cloth"),
+        )
     if bid in (180, 181, 182):
         return all6(FaceSpec(_c("red_sandstone", "red_sandstone_normal"), 0, "stone"))
     # Default safe stone/cobble fallback for obscure redstone/rail/technical blocks so ZERO 1x1 remains
@@ -528,10 +629,22 @@ class ZipPackIndex:
         self.by_stem: dict[str, str] = {}
         self.normals: dict[str, str] = {}
         self.specs: dict[str, str] = {}
+        self.entities: dict[str, str] = {}
+        self.mcmeta: dict[str, str] = {}
         for info in self.zf.infolist():
             n = info.filename.replace("\\", "/")
             nl = n.lower()
+            if nl.endswith(".png.mcmeta") and ("/textures/block/" in nl or "/textures/blocks/" in nl):
+                stem = os.path.basename(nl)[:-len(".png.mcmeta")]
+                if stem not in self.mcmeta:
+                    self.mcmeta[stem] = n
+                continue
             if not nl.endswith(".png"):
+                continue
+            if "/textures/entity/" in nl:
+                rel = nl.split("/textures/entity/", 1)[1][:-4]
+                if rel not in self.entities:
+                    self.entities[rel] = n
                 continue
             if "/textures/block/" not in nl and "/textures/blocks/" not in nl:
                 continue
@@ -558,6 +671,64 @@ class ZipPackIndex:
             side = min(img.width, img.height)
             img = img.crop((0, 0, side, side))
         return np.array(img, dtype=np.uint8, copy=True)
+
+    def read_mcmeta_frametime(self, stem: str, fallback: int) -> int:
+        m = self.mcmeta.get(stem)
+        if not m:
+            return fallback
+        try:
+            with self.zf.open(m, "r") as fp:
+                data = json.loads(fp.read().decode("utf-8", "replace"))
+            ft = int(data.get("animation", {}).get("frametime", fallback))
+            return max(1, min(60, ft))
+        except Exception:
+            return fallback
+
+    def extract_virtual_textures(self) -> dict[str, np.ndarray]:
+        virt: dict[str, np.ndarray] = {}
+        for kind in ("normal", "ender", "trapped"):
+            m = self.entities.get(f"chest/{kind}")
+            if not m:
+                continue
+            with self.zf.open(m, "r") as fp:
+                img = Image.open(fp).convert("RGBA")
+            s = max(1, img.width // 64)
+            def box(x: int, y: int, w: int, h: int) -> Image.Image:
+                return img.crop((x * s, y * s, (x + w) * s, (y + h) * s))
+            # Handle both modern 1.15+ (outer lid top at (28,0,14,14), lid flipped) and 1.8.9 chest atlases
+            is_modern = (img.width == img.height and kind in ("normal", "ender", "trapped"))
+            top_im = box(28, 0, 14, 14).transpose(Image.Transpose.FLIP_TOP_BOTTOM) if is_modern else box(14, 0, 14, 14)
+            if is_modern:
+                # 1.15+ chest atlas stores lid vertically flipped: lid front at (14,14,14,5), body front at (14,33,14,10)
+                lid_f = box(14, 14, 14, 5).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+                body_f = box(14, 33, 14, 10).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+                lid_s = box(0, 14, 14, 5).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+                body_s = box(0, 33, 14, 10).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+            else:
+                lid_f = box(14, 14, 14, 5)
+                body_f = box(14, 33, 14, 10)
+                lid_s = box(0, 14, 14, 5)
+                body_s = box(0, 33, 14, 10)
+            front_im = Image.new("RGBA", (14 * s, 14 * s))
+            front_im.paste(lid_f, (0, 0))
+            front_im.paste(body_f, (0, 4 * s))
+            latch = box(1, 1, 2, 4)
+            front_im.paste(latch, (6 * s, 3 * s), latch)
+            side_im = Image.new("RGBA", (14 * s, 14 * s))
+            side_im.paste(lid_s, (0, 0))
+            side_im.paste(body_s, (0, 4 * s))
+            virt[f"__chest_{kind}_top__"] = np.array(top_im, dtype=np.uint8, copy=True)
+            virt[f"__chest_{kind}_front__"] = np.array(front_im, dtype=np.uint8, copy=True)
+            virt[f"__chest_{kind}_side__"] = np.array(side_im, dtype=np.uint8, copy=True)
+        sk_m = self.entities.get("skeleton/skeleton")
+        if sk_m:
+            with self.zf.open(sk_m, "r") as fp:
+                sk = Image.open(fp).convert("RGBA")
+            s = max(1, sk.width // 64)
+            virt["__skull_front__"] = np.array(sk.crop((8 * s, 8 * s, 16 * s, 16 * s)), dtype=np.uint8, copy=True)
+            virt["__skull_side__"] = np.array(sk.crop((0 * s, 8 * s, 8 * s, 16 * s)), dtype=np.uint8, copy=True)
+            virt["__skull_top__"] = np.array(sk.crop((8 * s, 0 * s, 16 * s, 8 * s)), dtype=np.uint8, copy=True)
+        return virt
 
 
 def resize_rgba(arr: np.ndarray, res: int, is_normal: bool = False) -> np.ndarray:
@@ -693,6 +864,12 @@ def main() -> int:
     layers_albedo: list[np.ndarray] = []
     layers_normal: list[np.ndarray] = []
     layers_spec: list[np.ndarray] = []
+    anims: list[tuple[int, int, int, int]] = []  # (base_layer, frame_count, frametime_ticks, flags)
+    virtual_textures: dict[str, tuple[int, np.ndarray]] = {}
+    for pi, pack in enumerate(packs):
+        for vname, varr in pack.extract_virtual_textures().items():
+            if vname not in virtual_textures:
+                virtual_textures[vname] = (pi, varr)
 
     table = [(0xFFFF, 0)] * (4096 * 6)
     hit_by_pack = [0] * len(packs)
@@ -704,8 +881,61 @@ def main() -> int:
 
     unique_hits_by_pack = [0] * len(packs)
 
+    def push_single_layer(albedo: np.ndarray, pack: ZipPackIndex, stem: str, fs: FaceSpec, ov_found, flags: int) -> int:
+        nonlocal normals_native, normals_synth, specs_native, specs_synth
+        albedo = resize_rgba(albedo, res, is_normal=False)
+        if (flags & TEX_FLAG_GRASS_SIDE_OVERLAY) != 0:
+            top_strip = albedo[: max(1, res // 3), :, :3].astype(np.float32)
+            already_green = float(np.mean(top_strip[:, :, 1] - top_strip[:, :, 0])) > 14.0
+            if ov_found is not None and not already_green:
+                ov_rgba = resize_rgba(ov_found[1].read_rgba(ov_found[3], crop_square=True), res, is_normal=False)
+                albedo[:, :, 3] = ov_rgba[:, :, 3]
+            else:
+                flags &= ~TEX_FLAG_GRASS_SIDE_OVERLAY
+                albedo[:, :, 3] = 255
+        elif (flags & TEX_FLAG_CUTOUT) == 0 and (flags & TEX_FLAG_TRANSLUCENT) == 0:
+            albedo[:, :, 3] = 255
+
+        if stem in pack.normals:
+            nrm = resize_rgba(pack.read_rgba(pack.normals[stem], crop_square=True), res, is_normal=True)
+            normals_native += 1
+        else:
+            strength = 1.6 if fs.material in ("wood", "cloth", "snow") else (2.4 if fs.material in ("stone", "cobble", "bark", "dirt") else 1.2)
+            nrm = synthesize_normal_ao_height(albedo, strength=strength)
+            normals_synth += 1
+
+        if stem in pack.specs:
+            spc = resize_rgba(pack.read_rgba(pack.specs[stem], crop_square=True), res, is_normal=False)
+            spc = normalize_labpbr_spec(spc, fs.material)
+            specs_native += 1
+        else:
+            spc = default_spec_for_material(albedo, fs.material)
+            specs_synth += 1
+
+        layer_idx = len(layers_albedo)
+        if layer_idx >= 1024:
+            return len(layers_albedo) - 1
+        layers_albedo.append(albedo)
+        layers_normal.append(nrm)
+        layers_spec.append(spc)
+        return layer_idx
+
     def get_or_add_layer(fs: FaceSpec) -> tuple[int, int]:
-        nonlocal normals_native, normals_synth, specs_native, specs_synth, unmapped
+        nonlocal unmapped
+        # Virtual entity-cropped textures (chests, skulls)
+        if fs.candidates and fs.candidates[0] in virtual_textures:
+            vname = fs.candidates[0]
+            pi, varr = virtual_textures[vname]
+            key = (pi, vname, None, fs.flags & (TEX_FLAG_GRASS_SIDE_OVERLAY | TEX_FLAG_CUTOUT), fs.material)
+            if key in layer_cache:
+                return layer_cache[key], fs.flags
+            hit_by_pack[pi] += 1
+            unique_hits_by_pack[pi] += 1
+            flags = fs.flags
+            lid = push_single_layer(varr, packs[pi], vname, fs, None, flags)
+            layer_cache[key] = lid
+            return lid, flags
+
         found = find_texture(packs, fs.candidates)
         if found is None:
             unmapped += 1
@@ -723,48 +953,33 @@ def main() -> int:
             return layer_cache[key], fs.flags
 
         unique_hits_by_pack[pi] += 1
-        albedo = resize_rgba(pack.read_rgba(member, crop_square=True), res, is_normal=False)
         flags = fs.flags
 
-        # Grass side overlay handling: if overlay exists and texture isn't already baked green, store mask in alpha
+        # Check animated flipbook strip
+        if stem in ANIMATED_STEMS and len(anims) < 16:
+            strip = pack.read_rgba(member, crop_square=False)
+            sh, sw, _ = strip.shape
+            n_frames = min(32, sh // sw) if sw > 0 and sh >= sw * 2 else 1
+            if n_frames >= 2 and len(layers_albedo) + n_frames < 1024:
+                base_layer = len(layers_albedo)
+                def_ft, aflags = ANIMATED_STEMS[stem]
+                ft = pack.read_mcmeta_frametime(stem, def_ft)
+                if stem == "prismarine":
+                    ft = 40  # gentle visual pulse instead of 15s wait
+                for fi in range(n_frames):
+                    frame_arr = strip[fi * sw : (fi + 1) * sw, :sw, :]
+                    push_single_layer(frame_arr, pack, stem, fs, ov_found, flags)
+                anims.append((base_layer, n_frames, ft, aflags))
+                layer_cache[key] = base_layer
+                return base_layer, flags
+
+        albedo = pack.read_rgba(member, crop_square=True)
         if (flags & TEX_FLAG_GRASS_SIDE_OVERLAY) != 0:
-            top_strip = albedo[: max(1, res // 3), :, :3].astype(np.float32)
+            top_strip = albedo[: max(1, albedo.shape[0] // 3), :, :3].astype(np.float32)
             already_green = float(np.mean(top_strip[:, :, 1] - top_strip[:, :, 0])) > 14.0
-            if ov_found is not None and not already_green:
-                ov_rgba = resize_rgba(ov_found[1].read_rgba(ov_found[3], crop_square=True), res, is_normal=False)
-                # Keep gray brightness in green? Simpler: encode grass mask in albedo.a (255 = biome grass, 0 = dirt)
-                albedo[:, :, 3] = ov_rgba[:, :, 3]
-            else:
-                # Disable biome tint overlay on pre-colored grass side
+            if ov_found is None or already_green:
                 flags &= ~TEX_FLAG_GRASS_SIDE_OVERLAY
-                albedo[:, :, 3] = 255
-        elif (flags & TEX_FLAG_CUTOUT) == 0 and (flags & TEX_FLAG_TRANSLUCENT) == 0:
-            albedo[:, :, 3] = 255
-
-        # Normal map (_n.png)
-        if stem in pack.normals:
-            nrm = resize_rgba(pack.read_rgba(pack.normals[stem], crop_square=True), res, is_normal=True)
-            normals_native += 1
-        else:
-            strength = 1.6 if fs.material in ("wood", "cloth", "snow") else (2.4 if fs.material in ("stone", "cobble", "bark", "dirt") else 1.2)
-            nrm = synthesize_normal_ao_height(albedo, strength=strength)
-            normals_synth += 1
-
-        # Specular map (_s.png)
-        if stem in pack.specs:
-            spc = resize_rgba(pack.read_rgba(pack.specs[stem], crop_square=True), res, is_normal=False)
-            spc = normalize_labpbr_spec(spc, fs.material)
-            specs_native += 1
-        else:
-            spc = default_spec_for_material(albedo, fs.material)
-            specs_synth += 1
-
-        layer_idx = len(layers_albedo)
-        if layer_idx >= 1024:
-            return layer_cache.get(key, 0), flags
-        layers_albedo.append(albedo)
-        layers_normal.append(nrm)
-        layers_spec.append(spc)
+        layer_idx = push_single_layer(albedo, pack, stem, fs, ov_found, fs.flags)
         layer_cache[key] = layer_idx
         return layer_idx, flags
 
@@ -786,6 +1001,9 @@ def main() -> int:
         fp.write(struct.pack("<4sIII", MAGIC, VERSION, res, layer_count))
         for lid, fl in table:
             fp.write(struct.pack("<HH", lid, fl))
+        fp.write(struct.pack("<I", len(anims)))
+        for base_l, nf, ft, aflags in anims:
+            fp.write(struct.pack("<HHHH", base_l, nf, ft, aflags))
         for i in range(layer_count):
             fp.write(layers_albedo[i].tobytes())
             fp.write(layers_normal[i].tobytes())
@@ -795,8 +1013,10 @@ def main() -> int:
     fsize_mb = os.path.getsize(args.out) / 1048576.0
     summary = {
         "out": args.out,
+        "version": VERSION,
         "res": res,
         "layers": layer_count,
+        "anims": [{"base": b, "frames": nf, "frametime": ft, "flags": af} for b, nf, ft, af in anims],
         "size_mb": round(fsize_mb, 2),
         "primary_unique": unique_hits_by_pack[0],
         "gap_fill_unique": sum(unique_hits_by_pack[1:-1]) if len(packs) > 2 else 0,

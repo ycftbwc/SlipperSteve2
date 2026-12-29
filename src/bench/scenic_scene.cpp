@@ -628,17 +628,55 @@ void build_scenic_showcase_world(ChunkWorld& world) {
         const uint32_t h = hash2i(i * 19, -i * 23);
         const int fx = -16 + static_cast<int>(h % 32u);
         const int fz = -18 + static_cast<int>((h >> 8u) % 24u);
-        if (fx >= -10 && fx <= 10 && fz >= -9 && fz <= 2) continue;
+        if (fx >= -10 && fx <= 10 && fz >= -14 && fz <= 2) continue;
         if (world.get_block_state(fx, 64, fz) == blk(2) && world.get_block_state(fx, 65, fz) == 0u) {
             world.set_block_state(fx, 65, fz, (i % 4 == 0) ? blk(38, 1 + (i % 8)) : ((i % 4 == 1) ? blk(37) : blk(31, 1)));
         }
     }
+
+    // Phase 4 Non-Full Block & Animation Showcase Gallery (sunlit courtyard apron z=-11..-9)
+    for (int gx = -9; gx <= 4; ++gx) {
+        for (int gz = -13; gz <= -9; ++gz) {
+            world.set_block_state(gx, 64, gz, blk(2));
+            for (int gy = 65; gy <= 69; ++gy) world.set_block_state(gx, gy, gz, 0u);
+        }
+    }
+    // Front row (z=-11): animated fire, chests, anvil, cauldron, brewing stand, beacon, enchanting table, pot, sign
+    world.set_block_state(-8, 64, -11, blk(87));    world.set_block_state(-8, 65, -11, blk(51, 0));   // netherrack + fire
+    world.set_block_state(-6, 65, -11, blk(54, 2));                                                      // chest facing -Z
+    world.set_block_state(-5, 65, -11, blk(130, 2));                                                     // ender chest
+    world.set_block_state(-4, 65, -11, blk(146, 2));                                                     // trapped chest
+    world.set_block_state(-3, 65, -11, blk(145, 0));                                                     // anvil
+    world.set_block_state(-2, 65, -11, blk(118, 3));                                                     // cauldron (full water)
+    world.set_block_state(-1, 65, -11, blk(117, 7));                                                     // brewing stand
+    world.set_block_state(0,  64, -11, blk(57));    world.set_block_state(0,  65, -11, blk(138, 0));  // beacon on diamond
+    world.set_block_state(1,  65, -11, blk(116, 0));                                                     // enchanting table
+    world.set_block_state(2,  65, -11, blk(140, 1));                                                     // flower pot
+    world.set_block_state(3,  65, -11, blk(63, 8));                                                      // standing sign facing -Z
+    // Back row (z=-9): end portal frame+eye, skull, piston head, spawner, soul sand, dragon egg, jungle log+cocoa, farmland+wheat, slab, stair
+    world.set_block_state(-8, 65, -9, blk(120, 4));                                                      // end portal frame w/ eye
+    world.set_block_state(-7, 65, -9, blk(144, 1));                                                      // floor skeleton skull
+    world.set_block_state(-6, 65, -9, blk(34, 2));                                                       // piston head
+    world.set_block_state(-5, 65, -9, blk(52, 0));                                                       // mob spawner
+    world.set_block_state(-4, 65, -9, blk(88, 0));                                                       // soul sand
+    world.set_block_state(-3, 65, -9, blk(122, 0));                                                      // dragon egg
+    world.set_block_state(-2, 65, -9, blk(17, 3));  world.set_block_state(-2, 66, -9, blk(17, 3));
+    world.set_block_state(-2, 65, -10, blk(127, 8));                                                     // cocoa pod (stage 2)
+    world.set_block_state(-1, 64, -9, blk(60, 7));  world.set_block_state(-1, 65, -9, blk(59, 7));    // wet farmland + wheat
+    world.set_block_state(0,  65, -9, blk(44, 0));                                                       // stone slab
+    world.set_block_state(1,  65, -9, blk(53, 2));                                                       // oak stair
+    world.set_block_state(2,  65, -9, blk(31, 1));                                                       // tall grass (wind bleed check!)
+    world.set_block_state(3,  65, -9, blk(50, 5));                                                       // floor torch
 
     // 7. Full BFS Sky Light + Block Light Propagation across the scenic core
     propagate_lighting(world, min_x, max_x, min_z, max_z, 48, 96);
 }
 
 CameraPreset get_showcase_preset(const std::string& name) {
+    if (name == "gallery") {
+        // Low crisp courtyard framing of all Phase 4 non-full blocks, animated fire, chests & grass wind check
+        return {{-2.2f, 67.2f, -15.8f}, 0.0f, 16.0f, {-2.2f, 65.5f, -10.5f}, 6.0f, 2.5f};
+    }
     if (name == "village") {
         // Close-up of cottage, porch, wheat farm, grass, flowers, roof stairs & waterfall behind
         return {{10.5f, 68.5f, -18.5f}, 42.0f, 7.0f, {-3.0f, 67.5f, -3.0f}, 18.0f, 8.0f};
