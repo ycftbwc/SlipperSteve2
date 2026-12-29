@@ -208,6 +208,7 @@ struct TexturedFrameParams {
     bool fog_enabled = true;
     int shadow_res = 512;
     int dimension = 0;         // 0=Overworld, -1=Nether, 1=End
+    bool bloom_enabled = false;
     int mood_id = 0;           // 0=Natural, 1=Vibrant, 2=Cinematic, 3=Nostalgia, 4=Horror
     float wetness = 0.0f;      // 0..1 rain puddle gloss
     float snow_amount = 0.0f;  // 0..1 cool winter sky/haze
@@ -432,6 +433,7 @@ private:
     int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1, r_fxaa_rcas_ = -1;
     int32_t r_fxaa_m_inv_res_ = -1, r_fxaa_m_exposure_ = -1, r_fxaa_m_mood_ = -1, r_fxaa_m_vig_ = -1, r_fxaa_m_uw_ = -1, r_fxaa_m_extra_ = -1, r_fxaa_m_rcas_ = -1;
     int32_t r_fast_inv_res_ = -1, r_fast_exposure_ = -1, r_fast_mood_ = -1, r_fast_vig_ = -1, r_fast_uw_ = -1, r_fast_extra_ = -1, r_fast_rcas_ = -1;
+    int32_t r_fxaa_m_bloom_ = -1, r_fast_bloom_ = -1;
     int32_t r_blit_exposure_ = -1;
 };
 

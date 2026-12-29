@@ -618,6 +618,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         fp.fog_enabled = cfg.fog;
         fp.shadow_res = cfg.effective_shadow_res();
         fp.mood_id = cfg.effective_mood_id();
+        fp.bloom_enabled = cfg.effective_bloom();
         fp.wetness = (cfg.weather == "rain") ? 0.85f : 0.0f;
         fp.snow_amount = (cfg.weather == "snow") ? 0.85f : 0.0f;
         fp.render_scale = cfg.effective_render_scale(window.width(), window.height());
@@ -1283,6 +1284,8 @@ int main(int argc, char** argv) {
         wfp.fog_enabled = cfg.fog;
         wfp.shadow_res = cfg.effective_shadow_res();
         wfp.mood_id = cfg.effective_mood_id();
+        wfp.bloom_enabled = cfg.effective_bloom();
+        fp.bloom_enabled = cfg.effective_bloom();
         wfp.win_w = window.width();
         wfp.win_h = window.height();
         ss::TexturedRenderStats wst = tworld.begin_hdr_pass(wfp);
@@ -2211,6 +2214,7 @@ int main(int argc, char** argv) {
             fp.shadow_res = cfg.effective_shadow_res();
             fp.dimension = online_mode ? session.dimension : 0;
             fp.mood_id = cfg.effective_mood_id();
+        fp.bloom_enabled = cfg.effective_bloom();
             std::string active_weather = cfg.weather;
             if (online_mode && session.rain_strength > 0.1f && active_weather == "clear") active_weather = "rain";
             fp.wetness = (active_weather == "rain") ? (online_mode && session.rain_strength > 0.05f ? session.rain_strength : 0.85f) : 0.0f;

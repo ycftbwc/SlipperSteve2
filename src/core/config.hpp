@@ -191,6 +191,8 @@ struct Config {
     bool anim_17 = true;
     float hand_scale = 1.0f;
     bool low_fire = true;
+    bool bloom = false;
+    bool bloom_explicit = false;
     bool first_person_body = false;
     bool bendy_limbs = false;
     std::string debug_hand_pose;
@@ -208,6 +210,11 @@ struct Config {
         if (shadow_res >= 0) return shadow_res;
         if (quality == "high" || quality == "ultra") return 1024;
         return 512;
+    }
+
+    bool effective_bloom() const {
+        if (bloom_explicit) return bloom;
+        return quality == "high" || quality == "ultra";
     }
 
     int effective_mood_id() const {
@@ -721,6 +728,9 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;
             cfg.quality = v;
+        } else if (key == "--bloom" || key == "--no-bloom") {
+            cfg.bloom = (key == "--bloom");
+            cfg.bloom_explicit = true;
         } else if (key == "--mood") {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;

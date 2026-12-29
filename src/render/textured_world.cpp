@@ -1341,6 +1341,13 @@ vec3 applyRcas(vec3 b, vec3 d, vec3 e, vec3 f, vec3 h, float sharpAmt) {
     return clamp((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 0.0, 1.0);
 }
 
+vec3 bloomSample(vec2 uv) {
+    vec3 b = max(textureLod(uHDR, uv, 3.0).rgb - 1.0, 0.0) * 0.50
+           + max(textureLod(uHDR, uv, 4.0).rgb - 1.0, 0.0) * 0.32
+           + max(textureLod(uHDR, uv, 5.0).rgb - 1.0, 0.0) * 0.18;
+    return b;
+}
+
 vec3 gradeMood(vec3 s, int mood, vec2 uv, float hurtVig, float uw, vec2 extraVig) {
     vec3 col = mix(s, sqrt(s), 0.182);
 
@@ -1360,13 +1367,13 @@ vec3 gradeMood(vec3 s, int mood, vec2 uv, float hurtVig, float uw, vec2 extraVig
         col *= 1.0 - smoothstep(0.10, 0.55, r2) * 0.52;
     } else if (mood == 5) {   // trailer: punchy teal/orange, soft vignette
         col = mix(vec3(lum), col, 1.18);
-        col *= mix(vec3(0.90, 1.00, 1.08), vec3(1.10, 1.02, 0.90), smoothstep(0.15, 0.75, lum));
+        col *= mix(vec3(0.90, 1.00, 1.08), vec3(1.05, 1.01, 0.95), smoothstep(0.15, 0.75, lum));
         col = col * col * (3.0 - 2.0 * col) * 0.35 + col * 0.65;
         col *= 1.0 - smoothstep(0.20, 0.70, r2) * 0.28;
     } else if (mood == 6) {   // winter: cold, slightly desaturated, bright snow
         col = mix(vec3(lum), col, 0.82) * vec3(0.93, 0.99, 1.10) + vec3(0.0, 0.008, 0.02);
     } else if (mood == 7) {   // cozy: warm amber, gentle vignette
-        col = mix(vec3(lum), col, 1.05) * vec3(1.08, 1.00, 0.88);
+        col = mix(vec3(lum), col, 1.05) * vec3(1.05, 1.00, 0.92);
         col *= 1.0 - smoothstep(0.22, 0.72, r2) * 0.20;
     }
     if (uw > 0.5) {
@@ -1422,6 +1429,7 @@ uniform float uVignette;
 uniform float uUnderwater;
 uniform vec2 uExtraVig;
 uniform float uRcas;
+uniform float uBloomStrength;
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 )GLSL") + kResolveCommon + R"GLSL(
@@ -1440,6 +1448,7 @@ void main() {
     if (range >= max(0.04, lMax * 0.12)) {
         s = mix(s, (pN + pS + pE + pW) * 0.25, clamp((range - 0.04) * 2.0, 0.0, 0.45));
     }
+    if (uBloomStrength > 0.0) s += toPerceptual(bloomSample(vUV), uExposure) * uBloomStrength;
     outColor = vec4(gradeMood(s, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
 }
 )GLSL";
@@ -1455,6 +1464,7 @@ uniform float uVignette;
 uniform float uUnderwater;
 uniform vec2 uExtraVig;
 uniform float uRcas;
+uniform float uBloomStrength;
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 )GLSL") + kResolveCommon + R"GLSL(
@@ -1467,6 +1477,7 @@ void main() {
         vec3 pW = toPerceptual(textureLod(uHDR, vUV - vec2(uInvRes.x, 0.0), 0.0).rgb, uExposure);
         s = applyRcas(pN, pW, s, pE, pS, uRcas);
     }
+    if (uBloomStrength > 0.0) s += toPerceptual(bloomSample(vUV), uExposure) * uBloomStrength;
     outColor = vec4(gradeMood(s, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
 }
 )GLSL";
@@ -3338,7 +3349,7 @@ bool TexturedWorldRenderer::create_shaders() {
     r_fxaa_rcas_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uRcas");
 
     const std::string res_fxaa_mood = build_resolve_fxaa_fs();
-    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v8", kResolveVS, res_fxaa_mood.c_str());
+    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v10", kResolveVS, res_fxaa_mood.c_str());
     if (!resolve_fxaa_mood_prog_) return false;
     r_fxaa_m_inv_res_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uInvRes");
     r_fxaa_m_exposure_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uExposure");
@@ -3347,9 +3358,10 @@ bool TexturedWorldRenderer::create_shaders() {
     r_fxaa_m_uw_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uUnderwater");
     r_fxaa_m_extra_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uExtraVig");
     r_fxaa_m_rcas_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uRcas");
+    r_fxaa_m_bloom_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uBloomStrength");
 
     const std::string res_fast = build_resolve_fast_fs();
-    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v7", kResolveVS, res_fast.c_str());
+    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v9", kResolveVS, res_fast.c_str());
     if (!resolve_fast_prog_) return false;
     r_fast_inv_res_ = gl::glGetUniformLocation(resolve_fast_prog_, "uInvRes");
     r_fast_exposure_ = gl::glGetUniformLocation(resolve_fast_prog_, "uExposure");
@@ -3358,6 +3370,7 @@ bool TexturedWorldRenderer::create_shaders() {
     r_fast_uw_ = gl::glGetUniformLocation(resolve_fast_prog_, "uUnderwater");
     r_fast_extra_ = gl::glGetUniformLocation(resolve_fast_prog_, "uExtraVig");
     r_fast_rcas_ = gl::glGetUniformLocation(resolve_fast_prog_, "uRcas");
+    r_fast_bloom_ = gl::glGetUniformLocation(resolve_fast_prog_, "uBloomStrength");
 
     const std::string res_blit = build_resolve_blit_fs();
     resolve_blit_prog_ = gl::build_or_load_cached_program("tworld_resolve_blit_v1", kResolveVS, res_blit.c_str());
@@ -3372,9 +3385,9 @@ bool TexturedWorldRenderer::create_hdr_fbo() {
     hdr_h_ = std::max(120u, static_cast<uint32_t>(std::lround(static_cast<float>(win_h_) * hdr_scale_)));
     gl::glCreateFramebuffers(1, &hdr_fbo_);
     gl::glCreateTextures(GL_TEXTURE_2D, 1, &hdr_color_tex_);
-    gl::glTextureStorage2D(hdr_color_tex_, 1, GL_R11F_G11B10F,
+    gl::glTextureStorage2D(hdr_color_tex_, 6, GL_R11F_G11B10F,
                            static_cast<GLsizei>(hdr_w_), static_cast<GLsizei>(hdr_h_));
-    gl::glTextureParameteri(hdr_color_tex_, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    gl::glTextureParameteri(hdr_color_tex_, GL_TEXTURE_MIN_FILTER, 0x2703 /*GL_LINEAR_MIPMAP_LINEAR*/);
     gl::glTextureParameteri(hdr_color_tex_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     gl::glTextureParameteri(hdr_color_tex_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     gl::glTextureParameteri(hdr_color_tex_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -4898,9 +4911,11 @@ void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
     const float rcas = p.rcas_sharpen ? std::clamp(p.rcas_strength, 0.0f, 1.0f) : 0.0f;
     const float inv_w = 1.0f / static_cast<float>(hdr_w_);
     const float inv_h = 1.0f / static_cast<float>(hdr_h_);
+    const float bloom_k = p.bloom_enabled ? 0.20f : 0.0f;
+    if (p.bloom_enabled) gl::glGenerateTextureMipmap(hdr_color_tex_);
     if (p.fxaa) {
         const bool need_mood = (p.mood_id != 0 || p.hurt_vignette > 0.01f || p.low_hp_vignette > 0.01f ||
-                                p.on_fire_vignette > 0.01f || p.underwater || p.in_lava);
+                                p.on_fire_vignette > 0.01f || p.underwater || p.in_lava || p.bloom_enabled);
         if (need_mood) {
             gl::glUseProgram(resolve_fxaa_mood_prog_);
             gl::glUniform2f(r_fxaa_m_inv_res_, inv_w, inv_h);
@@ -4910,6 +4925,7 @@ void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
             gl::glUniform1f(r_fxaa_m_uw_, p.underwater ? 1.0f : 0.0f);
             if (r_fxaa_m_extra_ >= 0) gl::glUniform2f(r_fxaa_m_extra_, p.low_hp_vignette, p.on_fire_vignette);
             if (r_fxaa_m_rcas_ >= 0) gl::glUniform1f(r_fxaa_m_rcas_, rcas);
+            if (r_fxaa_m_bloom_ >= 0) gl::glUniform1f(r_fxaa_m_bloom_, bloom_k);
         } else {
             gl::glUseProgram(resolve_fxaa_prog_);
             gl::glUniform2f(r_fxaa_inv_res_, inv_w, inv_h);
@@ -4918,7 +4934,7 @@ void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
         }
     } else {
         const bool need_mood = (p.mood_id != 0 || p.hurt_vignette > 0.01f || p.low_hp_vignette > 0.01f ||
-                                p.on_fire_vignette > 0.01f || p.underwater || p.in_lava);
+                                p.on_fire_vignette > 0.01f || p.underwater || p.in_lava || p.bloom_enabled);
         if (!need_mood && rcas <= 0.001f && resolve_blit_prog_ != 0u) {
             gl::glUseProgram(resolve_blit_prog_);
             if (r_blit_exposure_ >= 0) gl::glUniform1f(r_blit_exposure_, exposure);
@@ -4931,6 +4947,7 @@ void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
             gl::glUniform1f(r_fast_uw_, p.underwater ? 1.0f : 0.0f);
             if (r_fast_extra_ >= 0) gl::glUniform2f(r_fast_extra_, p.low_hp_vignette, p.on_fire_vignette);
             if (r_fast_rcas_ >= 0) gl::glUniform1f(r_fast_rcas_, rcas);
+            if (r_fast_bloom_ >= 0) gl::glUniform1f(r_fast_bloom_, bloom_k);
         }
     }
     gl::glBindVertexArray(dummy_vao_);
