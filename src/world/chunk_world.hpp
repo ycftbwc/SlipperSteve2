@@ -2,6 +2,7 @@
 
 #include "render/greedy_mesher.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <memory>
