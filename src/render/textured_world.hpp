@@ -68,6 +68,7 @@ struct TexturedMeshOptions {
     bool emit_extra_flora = true;
     bool smooth_terrain = false;
     bool simple_block_entities = false;
+    bool opaque_ice = false;
 };
 
 struct TexturedSectionMesh {
@@ -434,6 +435,7 @@ private:
         int32_t anim_count = -1, anim_remap = -1;
         int32_t wind_vec = -1, player_pos = -1, season_tint = -1;
         int32_t pbr_strength = -1, mood_id = -1, direct_exp = -1;
+        int32_t clouds_en = -1, day_factor = -1;
     };
     WorldUniforms op_u_{}, op_fx_u_{}, op_bal_u_{}, op_bal_dyn_u_{}, op_pvp_u_{}, cu_u_{}, tr_u_{};
     int32_t tr_u_wave_cs_ = -1;
@@ -445,7 +447,9 @@ private:
     int32_t s_d_time_ = -1, s_d_day_ = -1, s_d_clouds_ = -1, s_d_wetness_ = -1, s_d_direct_exp_ = -1;
     int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1, r_fxaa_rcas_ = -1;
     int32_t r_fxaa_m_inv_res_ = -1, r_fxaa_m_exposure_ = -1, r_fxaa_m_mood_ = -1, r_fxaa_m_vig_ = -1, r_fxaa_m_uw_ = -1, r_fxaa_m_extra_ = -1, r_fxaa_m_rcas_ = -1;
+    int32_t r_fxaa_m_sun_ = -1, r_fxaa_m_wetness_ = -1, r_fxaa_m_time_ = -1;
     int32_t r_fast_inv_res_ = -1, r_fast_exposure_ = -1, r_fast_mood_ = -1, r_fast_vig_ = -1, r_fast_uw_ = -1, r_fast_extra_ = -1, r_fast_rcas_ = -1;
+    int32_t r_fast_sun_ = -1, r_fast_wetness_ = -1, r_fast_time_ = -1;
     int32_t r_fxaa_m_bloom_ = -1, r_fast_bloom_ = -1;
     int32_t r_blit_exposure_ = -1;
 };

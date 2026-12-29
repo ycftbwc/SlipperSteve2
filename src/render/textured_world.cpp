@@ -152,6 +152,10 @@ uniform vec3 uSkyHorizon;
 uniform vec3 uGroundBounce;
 uniform float uTorchFlicker;
 uniform float uChunkFade;
+uniform float uTime;
+uniform float uCloudsEnabled;
+uniform float uDayFactor;
+uniform float uWetness;
 uniform int uAnimCount;
 uniform ivec2 uAnimRemap[16];
 uniform vec3 uSeasonTint;
@@ -160,6 +164,8 @@ uniform int uDynLightCount;
 uniform int uDynVtxStart;
 uniform vec4 uDynLightPosR[4];
 uniform vec4 uDynLightCol[4];
+
+layout(binding = 3) uniform sampler2D uCloudTex;
 
 layout(location = 0) out vec3 vPos;
 layout(location = 1) out vec3 vUVLayer;
@@ -218,7 +224,8 @@ void main() {
 
     vec3 geomN = kDirN[dirIdx];
     float hemi = geomN.y * 0.5 + 0.5;
-    vec3 skyAmb = mix(uGroundBounce * 1.05, uSkyZenith * 0.46 + uSkyHorizon * 0.48, 0.25 + 0.75 * hemi);
+    vec3 coolTint = mix(vec3(1.0), vec3(0.92, 0.96, 1.08), uDayFactor * 0.55);
+    vec3 skyAmb = mix(uGroundBounce * 1.05, (uSkyZenith * 0.46 + uSkyHorizon * 0.48) * coolTint, 0.25 + 0.75 * hemi);
 
     uint baseLayer = aLayerFlags & 0xFFFFu;
     for (int i = 0; i < uAnimCount; ++i) {
@@ -229,6 +236,12 @@ void main() {
     }
     uint texFlags = (aLayerFlags >> 16u) & 0xFFu;
     float ambFloor = (uMoodId == 4) ? 0.035 : 0.09;
+
+    float cloudVis = 1.0;
+    if (uCloudsEnabled > 0.5 && uDayFactor > 0.1) {
+        float cDens = textureLod(uCloudTex, pos.xz * 0.0028 + vec2(uTime * 0.0045, uTime * 0.0018), 1.0).r;
+        cloudVis = mix(1.0, 0.65, smoothstep(0.46, 0.78, cDens) * uCloudsEnabled * (1.0 - uWetness * 0.8));
+    }
 
     vPos = pos;
     vUVLayer = vec3(aUV0 + aUVSize * c, float(baseLayer));
@@ -241,7 +254,7 @@ void main() {
         }
     }
     vAmb = (skyAmb * (ambFloor + (1.0 - ambFloor) * skyLin) + vec3(0.014, 0.018, 0.028)) * ao + vtxDyn;
-    vBlkSun = vec2(blkLin * uTorchFlicker * 3.1, clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0));
+    vBlkSun = vec2(blkLin * uTorchFlicker * 3.1, clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0) * cloudVis);
     vFlags = texFlags;
     vec3 tint = vec3(
         float((aAoTint >> 8u) & 0xFFu),
@@ -480,6 +493,158 @@ void main() {
     return s;
 }
 
+// ---- Luxium Vertex-Split Lean Opaque Shader (balanced / balanced+dyn / pvp) ----
+const char* kWorldOpaqueLeanVS = R"GLSL(#version 460 core
+layout(location = 0) in vec3 aP0;
+layout(location = 1) in uint aLayerFlags;
+layout(location = 2) in vec3 aDU;
+layout(location = 3) in uint aSkyBlk;
+layout(location = 4) in vec3 aDV;
+layout(location = 5) in uint aAoTint;
+layout(location = 6) in vec2 aUV0;
+layout(location = 7) in vec2 aUVSize;
+
+layout(binding = 3) uniform sampler2D uCloudTex;
+
+uniform mat4 uViewProj;
+uniform mat4 uLightVP;
+uniform vec3 uEyePos;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform vec3 uGroundBounce;
+uniform vec2 uFogParams;
+uniform float uTorchFlicker;
+uniform float uChunkFade;
+uniform float uTime;
+uniform float uCloudsEnabled;
+uniform float uDayFactor;
+uniform float uWetness;
+uniform int uAnimCount;
+uniform ivec2 uAnimRemap[16];
+uniform vec3 uSeasonTint;
+uniform int uMoodId;
+uniform int uDynLightCount;
+uniform int uDynVtxStart;
+uniform vec4 uDynLightPosR[4];
+uniform vec4 uDynLightCol[4];
+
+layout(location = 0) out vec3 vPos;
+layout(location = 1) out vec3 vUVLayer;
+layout(location = 2) out vec3 vShadowLight;
+layout(location = 3) flat out uint vFlags;
+layout(location = 4) flat out vec3 vTintLin;
+layout(location = 5) out vec3 vLightDelta;
+layout(location = 6) out vec4 vFogRGBA;
+layout(location = 7) out float vShFade;
+layout(location = 8) out vec3 vShadowPos;
+
+const float kD = 0.70710678;
+const vec3 kDirN[10] = vec3[10](
+    vec3( 1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0),
+    vec3( 0.0, 1.0, 0.0), vec3( 0.0,-1.0, 0.0),
+    vec3( 0.0, 0.0, 1.0), vec3( 0.0, 0.0,-1.0),
+    vec3( kD, 0.0, kD),   vec3(-kD, 0.0, kD),
+    vec3(-kD, 0.0,-kD),   vec3( kD, 0.0,-kD));
+
+void main() {
+    uint aoFlip = (aLayerFlags >> 27u) & 1u;
+    uint isBevel = (aLayerFlags >> 30u) & 1u;
+    uint dirIdx = (isBevel != 0u) ? (6u + ((aLayerFlags >> 24u) & 3u))
+                                  : min((aLayerFlags >> 24u) & 7u, 5u);
+    uint vid = uint(gl_VertexID);
+    vec2 c;
+    int cornerIdx;
+    if (aoFlip == 0u) {
+        c = vec2(float((vid >> 1u) & 1u), float(vid & 1u));
+        cornerIdx = int(vid);
+    } else {
+        if (vid == 0u)      { c = vec2(1.0, 0.0); cornerIdx = 2; }
+        else if (vid == 1u) { c = vec2(0.0, 0.0); cornerIdx = 0; }
+        else if (vid == 2u) { c = vec2(1.0, 1.0); cornerIdx = 3; }
+        else                { c = vec2(0.0, 1.0); cornerIdx = 1; }
+    }
+
+    vec3 pos = aP0 + aDU * c.x + aDV * c.y;
+    pos.y -= (1.0 - uChunkFade) * 0.55;
+
+    uint shift = uint(cornerIdx) * 4u;
+    float sky = float((aSkyBlk >> shift) & 0xFu);
+    float blk = float((aSkyBlk >> (16u + shift)) & 0xFu);
+    float ao = mix(0.48, 1.0, float((aAoTint >> (uint(cornerIdx) * 2u)) & 0x3u) / 3.0);
+    float skyN = clamp(sky / 15.0, 0.0, 1.0);
+    float blkN = clamp(blk / 15.0, 0.0, 1.0);
+    float skyLin = skyN * (0.45 + 0.55 * skyN);
+    float blkLin = blkN * blkN;
+
+    vec3 geomN = kDirN[dirIdx];
+    float hemi = geomN.y * 0.5 + 0.5;
+    vec3 coolTint = mix(vec3(1.0), vec3(0.92, 0.96, 1.08), uDayFactor * 0.55);
+    vec3 skyAmb = mix(uGroundBounce * 1.05, (uSkyZenith * 0.46 + uSkyHorizon * 0.48) * coolTint, 0.25 + 0.75 * hemi);
+
+    uint baseLayer = aLayerFlags & 0xFFFFu;
+    for (int i = 0; i < uAnimCount; ++i) {
+        if (int(baseLayer) == uAnimRemap[i].x) {
+            baseLayer = uint(uAnimRemap[i].y);
+            break;
+        }
+    }
+    uint texFlags = (aLayerFlags >> 16u) & 0xFFu;
+    float ambFloor = (uMoodId == 4) ? 0.035 : 0.09;
+
+    vec3 vtxDyn = vec3(0.0);
+    for (int i = 0; i < 4; ++i) {
+        if (i >= uDynVtxStart && i < uDynLightCount) {
+            vec3 ld = uDynLightPosR[i].xyz - pos;
+            float att = max(0.0, 1.0 - dot(ld, ld) * uDynLightPosR[i].w);
+            vtxDyn += uDynLightCol[i].rgb * (att * att * 0.85);
+        }
+    }
+    vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * uTorchFlicker * 3.1);
+    float skySun = clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0);
+    float cloudVis = 1.0;
+    if (uCloudsEnabled > 0.5 && uDayFactor > 0.1) {
+        float cDens = textureLod(uCloudTex, pos.xz * 0.0028 + vec2(uTime * 0.0045, uTime * 0.0018), 1.0).r;
+        cloudVis = mix(1.0, 0.65, smoothstep(0.46, 0.78, cDens) * uCloudsEnabled * (1.0 - uWetness * 0.8));
+    }
+    float ndl = max(dot(geomN, uSunDir), 0.0);
+
+    vec3 toEye = uEyePos - pos;
+    float dist2 = dot(toEye, toEye);
+    float invDist = inversesqrt(max(dist2, 1e-6));
+    float dist = dist2 * invDist;
+    float ff = 0.0;
+    vec3 fogCol = uSkyHorizon;
+    if (uFogParams.x > 0.0) {
+        ff = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
+        ff = ff * ff * (3.0 - 2.0 * ff);
+        float m1 = max(dot(-(toEye * invDist), uSunDir), 0.0);
+        float m2 = m1 * m1;
+        fogCol = mix(uSkyHorizon, uSunColor * 0.95, m2 * m2 * m2 * 0.28);
+    }
+
+    vPos = pos;
+    vUVLayer = vec3(aUV0 + aUVSize * c, float(baseLayer));
+    vShadowLight = (skyAmb * (ambFloor + (1.0 - ambFloor) * skyLin) + vec3(0.014, 0.018, 0.028)) * ao + blockCol + vtxDyn;
+    vLightDelta = uSunColor * (skySun * ndl * 1.28 * cloudVis);
+    vFogRGBA = vec4(fogCol, ff);
+    vShFade = clamp((dist - 17.0) * 0.166667, 0.0, 1.0);
+    vFlags = texFlags;
+    vec3 tint = vec3(
+        float((aAoTint >> 8u) & 0xFFu),
+        float((aAoTint >> 16u) & 0xFFu),
+        float((aAoTint >> 24u) & 0xFFu)) / 255.0;
+    vec3 tlin = tint * tint;
+    if ((texFlags & 3u) != 0u) tlin *= uSeasonTint;
+    vTintLin = tlin;
+
+    vec4 sc = uLightVP * vec4(pos + geomN * 0.115, 1.0);
+    vShadowPos = vec3(sc.xy * 0.5 + 0.5, sc.z);
+    gl_Position = uViewProj * vec4(pos, 1.0);
+}
+)GLSL";
+
 std::string build_world_opaque_bal_fs(bool with_dyn) {
     std::string s = R"GLSL(#version 460 core
 layout(early_fragment_tests) in;
@@ -487,11 +652,6 @@ layout(early_fragment_tests) in;
 layout(binding = 0) uniform sampler2DArray uAlbedoArray;
 layout(binding = 4) uniform sampler2DShadow uShadowMap;
 
-uniform vec3 uEyePos;
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform vec3 uSkyHorizon;
-uniform vec2 uFogParams;
 uniform float uTorchFlicker;
 uniform float uShadowEnabled;
 uniform float uDirectExp;
@@ -506,12 +666,12 @@ uniform vec4 uDynLightCol[4];
     s += R"GLSL(
 layout(location = 0) in vec3 vPos;
 layout(location = 1) in vec3 vUVLayer;
-layout(location = 2) in vec3 vAmb;
+layout(location = 2) in vec3 vShadowLight;
 layout(location = 3) flat in uint vFlags;
 layout(location = 4) flat in vec3 vTintLin;
-layout(location = 5) flat in vec3 vN;
-layout(location = 6) flat in vec3 vT;
-layout(location = 7) in vec2 vBlkSun;
+layout(location = 5) in vec3 vLightDelta;
+layout(location = 6) in vec4 vFogRGBA;
+layout(location = 7) in float vShFade;
 layout(location = 8) in vec3 vShadowPos;
 
 layout(location = 0) out vec4 outColor;
@@ -537,38 +697,23 @@ void main() {
         if (sat < 0.08) alb.rgb *= vTintLin * 1.35;
         else if (alb.g < alb.r * 1.15) alb.rgb *= mix(vec3(1.0), vTintLin * 1.35, 0.55);
     }
-    vec3 toEye = uEyePos - vPos;
-    float dist2 = dot(toEye, toEye);
-    float skySun = vBlkSun.y;
     float shadow = 1.0;
-    if (uShadowEnabled > 0.5 && dist2 < 784.0 && skySun > 0.02 && dot(vN, uSunDir) > -0.15) {
-        float dist = sqrt(max(dist2, 1e-6));
-        float sh = texture(uShadowMap, vShadowPos);
-        shadow = mix(sh, 1.0, clamp((dist - 22.0) * 0.166667, 0.0, 1.0));
+    if (uShadowEnabled > 0.5 && vShFade < 0.999 && (vLightDelta.r + vLightDelta.g + vLightDelta.b) > 0.001) {
+        shadow = mix(texture(uShadowMap, vShadowPos), 1.0, vShFade);
     }
-    float ndl = max(dot(vN, uSunDir), 0.0);
-    vec3 blockCol = vec3(1.0, 0.56, 0.22) * vBlkSun.x;
+    vec3 totalLight = vShadowLight + vLightDelta * shadow;
 )GLSL";
     if (with_dyn) {
         s += R"GLSL(
     if (uDynLightCount > 0) {
-        blockCol += evalDynLight(uDynLightPosR[0], uDynLightCol[0], vPos);
+        totalLight += evalDynLight(uDynLightPosR[0], uDynLightCol[0], vPos);
     }
 )GLSL";
     }
     s += R"GLSL(
-    vec3 lit = alb.rgb * (vAmb + uSunColor * (skySun * shadow * ndl * 1.28) + blockCol);
+    vec3 lit = alb.rgb * totalLight;
     if ((flags & 4u) != 0u) lit += alb.rgb * (uTorchFlicker * 2.09);
-    if (uFogParams.x > 0.0) {
-        float invDist = inversesqrt(max(dist2, 1e-6));
-        float dist = dist2 * invDist;
-        float ff = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
-        ff = ff * ff * (3.0 - 2.0 * ff);
-        float m1 = max(dot(-(toEye * invDist), uSunDir), 0.0);
-        float m2 = m1 * m1;
-        vec3 fogCol = mix(uSkyHorizon, uSunColor * 0.95, m2 * m2 * m2 * 0.28);
-        lit = mix(lit, fogCol, ff);
-    }
+    lit = mix(lit, vFogRGBA.rgb, vFogRGBA.a);
     if (uDirectExp > 0.0) {
         vec3 x = max(lit * uDirectExp, vec3(0.0));
         vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -583,24 +728,21 @@ void main() {
 
 std::string build_world_opaque_pvp_fs() {
     return R"GLSL(#version 460 core
+layout(early_fragment_tests) in;
+
 layout(binding = 0) uniform sampler2DArray uAlbedoArray;
 
-uniform vec3 uEyePos;
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform vec3 uSkyHorizon;
-uniform vec2 uFogParams;
 uniform float uTorchFlicker;
 uniform float uDirectExp;
 
 layout(location = 0) in vec3 vPos;
 layout(location = 1) in vec3 vUVLayer;
-layout(location = 2) in vec3 vAmb;
+layout(location = 2) in vec3 vShadowLight;
 layout(location = 3) flat in uint vFlags;
 layout(location = 4) flat in vec3 vTintLin;
-layout(location = 5) flat in vec3 vN;
-layout(location = 6) flat in vec3 vT;
-layout(location = 7) in vec2 vBlkSun;
+layout(location = 5) in vec3 vLightDelta;
+layout(location = 6) in vec4 vFogRGBA;
+layout(location = 7) in float vShFade;
 layout(location = 8) in vec3 vShadowPos;
 
 layout(location = 0) out vec4 outColor;
@@ -616,16 +758,9 @@ void main() {
         if (sat < 0.08) alb.rgb *= vTintLin * 1.35;
         else if (alb.g < alb.r * 1.15) alb.rgb *= mix(vec3(1.0), vTintLin * 1.35, 0.55);
     }
-    float ndl = max(dot(vN, uSunDir), 0.0);
-    vec3 blockCol = vec3(1.0, 0.56, 0.22) * vBlkSun.x;
-    vec3 lit = alb.rgb * (vAmb + uSunColor * (vBlkSun.y * ndl * 1.28) + blockCol);
+    vec3 lit = alb.rgb * (vShadowLight + vLightDelta);
     if ((flags & 4u) != 0u) lit += alb.rgb * (uTorchFlicker * 2.09);
-    if (uFogParams.x > 0.0) {
-        vec3 toEye = uEyePos - vPos;
-        float dist = length(toEye);
-        float ff = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
-        lit = mix(lit, uSkyHorizon, ff * ff * (3.0 - 2.0 * ff));
-    }
+    lit = mix(lit, vFogRGBA.rgb, vFogRGBA.a);
     if (uDirectExp > 0.0) {
         vec3 x = max(lit * uDirectExp, vec3(0.0));
         vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -649,6 +784,7 @@ layout(location = 6) in vec2 aUV0;
 layout(location = 7) in vec2 aUVSize;
 
 uniform mat4 uViewProj;
+uniform mat4 uLightVP;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform vec3 uGroundBounce;
@@ -656,6 +792,7 @@ uniform float uTime;
 uniform float uTorchFlicker;
 uniform float uWetness;
 uniform float uChunkFade;
+uniform float uDayFactor;
 uniform int uDynLightCount;
 uniform vec4 uDynLightPosR[4];
 uniform vec4 uDynLightCol[4];
@@ -672,6 +809,7 @@ layout(location = 3) flat out vec3 vN;
 layout(location = 4) flat out uint vFlags;
 layout(location = 5) flat out vec3 vTintLin;
 layout(location = 6) out float vSunVis;
+layout(location = 7) out vec3 vShadowPos;
 
 vec3 evalCutoutDyn(vec4 posR, vec4 col, vec3 wp) {
     vec3 ld = posR.xyz - wp;
@@ -732,6 +870,7 @@ void main() {
     float sky = float((aSkyBlk >> shift) & 0xFu);
     float blk = float((aSkyBlk >> (16u + shift)) & 0xFu);
     float ao = mix(0.48, 1.0, float((aAoTint >> (uint(cornerIdx) * 2u)) & 0x3u) / 3.0);
+    if (isCross != 0u) ao *= mix(0.68, 0.96, 1.0 - c.y);
     float skyN = clamp(sky / 15.0, 0.0, 1.0);
     float blkN = clamp(blk / 15.0, 0.0, 1.0);
     float skyLin = skyN * (0.45 + 0.55 * skyN);
@@ -739,7 +878,8 @@ void main() {
 
     vec3 norm = (isCross != 0u) ? vec3(0.0, 1.0, 0.0) : kFaceN[face];
     float hemi = norm.y * 0.5 + 0.5;
-    vec3 skyAmb = mix(uGroundBounce * 1.05, uSkyZenith * 0.46 + uSkyHorizon * 0.48, 0.25 + 0.75 * hemi);
+    vec3 coolTint = mix(vec3(1.0), vec3(0.92, 0.96, 1.08), uDayFactor * 0.55);
+    vec3 skyAmb = mix(uGroundBounce * 1.05, (uSkyZenith * 0.46 + uSkyHorizon * 0.48) * coolTint, 0.25 + 0.75 * hemi);
     vec3 ambient = (skyAmb * (0.09 + 0.91 * skyLin) + vec3(0.014, 0.018, 0.028)) * ao;
     vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * uTorchFlicker * 3.1);
     vec3 dynAdd = vec3(0.0);
@@ -770,7 +910,7 @@ void main() {
     vAmbBlk = ambient + blockCol + dynAdd;
     vSunVis = clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0);
     vN = norm;
-    vFlags = texFlags | (clampTile ? 256u : 0u);
+    vFlags = texFlags | (clampTile ? 256u : 0u) | ((isCross != 0u) ? 512u : 0u);
     vec3 tint = vec3(
         float((aAoTint >> 8u) & 0xFFu),
         float((aAoTint >> 16u) & 0xFFu),
@@ -779,18 +919,23 @@ void main() {
     if ((texFlags & 1u) != 0u) tlin *= uSeasonTint;
     vTintLin = tlin;
 
+    vec4 sc = uLightVP * vec4(pos + vec3(0.0, 0.14, 0.0), 1.0);
+    vShadowPos = vec3(sc.xy * 0.5 + 0.5, sc.z);
+
     gl_Position = uViewProj * vec4(pos, 1.0);
 }
 )GLSL";
 
 const char* kWorldCutoutFS = R"GLSL(#version 460 core
 layout(binding = 0) uniform sampler2DArray uAlbedoArray;
+layout(binding = 4) uniform sampler2DShadow uShadowMap;
 
 uniform vec3 uEyePos;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uSkyHorizon;
 uniform vec2 uFogParams;
+uniform float uShadowEnabled;
 uniform float uUnderwater;
 uniform float uDirectExp;
 
@@ -801,6 +946,7 @@ layout(location = 3) flat in vec3 vN;
 layout(location = 4) flat in uint vFlags;
 layout(location = 5) flat in vec3 vTintLin;
 layout(location = 6) in float vSunVis;
+layout(location = 7) in vec3 vShadowPos;
 
 layout(location = 0) out vec4 outColor;
 
@@ -818,13 +964,15 @@ void main() {
     bool isBiome = (vFlags & 1u) != 0u;
     bool isEmissiveFlag = (vFlags & 4u) != 0u;
     bool isSway = (vFlags & 8u) != 0u;
+    bool isCross = (vFlags & 512u) != 0u;
 
     if (isBiome) {
+        float bmul = isCross ? 1.22 : 1.35;
         float sat = max(max(alb.r, alb.g), alb.b) - min(min(alb.r, alb.g), alb.b);
         if (sat < 0.08) {
-            alb.rgb *= vTintLin * 1.35;
+            alb.rgb *= vTintLin * bmul;
         } else if (alb.g < alb.r * 1.15) {
-            alb.rgb *= mix(vec3(1.0), vTintLin * 1.35, 0.55);
+            alb.rgb *= mix(vec3(1.0), vTintLin * bmul, 0.55);
         }
     } else if (!isEmissiveFlag && isSway) {
         if (dot(alb.rgb, vec3(0.299, 0.587, 0.114)) < 0.06) {
@@ -838,13 +986,25 @@ void main() {
     float dist = dist2 * invDist;
     vec3 V = toEye * invDist;
 
-    vec3 N = gl_FrontFacing ? vN : -vN;
-    float wrapNdl = max(0.0, (dot(N, uSunDir) + 0.45) * 0.689655);
-    float vl = max(0.0, dot(V, -uSunDir));
-    float backSSS = isSway ? (vl * vl * vl * 0.35) : 0.0;
-    vec3 diffuseSun = uSunColor * vSunVis * (wrapNdl + backSSS);
+    float shadow = 1.0;
+    if (uShadowEnabled > 0.5 && dist2 < 529.0 && vSunVis > 0.02) {
+        float sh = texture(uShadowMap, vShadowPos);
+        shadow = mix(sh, 1.0, clamp((dist - 17.0) * 0.166667, 0.0, 1.0));
+    }
 
-    vec3 lit = alb.rgb * (vAmbBlk + diffuseSun * 1.22);
+    vec3 N = isCross ? vN : (gl_FrontFacing ? vN : -vN);
+    float vl = max(0.0, dot(V, -uSunDir));
+    float sunTerm;
+    if (isCross) {
+        float ndl = max(dot(N, uSunDir), 0.0);
+        sunTerm = ndl * 1.05 + (isSway ? (vl * vl * vl * 0.12) : 0.0);
+    } else {
+        float wrapNdl = max(0.0, (dot(N, uSunDir) + 0.30) * 0.769);
+        sunTerm = wrapNdl * 1.05 + (isSway ? (vl * vl * vl * 0.18) : 0.0);
+    }
+    vec3 diffuseSun = uSunColor * (vSunVis * shadow * sunTerm);
+
+    vec3 lit = alb.rgb * (vAmbBlk + diffuseSun);
     if (isEmissiveFlag) {
         lit += alb.rgb * (0.85 * 3.8);
     }
@@ -1095,6 +1255,7 @@ void main() {
 )GLSL";
 
 const char* kSkyFS = R"GLSL(#version 460 core
+layout(early_fragment_tests) in;
 layout(binding = 3) uniform sampler2D uCloudTex;
 
 uniform vec3 uSunDir;
@@ -1137,10 +1298,13 @@ void main() {
         return;
     }
     if (uDimension == 1) {
-        // End deep violet void nebula
+        // End deep violet void nebula with shimmering aurora curtains (ESSENTIALS/Luxium style)
         float dy = dir.y - 0.15 * sin(dir.x * 3.0);
         float band = exp(-(dy * dy) * 14.0);
-        vec3 eCol = vec3(0.03, 0.01, 0.06) + vec3(0.16, 0.07, 0.28) * band * (0.5 + 0.5 * sin(dir.x * 5.0 + dir.z * 4.0));
+        float eRib = sin(dir.x * 5.2 + dir.z * 3.8 + uTime * 0.35) * 0.5 + 0.5;
+        float eCurt = smoothstep(0.05, 0.28, dir.y) * smoothstep(0.85, 0.30, dir.y) * smoothstep(0.35, 0.92, eRib);
+        vec3 eAurora = mix(vec3(0.42, 0.16, 0.85), vec3(0.12, 0.62, 0.72), clamp(dir.y * 1.3, 0.0, 1.0));
+        vec3 eCol = vec3(0.03, 0.01, 0.06) + vec3(0.16, 0.07, 0.28) * band * (0.5 + 0.5 * sin(dir.x * 5.0 + dir.z * 4.0)) + eAurora * (eCurt * 0.34);
         outColor = vec4(eCol, 1.0);
         return;
     }
@@ -1170,10 +1334,11 @@ void main() {
     col += vec3(1.0, 0.46, 0.16) * (s3 * 0.65 * (0.35 + sunsetWarm) * sunClear);
     col += vec3(1.0, 0.85, 0.65) * (s32 * 0.85 * uDayFactor * sunClear);
 
-    // Subtle crepuscular god-ray shafts fanning from low sun (cheap atan-free modulation)
+    // Crepuscular god-ray shafts fanning from low sun (Luxium multi-frequency modulation)
     if (uDayFactor > 0.1 && sunDot > 0.25 && dir.y > -0.05 && sunClear > 0.2) {
-        float shaft = 0.65 + 0.35 * sin((dir.x * 11.0 - dir.z * 9.0) + uTime * 0.20);
-        col += vec3(1.0, 0.78, 0.46) * (shaft * s4 * 0.12 * (0.25 + sunsetWarm) * sunClear);
+        float shaft = 0.55 + 0.30 * sin((dir.x * 11.0 - dir.z * 9.0) + uTime * 0.20)
+                           + 0.15 * cos((dir.x * 21.0 + dir.z * 17.0) - uTime * 0.12);
+        col += vec3(1.0, 0.78, 0.46) * (shaft * s4 * 0.16 * (0.28 + sunsetWarm) * sunClear);
     }
 
     // Sun disk
@@ -1197,9 +1362,16 @@ void main() {
             col += aCol * (veil * night * 0.24);
         }
 
-        // 8-phase moon
+        // 8-phase moon + cool silver-blue fake moon rays (ESSENTIALS-Shader / Luxium)
         vec3 M = -L;
         float moonDot = max(dot(dir, M), 0.0);
+        if (moonDot > 0.30 && dir.y > -0.05) {
+            float m2 = moonDot * moonDot;
+            float m4 = m2 * m2;
+            float mShaft = 0.58 + 0.28 * sin((dir.x * 13.0 - dir.z * 11.0) + uTime * 0.16)
+                                + 0.14 * cos((dir.x * 23.0 + dir.z * 19.0) - uTime * 0.10);
+            col += vec3(0.32, 0.48, 0.82) * (mShaft * m4 * 0.16 * night * sunClear);
+        }
         float moonDisk = smoothstep(0.9989, 0.99945, moonDot);
         if (moonDisk > 0.001) {
             float phaseIdx = mod(floor(uTimeOfDay / 24000.0), 8.0);
@@ -1255,6 +1427,7 @@ void main() {
 )GLSL";
 
 const char* kSkyDayFS = R"GLSL(#version 460 core
+layout(early_fragment_tests) in;
 layout(binding = 3) uniform sampler2D uCloudTex;
 
 uniform vec3 uSunDir;
@@ -1485,6 +1658,7 @@ void main() {
 std::string build_resolve_fxaa_fs() {
     return std::string(R"GLSL(#version 460 core
 layout(binding = 0) uniform sampler2D uHDR;
+layout(binding = 1) uniform sampler2D uDepth;
 uniform vec2 uInvRes;
 uniform float uExposure;
 uniform int uMood;
@@ -1493,10 +1667,54 @@ uniform float uUnderwater;
 uniform vec2 uExtraVig;
 uniform float uRcas;
 uniform float uBloomStrength;
+uniform vec4 uSunScreen;
+uniform float uWetness;
+uniform float uTime;
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 )GLSL") + kResolveCommon + R"GLSL(
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+vec3 luxiumFlareAndDroplets(vec2 uv, vec4 sunScr, float wetness, float uw, float timeSec) {
+    vec3 add = vec3(0.0);
+    if (uw > 0.5) return add;
+    if (sunScr.z > 0.01) {
+        vec2 suv = clamp(sunScr.xy, vec2(0.001), vec2(0.999));
+        float skyVis = step(textureLod(uDepth, suv, 0.0).r, 0.0001);
+        if (skyVis > 0.5) {
+            float aspect = uInvRes.y / max(uInvRes.x, 1e-6);
+            vec2 cUV = (uv - 0.5) * vec2(aspect, 1.0);
+            vec2 cSun = (sunScr.xy - 0.5) * vec2(aspect, 1.0);
+            vec2 uvd = cUV * length(cUV);
+            vec2 b1 = uvd + 0.55 * cSun;
+            vec2 b2 = mix(cUV, uvd, -0.45) - 0.32 * cSun;
+            vec2 stepC = 0.032 * cSun;
+            vec3 g;
+            g.r = 0.22 / (1.0 + 36.0 * dot(b1, b1)) + max(0.01 - dot(b2, b2) * 0.45, 0.0) * 5.0;
+            g.g = 0.20 / (1.0 + 36.0 * dot(b1 + stepC, b1 + stepC)) + max(0.01 - dot(b2 + stepC, b2 + stepC) * 0.45, 0.0) * 4.0;
+            g.b = 0.18 / (1.0 + 36.0 * dot(b1 + stepC * 2.0, b1 + stepC * 2.0)) + max(0.01 - dot(b2 + stepC * 2.0, b2 + stepC * 2.0) * 0.45, 0.0) * 3.0;
+            vec2 ad = cUV - cSun;
+            float streak = exp(-abs(ad.y) * 95.0) * exp(-abs(ad.x) * 3.8) * 0.55;
+            vec3 tint = (sunScr.w > 0.5) ? vec3(0.50, 0.70, 1.20) : vec3(1.30, 1.08, 0.86);
+            add += (g + vec3(streak)) * tint * (sunScr.z * 0.16);
+        }
+    }
+    if (wetness > 0.35) {
+        vec2 dc = uv - 0.5;
+        float edge = smoothstep(0.16, 0.48, dot(dc, dc));
+        if (edge > 0.01) {
+            vec2 cell = floor(vec2(uv.x * 16.0, uv.y * 9.0 + timeSec * 0.55));
+            vec2 fp = fract(vec2(uv.x * 16.0, uv.y * 9.0 + timeSec * 0.55)) - 0.5;
+            float h = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+            if (h > 0.72) {
+                vec2 off = vec2(fract(h * 13.7) - 0.5, fract(h * 29.3) - 0.5) * 0.5;
+                float r = length((fp - off) * vec2(1.0, 0.65));
+                float spec = smoothstep(0.22, 0.04, r) * smoothstep(0.35, 0.85, wetness) * edge;
+                add += vec3(0.22, 0.28, 0.36) * spec * 0.45;
+            }
+        }
+    }
+    return add;
+}
 void main() {
     vec3 pM = toPerceptual(textureLod(uHDR, vUV, 0.0).rgb, uExposure);
     vec3 pN = toPerceptual(textureLod(uHDR, vUV + vec2(0.0, uInvRes.y), 0.0).rgb, uExposure);
@@ -1512,6 +1730,7 @@ void main() {
         s = mix(s, (pN + pS + pE + pW) * 0.25, clamp((range - 0.04) * 2.0, 0.0, 0.45));
     }
     if (uBloomStrength > 0.0) s += toPerceptual(bloomSample(vUV), uExposure) * uBloomStrength;
+    s += luxiumFlareAndDroplets(vUV, uSunScreen, uWetness, uUnderwater, uTime);
     outColor = vec4(gradeMood(s, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
 }
 )GLSL";
@@ -1520,6 +1739,7 @@ void main() {
 std::string build_resolve_fast_fs() {
     return std::string(R"GLSL(#version 460 core
 layout(binding = 0) uniform sampler2D uHDR;
+layout(binding = 1) uniform sampler2D uDepth;
 uniform vec2 uInvRes;
 uniform float uExposure;
 uniform int uMood;
@@ -1528,9 +1748,53 @@ uniform float uUnderwater;
 uniform vec2 uExtraVig;
 uniform float uRcas;
 uniform float uBloomStrength;
+uniform vec4 uSunScreen;
+uniform float uWetness;
+uniform float uTime;
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 )GLSL") + kResolveCommon + R"GLSL(
+vec3 luxiumFlareAndDroplets(vec2 uv, vec4 sunScr, float wetness, float uw, float timeSec) {
+    vec3 add = vec3(0.0);
+    if (uw > 0.5) return add;
+    if (sunScr.z > 0.01) {
+        vec2 suv = clamp(sunScr.xy, vec2(0.001), vec2(0.999));
+        float skyVis = step(textureLod(uDepth, suv, 0.0).r, 0.0001);
+        if (skyVis > 0.5) {
+            float aspect = uInvRes.y / max(uInvRes.x, 1e-6);
+            vec2 cUV = (uv - 0.5) * vec2(aspect, 1.0);
+            vec2 cSun = (sunScr.xy - 0.5) * vec2(aspect, 1.0);
+            vec2 uvd = cUV * length(cUV);
+            vec2 b1 = uvd + 0.55 * cSun;
+            vec2 b2 = mix(cUV, uvd, -0.45) - 0.32 * cSun;
+            vec2 stepC = 0.032 * cSun;
+            vec3 g;
+            g.r = 0.22 / (1.0 + 36.0 * dot(b1, b1)) + max(0.01 - dot(b2, b2) * 0.45, 0.0) * 5.0;
+            g.g = 0.20 / (1.0 + 36.0 * dot(b1 + stepC, b1 + stepC)) + max(0.01 - dot(b2 + stepC, b2 + stepC) * 0.45, 0.0) * 4.0;
+            g.b = 0.18 / (1.0 + 36.0 * dot(b1 + stepC * 2.0, b1 + stepC * 2.0)) + max(0.01 - dot(b2 + stepC * 2.0, b2 + stepC * 2.0) * 0.45, 0.0) * 3.0;
+            vec2 ad = cUV - cSun;
+            float streak = exp(-abs(ad.y) * 95.0) * exp(-abs(ad.x) * 3.8) * 0.55;
+            vec3 tint = (sunScr.w > 0.5) ? vec3(0.50, 0.70, 1.20) : vec3(1.30, 1.08, 0.86);
+            add += (g + vec3(streak)) * tint * (sunScr.z * 0.16);
+        }
+    }
+    if (wetness > 0.35) {
+        vec2 dc = uv - 0.5;
+        float edge = smoothstep(0.16, 0.48, dot(dc, dc));
+        if (edge > 0.01) {
+            vec2 cell = floor(vec2(uv.x * 16.0, uv.y * 9.0 + timeSec * 0.55));
+            vec2 fp = fract(vec2(uv.x * 16.0, uv.y * 9.0 + timeSec * 0.55)) - 0.5;
+            float h = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+            if (h > 0.72) {
+                vec2 off = vec2(fract(h * 13.7) - 0.5, fract(h * 29.3) - 0.5) * 0.5;
+                float r = length((fp - off) * vec2(1.0, 0.65));
+                float spec = smoothstep(0.22, 0.04, r) * smoothstep(0.35, 0.85, wetness) * edge;
+                add += vec3(0.22, 0.28, 0.36) * spec * 0.45;
+            }
+        }
+    }
+    return add;
+}
 void main() {
     vec3 s = toPerceptual(textureLod(uHDR, vUV, 0.0).rgb, uExposure);
     if (uRcas > 0.001) {
@@ -1541,6 +1805,7 @@ void main() {
         s = applyRcas(pN, pW, s, pE, pS, uRcas);
     }
     if (uBloomStrength > 0.0) s += toPerceptual(bloomSample(vUV), uExposure) * uBloomStrength;
+    s += luxiumFlareAndDroplets(vUV, uSunScreen, uWetness, uUnderwater, uTime);
     outColor = vec4(gradeMood(s, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
 }
 )GLSL";
@@ -1597,7 +1862,7 @@ inline Vec3 vcross(const Vec3& a, const Vec3& b) {
 }
 
 Mat4 build_snapped_light_vp(const Vec3& center, const Vec3& sun_dir, int shadow_res) {
-    constexpr float kHalf = 32.0f;
+    const float kHalf = (shadow_res <= 512) ? 24.0f : 32.0f;
     const Vec3 f = normalize(Vec3{-sun_dir.x, -sun_dir.y, -sun_dir.z});
     const Vec3 world_up = (std::fabs(f.y) > 0.96f) ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{0.0f, 1.0f, 0.0f};
     const Vec3 s = normalize(vcross(f, world_up));
@@ -2326,7 +2591,9 @@ void build_textured_section_mesh_padded(
                     else                                               { lx = u; ly = v; lz = s; }
                     const uint16_t st = sec.block(lx, ly, lz);
                     if (st == 0u || pal.shape_for_state(st) != SHAPE_CUBE) continue;
-                    const uint8_t kind = pal.kind_for_state(st);
+                    const int bid = st >> 4;
+                    uint8_t kind = pal.kind_for_state(st);
+                    if (opts.opaque_ice && bid == 79) kind = BLK_KIND_OPAQUE;
                     if (kind == BLK_KIND_AIR) continue;
                     const int wx = base_x + lx, wy = base_y + ly, wz = base_z + lz;
                     if (is_rounded_log_at(world, pal, st, wx, wy, wz)) continue;
@@ -2335,7 +2602,6 @@ void build_textured_section_mesh_padded(
                     if (!cube_face_visible(world, pal, st, kind, wx + nx, wy + ny, wz + nz)) continue;
 
                     uint16_t fl = pal.flags_for_face(st, face);
-                    const int bid = st >> 4;
                     // Connected Grass, Podzol & Mycelium (BetterGrassify)
                     if (opts.ctm && face != FACE_POS_Y && face != FACE_NEG_Y &&
                         (bid == 2 || bid == 110 || st == ((3u << 4) | 2u))) {
@@ -2352,8 +2618,8 @@ void build_textured_section_mesh_padded(
                     if ((fl & (TEX_FLAG_BIOME_TINT | TEX_FLAG_GRASS_SIDE_OVERLAY)) != 0u) {
                         tint = sample_biome_tint(world, wx, wz, (fl & TEX_FLAG_WATER) != 0u, bio_rad);
                     }
-                    // PBR-07 / IMM-10: coarse 4x2x4 weathering keeps greedy spans intact with 0 GPU cost
-                    if (bid == 4 || bid == 48 || bid == 98 || bid == 24) {
+                    // PBR-07 / IMM-10: coarse 4x2x4 weathering keeps greedy spans intact with 0 GPU cost (skipped in low/pvp for max greedy merging!)
+                    if (!opts.simple_block_entities && (bid == 4 || bid == 48 || bid == 98 || bid == 24)) {
                         const uint32_t wh = hash_block(wx >> 2, wy >> 1, wz >> 2);
                         const float v = 1.0f + (static_cast<float>(wh & 0xFFu) / 255.0f - 0.5f) * 0.07f;
                         const bool mossy = ((wh >> 8u) & 3u) == 0u;
@@ -2378,14 +2644,14 @@ void build_textured_section_mesh_padded(
                     if (kinds[i0] == BLK_KIND_AIR) { ++u; continue; }
                     const MaskKey& key = mask[i0];
                     const uint8_t kind = kinds[i0];
-                    const uint32_t s0 = key.sky_blk & 0xFu;
-                    const uint32_t b0 = (key.sky_blk >> 16u) & 0xFu;
-                    const uint32_t a0 = key.ao_tint & 0x3u;
-                    const bool uniform_corner =
-                        (key.sky_blk == ((s0 | (s0 << 4) | (s0 << 8) | (s0 << 12)) | ((b0 | (b0 << 4) | (b0 << 8) | (b0 << 12)) << 16))) &&
-                        ((key.ao_tint & 0xFFu) == (a0 | (a0 << 2) | (a0 << 4) | (a0 << 6)));
+                    // Lossless directional edge-constant greedy meshing (exact bit-for-bit AO & light match!)
+                    // Corner bits: 0=(u0,v0), 1=(u0,v1), 2=(u1,v0), 3=(u1,v1)
+                    const bool u_const = ((key.sky_blk & 0x00FF00FFu) == ((key.sky_blk >> 8u) & 0x00FF00FFu)) &&
+                                         ((key.ao_tint & 0x0Fu) == ((key.ao_tint >> 4u) & 0x0Fu));
+                    const bool v_const = ((key.sky_blk & 0x0F0F0F0Fu) == ((key.sky_blk >> 4u) & 0x0F0F0F0Fu)) &&
+                                         ((key.ao_tint & 0x33u) == ((key.ao_tint >> 2u) & 0x33u));
                     int w = 1, h = 1;
-                    if (uniform_corner) {
+                    if (u_const && v_const) {
                         while (u + w < 16 && kinds[i0 + w] == kind && mask[i0 + w] == key) ++w;
                         bool grow = true;
                         while (v + h < 16 && grow) {
@@ -2395,6 +2661,10 @@ void build_textured_section_mesh_padded(
                             }
                             if (grow) ++h;
                         }
+                    } else if (u_const) {
+                        while (u + w < 16 && kinds[i0 + w] == kind && mask[i0 + w] == key) ++w;
+                    } else if (v_const) {
+                        while (v + h < 16 && kinds[(v + h) * 16 + u] == kind && mask[(v + h) * 16 + u] == key) ++h;
                     }
                     int lx0 = 0, ly0 = 0, lz0 = 0, lx1 = 0, ly1 = 0, lz1 = 0;
                     if (face == FACE_POS_X || face == FACE_NEG_X) {
@@ -3463,34 +3733,36 @@ bool TexturedWorldRenderer::create_shaders() {
         u.pbr_strength = gl::glGetUniformLocation(prog, "uPbrStrength");
         u.mood_id = gl::glGetUniformLocation(prog, "uMoodId");
         u.direct_exp = gl::glGetUniformLocation(prog, "uDirectExp");
+        u.clouds_en = gl::glGetUniformLocation(prog, "uCloudsEnabled");
+        u.day_factor = gl::glGetUniformLocation(prog, "uDayFactor");
     };
 
     const std::string op_lean = build_world_opaque_fs(false);
-    op_prog_ = gl::build_or_load_cached_program("tworld_op_v13", kWorldOpaqueVS, op_lean.c_str());
+    op_prog_ = gl::build_or_load_cached_program("tworld_op_v14", kWorldOpaqueVS, op_lean.c_str());
     if (!op_prog_) return false;
     load_wu(op_prog_, op_u_);
 
     const std::string op_fx = build_world_opaque_fs(true);
-    op_fx_prog_ = gl::build_or_load_cached_program("tworld_op_fx_v13", kWorldOpaqueVS, op_fx.c_str());
+    op_fx_prog_ = gl::build_or_load_cached_program("tworld_op_fx_v14", kWorldOpaqueVS, op_fx.c_str());
     if (!op_fx_prog_) return false;
     load_wu(op_fx_prog_, op_fx_u_);
 
     const std::string op_bal = build_world_opaque_bal_fs(false);
-    op_bal_prog_ = gl::build_or_load_cached_program("tworld_op_bal_v3", kWorldOpaqueVS, op_bal.c_str());
+    op_bal_prog_ = gl::build_or_load_cached_program("tworld_op_bal_v4", kWorldOpaqueLeanVS, op_bal.c_str());
     if (!op_bal_prog_) return false;
     load_wu(op_bal_prog_, op_bal_u_);
 
     const std::string op_bal_dyn = build_world_opaque_bal_fs(true);
-    op_bal_dyn_prog_ = gl::build_or_load_cached_program("tworld_op_bal_dyn_v2", kWorldOpaqueVS, op_bal_dyn.c_str());
+    op_bal_dyn_prog_ = gl::build_or_load_cached_program("tworld_op_bal_dyn_v3", kWorldOpaqueLeanVS, op_bal_dyn.c_str());
     if (!op_bal_dyn_prog_) return false;
     load_wu(op_bal_dyn_prog_, op_bal_dyn_u_);
 
     const std::string op_pvp = build_world_opaque_pvp_fs();
-    op_pvp_prog_ = gl::build_or_load_cached_program("tworld_op_pvp_v3", kWorldOpaqueVS, op_pvp.c_str());
+    op_pvp_prog_ = gl::build_or_load_cached_program("tworld_op_pvp_v4", kWorldOpaqueLeanVS, op_pvp.c_str());
     if (!op_pvp_prog_) return false;
     load_wu(op_pvp_prog_, op_pvp_u_);
 
-    cu_prog_ = gl::build_or_load_cached_program("tworld_cu_v10", kWorldCutoutVS, kWorldCutoutFS);
+    cu_prog_ = gl::build_or_load_cached_program("tworld_cu_v11", kWorldCutoutVS, kWorldCutoutFS);
     if (!cu_prog_) return false;
     load_wu(cu_prog_, cu_u_);
 
@@ -3508,7 +3780,7 @@ bool TexturedWorldRenderer::create_shaders() {
     sh_cu_vp_ = gl::glGetUniformLocation(shadow_cu_prog_, "uLightVP");
     sh_cu_time_ = gl::glGetUniformLocation(shadow_cu_prog_, "uTime");
 
-    sky_prog_ = gl::build_or_load_cached_program("tworld_sky_v11", kSkyVS, kSkyFS);
+    sky_prog_ = gl::build_or_load_cached_program("tworld_sky_v12", kSkyVS, kSkyFS);
     if (!sky_prog_) return false;
     s_u_inv_vp_ = gl::glGetUniformLocation(sky_prog_, "uInvVP");
     s_u_eye_ = gl::glGetUniformLocation(sky_prog_, "uEyePos");
@@ -3526,7 +3798,7 @@ bool TexturedWorldRenderer::create_shaders() {
     s_u_in_lava_ = gl::glGetUniformLocation(sky_prog_, "uInLava");
     s_u_direct_exp_ = gl::glGetUniformLocation(sky_prog_, "uDirectExp");
 
-    sky_day_prog_ = gl::build_or_load_cached_program("tworld_sky_day_v4", kSkyVS, kSkyDayFS);
+    sky_day_prog_ = gl::build_or_load_cached_program("tworld_sky_day_v5", kSkyVS, kSkyDayFS);
     if (!sky_day_prog_) return false;
     s_d_inv_vp_ = gl::glGetUniformLocation(sky_day_prog_, "uInvVP");
     s_d_eye_ = gl::glGetUniformLocation(sky_day_prog_, "uEyePos");
@@ -3547,7 +3819,7 @@ bool TexturedWorldRenderer::create_shaders() {
     r_fxaa_rcas_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uRcas");
 
     const std::string res_fxaa_mood = build_resolve_fxaa_fs();
-    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v10", kResolveVS, res_fxaa_mood.c_str());
+    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v11", kResolveVS, res_fxaa_mood.c_str());
     if (!resolve_fxaa_mood_prog_) return false;
     r_fxaa_m_inv_res_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uInvRes");
     r_fxaa_m_exposure_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uExposure");
@@ -3557,9 +3829,12 @@ bool TexturedWorldRenderer::create_shaders() {
     r_fxaa_m_extra_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uExtraVig");
     r_fxaa_m_rcas_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uRcas");
     r_fxaa_m_bloom_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uBloomStrength");
+    r_fxaa_m_sun_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uSunScreen");
+    r_fxaa_m_wetness_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uWetness");
+    r_fxaa_m_time_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uTime");
 
     const std::string res_fast = build_resolve_fast_fs();
-    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v9", kResolveVS, res_fast.c_str());
+    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v10", kResolveVS, res_fast.c_str());
     if (!resolve_fast_prog_) return false;
     r_fast_inv_res_ = gl::glGetUniformLocation(resolve_fast_prog_, "uInvRes");
     r_fast_exposure_ = gl::glGetUniformLocation(resolve_fast_prog_, "uExposure");
@@ -3569,6 +3844,9 @@ bool TexturedWorldRenderer::create_shaders() {
     r_fast_extra_ = gl::glGetUniformLocation(resolve_fast_prog_, "uExtraVig");
     r_fast_rcas_ = gl::glGetUniformLocation(resolve_fast_prog_, "uRcas");
     r_fast_bloom_ = gl::glGetUniformLocation(resolve_fast_prog_, "uBloomStrength");
+    r_fast_sun_ = gl::glGetUniformLocation(resolve_fast_prog_, "uSunScreen");
+    r_fast_wetness_ = gl::glGetUniformLocation(resolve_fast_prog_, "uWetness");
+    r_fast_time_ = gl::glGetUniformLocation(resolve_fast_prog_, "uTime");
 
     const std::string res_blit = build_resolve_blit_fs();
     resolve_blit_prog_ = gl::build_or_load_cached_program("tworld_resolve_blit_v1", kResolveVS, res_blit.c_str());
@@ -4345,7 +4623,8 @@ void TexturedWorldRenderer::update_world_shadow(const TexturedFrameParams& p, co
     const float dz = p.eye.z - last_shadow_eye_.z;
     const float sun_dot = vdot(sun_dir, last_shadow_sun_);
     const bool cam_moved = (dx * dx + dy * dy + dz * dz > 36.0f) || (sun_dot < 0.9990f);
-    const bool dirty_ready = shadow_world_dirty_ && ((p.time_sec - last_shadow_rebuild_sec_) >= 1.0f || p.time_sec < last_shadow_rebuild_sec_);
+    const float dirty_interval = (shadow_res_ <= 512) ? 1.5f : 1.0f;
+    const bool dirty_ready = shadow_world_dirty_ && ((p.time_sec - last_shadow_rebuild_sec_) >= dirty_interval || p.time_sec < last_shadow_rebuild_sec_);
     const bool need_rebuild = !shadow_valid_ || cam_moved || dirty_ready;
     if (!need_rebuild) return;
 
@@ -4478,8 +4757,9 @@ bool TexturedWorldRenderer::prepare_shadows(const TexturedFrameParams& p,
     update_world_shadow(p, sun_dir, dummy);
     last_light_.light_vp = light_vp_;
 
+    const bool ent_slice = (shadow_res_ <= 512) ? ((frame_idx_ & 3u) == 0u) : ((frame_idx_ & 1u) == 0u);
     const bool do_ent_blit = will_draw_entity_shadows && shadow_fbo_ && shadow_tex_ &&
-                             ((frame_idx_ & 1u) == 0u || active_shadow_tex_ != shadow_tex_ || dummy.shadow_rebuilt);
+                             (ent_slice || active_shadow_tex_ != shadow_tex_ || dummy.shadow_rebuilt);
     if (do_ent_blit) {
         gl::glBlitNamedFramebuffer(world_shadow_fbo_, shadow_fbo_,
                                    0, 0, shadow_res_, shadow_res_,
@@ -4656,6 +4936,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
     gl::glBindTextureUnit(0, albedo_arr_);
     gl::glBindTextureUnit(1, normal_arr_);
     gl::glBindTextureUnit(2, spec_arr_);
+    gl::glBindTextureUnit(3, cloud_tex_);
     if (active_shadow_tex_) gl::glBindTextureUnit(4, active_shadow_tex_);
 
     auto bind_world_uniforms = [&](const WorldUniforms& u) {
@@ -4688,6 +4969,8 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         if (u.pbr_strength >= 0) gl::glUniform1f(u.pbr_strength, p.pbr_maps ? p.pbr_strength : 0.0f);
         if (u.mood_id >= 0) gl::glUniform1i(u.mood_id, p.mood_id);
         if (u.direct_exp >= 0) gl::glUniform1f(u.direct_exp, direct_exp_u);
+        if (u.clouds_en >= 0) gl::glUniform1f(u.clouds_en, p.clouds_enabled ? 1.0f : 0.0f);
+        if (u.day_factor >= 0) gl::glUniform1f(u.day_factor, day_factor);
     };
 
     // BFS portal occlusion culling + spherical cylinder culling (ported from SlipperSteve WorldRenderer!)
@@ -5116,15 +5399,37 @@ void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
     gl::glDisable(GL_DEPTH_TEST);
     gl::glDisable(GL_CULL_FACE);
     gl::glBindTextureUnit(0, hdr_color_tex_);
+    gl::glBindTextureUnit(1, hdr_depth_tex_);
     const float exposure = std::clamp(adapted_exposure_, 0.65f, 1.38f);
     const float rcas = p.rcas_sharpen ? std::clamp(p.rcas_strength, 0.0f, 1.0f) : 0.0f;
     const float inv_w = 1.0f / static_cast<float>(hdr_w_);
     const float inv_h = 1.0f / static_cast<float>(hdr_h_);
     const float bloom_k = p.bloom_enabled ? 0.20f : 0.0f;
     if (p.bloom_enabled) gl::glGenerateTextureMipmap(hdr_color_tex_);
+
+    // Project sun/moon for Luxium anamorphic lens flare (depth-occluded against Reversed-Z hdr_depth_tex_)
+    float sun_sx = 0.5f, sun_sy = 0.5f, sun_fade = 0.0f, sun_moon = 0.0f;
+    if (p.dimension == 0 && !p.underwater && !p.in_lava && p.bloom_enabled) {
+        const bool is_moon = (last_light_.day_factor <= 0.1f);
+        const Vec3 dir = is_moon ? Vec3{-last_light_.sun_dir.x, -last_light_.sun_dir.y, -last_light_.sun_dir.z} : last_light_.sun_dir;
+        const Vec3 tp{p.eye.x + dir.x * 100.0f, p.eye.y + dir.y * 100.0f, p.eye.z + dir.z * 100.0f};
+        const float* m = p.view_proj.m;
+        const float cx = m[0]*tp.x + m[4]*tp.y + m[8]*tp.z + m[12];
+        const float cy = m[1]*tp.x + m[5]*tp.y + m[9]*tp.z + m[13];
+        const float cw = m[3]*tp.x + m[7]*tp.y + m[11]*tp.z + m[15];
+        if (cw > 0.01f) {
+            sun_sx = (cx / cw) * 0.5f + 0.5f;
+            sun_sy = (cy / cw) * 0.5f + 0.5f;
+            const float fx = std::clamp(1.0f - std::max(0.0f, std::fabs(sun_sx - 0.5f) - 0.35f) * 4.0f, 0.0f, 1.0f);
+            const float fy = std::clamp(1.0f - std::max(0.0f, std::fabs(sun_sy - 0.5f) - 0.35f) * 4.0f, 0.0f, 1.0f);
+            sun_fade = fx * fy * std::clamp(1.0f - p.wetness, 0.0f, 1.0f) * (is_moon ? 0.55f : 1.0f);
+            sun_moon = is_moon ? 1.0f : 0.0f;
+        }
+    }
+    const bool need_mood = (p.mood_id != 0 || p.hurt_vignette > 0.01f || p.low_hp_vignette > 0.01f ||
+                            p.on_fire_vignette > 0.01f || p.underwater || p.in_lava || p.bloom_enabled ||
+                            p.wetness > 0.35f || sun_fade > 0.01f);
     if (p.fxaa) {
-        const bool need_mood = (p.mood_id != 0 || p.hurt_vignette > 0.01f || p.low_hp_vignette > 0.01f ||
-                                p.on_fire_vignette > 0.01f || p.underwater || p.in_lava || p.bloom_enabled);
         if (need_mood) {
             gl::glUseProgram(resolve_fxaa_mood_prog_);
             gl::glUniform2f(r_fxaa_m_inv_res_, inv_w, inv_h);
@@ -5135,6 +5440,9 @@ void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
             if (r_fxaa_m_extra_ >= 0) gl::glUniform2f(r_fxaa_m_extra_, p.low_hp_vignette, p.on_fire_vignette);
             if (r_fxaa_m_rcas_ >= 0) gl::glUniform1f(r_fxaa_m_rcas_, rcas);
             if (r_fxaa_m_bloom_ >= 0) gl::glUniform1f(r_fxaa_m_bloom_, bloom_k);
+            if (r_fxaa_m_sun_ >= 0) gl::glUniform4f(r_fxaa_m_sun_, sun_sx, sun_sy, sun_fade, sun_moon);
+            if (r_fxaa_m_wetness_ >= 0) gl::glUniform1f(r_fxaa_m_wetness_, p.wetness);
+            if (r_fxaa_m_time_ >= 0) gl::glUniform1f(r_fxaa_m_time_, p.time_sec);
         } else {
             gl::glUseProgram(resolve_fxaa_prog_);
             gl::glUniform2f(r_fxaa_inv_res_, inv_w, inv_h);
@@ -5142,8 +5450,6 @@ void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
             if (r_fxaa_rcas_ >= 0) gl::glUniform1f(r_fxaa_rcas_, rcas);
         }
     } else {
-        const bool need_mood = (p.mood_id != 0 || p.hurt_vignette > 0.01f || p.low_hp_vignette > 0.01f ||
-                                p.on_fire_vignette > 0.01f || p.underwater || p.in_lava || p.bloom_enabled);
         if (!need_mood && rcas <= 0.001f && resolve_blit_prog_ != 0u) {
             gl::glUseProgram(resolve_blit_prog_);
             if (r_blit_exposure_ >= 0) gl::glUniform1f(r_blit_exposure_, exposure);
@@ -5157,6 +5463,9 @@ void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
             if (r_fast_extra_ >= 0) gl::glUniform2f(r_fast_extra_, p.low_hp_vignette, p.on_fire_vignette);
             if (r_fast_rcas_ >= 0) gl::glUniform1f(r_fast_rcas_, rcas);
             if (r_fast_bloom_ >= 0) gl::glUniform1f(r_fast_bloom_, bloom_k);
+            if (r_fast_sun_ >= 0) gl::glUniform4f(r_fast_sun_, sun_sx, sun_sy, sun_fade, sun_moon);
+            if (r_fast_wetness_ >= 0) gl::glUniform1f(r_fast_wetness_, p.wetness);
+            if (r_fast_time_ >= 0) gl::glUniform1f(r_fast_time_, p.time_sec);
         }
     }
     gl::glBindVertexArray(dummy_vao_);

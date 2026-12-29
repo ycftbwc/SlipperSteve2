@@ -197,6 +197,7 @@ struct Config {
     bool first_person_body = false;
     bool bendy_limbs = false;
     bool smooth_terrain = false;
+    bool opaque_ice = false;
     std::string hud_theme = "dark";  // dark|classic|minimal
     std::string debug_hand_pose;
 
@@ -412,6 +413,8 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
         {"--no-bendy-limbs", &Config::bendy_limbs, false},
         {"--smooth-terrain", &Config::smooth_terrain, true},
         {"--no-smooth-terrain", &Config::smooth_terrain, false},
+        {"--opaque-ice", &Config::opaque_ice, true},
+        {"--no-opaque-ice", &Config::opaque_ice, false},
     };
 
     bool port_overridden = false;

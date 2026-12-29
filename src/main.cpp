@@ -588,7 +588,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         return 1;
     }
 
-    ss::TexturedMeshOptions mesh_opts{cfg.biome_blend, cfg.better_snow, cfg.connected_textures, (cfg.quality != "low" && cfg.quality != "pvp"), cfg.smooth_terrain, (cfg.quality == "low" || cfg.quality == "pvp")};
+    ss::TexturedMeshOptions mesh_opts{cfg.biome_blend, cfg.better_snow, cfg.connected_textures, (cfg.quality != "low" && cfg.quality != "pvp"), cfg.smooth_terrain, (cfg.quality == "low" || cfg.quality == "pvp"), (cfg.opaque_ice || cfg.quality == "low" || cfg.quality == "pvp")};
     ss::ChunkWorld world;
     const uint64_t t_mesh0 = ss::now_ns();
     ss::build_scenic_showcase_world(world);
@@ -1522,6 +1522,11 @@ int main(int argc, char** argv) {
     double ewma_gpu_ms = 8.0;
     int adapt_slow_frames = 0;
     int adapt_fast_frames = 0;
+    float smooth_eye_offset = 0.0f;
+    bool prev_on_ground = true;
+    double prev_motion_y = 0.0;
+    bool prev_in_water = false;
+    float breath_timer = 0.0f;
 
     while (!window.should_close() && !g_stop_requested) {
         const uint64_t t_frame_start = ss::now_ns();
@@ -1991,7 +1996,8 @@ int main(int argc, char** argv) {
                     cfg.biome_blend, cfg.better_snow, cfg.connected_textures,
                     (cfg.quality != "low" && cfg.quality != "pvp"),
                     cfg.smooth_terrain,
-                    (cfg.quality == "low" || cfg.quality == "pvp")
+                    (cfg.quality == "low" || cfg.quality == "pvp"),
+                    (cfg.opaque_ice || cfg.quality == "low" || cfg.quality == "pvp")
                 };
                 for (auto& snap : dirty_tex_snaps) {
                     tmesher.enqueue(std::move(snap), mopts);
@@ -2148,8 +2154,50 @@ int main(int argc, char** argv) {
             if (session.has_spawned) {
                 const double alpha = session.tick_alpha();
                 eye = session.interpolated_eye(alpha);
+                // 1.7 smooth sneaking camera eye-height lerp (purely visual; GrimAC physics untouched!)
+                const float target_sneak_off = session.physics.is_sneaking ? -0.08f : 0.0f;
+                smooth_eye_offset += (target_sneak_off - smooth_eye_offset) *
+                                     (1.0f - std::exp(-static_cast<float>(std::clamp(dt_s, 0.0, 0.1)) * 18.0f));
+                eye.y += (session.physics.is_sneaking ? 0.08f : 0.0f) + smooth_eye_offset;
                 yaw_deg = session.physics.yaw;
                 pitch_deg = session.physics.pitch;
+
+                // Subtle Effects micro-VFX: landing dust puff, water-entry splash, cold-biome breath puffs
+                if (use_textured_world) {
+                    const ss::Vec3 feet{static_cast<float>(session.physics.pos_x),
+                                        static_cast<float>(session.physics.pos_y),
+                                        static_cast<float>(session.physics.pos_z)};
+                    if (!prev_on_ground && session.physics.on_ground && prev_motion_y < -0.32) {
+                        const uint16_t gid = world.get_block_state(
+                            static_cast<int>(std::floor(feet.x)),
+                            static_cast<int>(std::floor(feet.y)) - 1,
+                            static_cast<int>(std::floor(feet.z))) >> 4;
+                        const uint32_t gc = palette.state_color[(gid << 4) & 4095u];
+                        particles.spawn_block_break_debris(
+                            feet,
+                            {static_cast<float>(gc & 0xFFu) / 255.0f,
+                             static_cast<float>((gc >> 8u) & 0xFFu) / 255.0f,
+                             static_cast<float>((gc >> 16u) & 0xFFu) / 255.0f}, 8);
+                    }
+                    if (!prev_in_water && session.physics.in_water) {
+                        particles.spawn_splash_burst(feet, 14);
+                    }
+                    breath_timer += static_cast<float>(std::clamp(dt_s, 0.0, 0.1));
+                    if (breath_timer >= 2.8f) {
+                        const uint8_t bio = world.get_biome(
+                            static_cast<int>(std::floor(eye.x)), static_cast<int>(std::floor(eye.z)));
+                        const bool cold = (cfg.weather == "snow" || bio == 11 || bio == 12 || bio == 13 ||
+                                           bio == 26 || bio == 30 || bio == 31);
+                        if (cold) {
+                            const ss::Vec3 fwd = ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg));
+                            particles.spawn_breath_puff({eye.x + fwd.x * 0.45f, eye.y + fwd.y * 0.45f - 0.18f, eye.z + fwd.z * 0.45f}, fwd);
+                        }
+                        breath_timer = 0.0f;
+                    }
+                }
+                prev_on_ground = session.physics.on_ground;
+                prev_motion_y = session.physics.motion_y;
+                prev_in_water = session.physics.in_water;
 
                 if (cfg.auto_menu_test) {
                     if (auto_menu_stage == 0 && session.inv.player_slots[36].id == 345) {
@@ -2543,6 +2591,7 @@ int main(int argc, char** argv) {
                 hst.invisible = self_ptr && self_ptr->invisible;
                 hst.on_fire = self_on_fire;
                 hst.low_fire = cfg.low_fire;
+                hst.hurt = (t_frame_start < hurt_flash_until_ns) ? 0.85f : 0.0f;
                 if (!cfg.debug_hand_pose.empty()) {
                     hst.equip_progress = 0.0f;
                     if (cfg.debug_hand_pose == "idle")          { hst.item_id = 276; hst.damage = 0; hst.use_kind = ss::ItemUseKind::NONE; hst.swing_progress = 0.0f; }

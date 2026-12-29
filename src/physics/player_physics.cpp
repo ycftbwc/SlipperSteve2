@@ -139,8 +139,24 @@ bool PlayerPhysics::is_on_ladder(const ChunkWorld& world) const {
     const int x = mc_floor_double(pos_x);
     const int y = mc_floor_double(pos_y);
     const int z = mc_floor_double(pos_z);
-    return is_block_ladder(world.get_block_state(x, y, z)) ||
-           is_block_ladder(world.get_block_state(x, y + 1, z));
+    const uint16_t st = world.get_block_state(x, y, z);
+    if (is_block_ladder(st)) return true;
+    // Verbatim MCP-1.8.9 BlockTrapDoor.java: open trapdoor directly above a matching-facing ladder is climbable
+    const uint16_t id = st >> 4;
+    if ((id == 96u || id == 167u) && (st & 4u) != 0u) {
+        const uint16_t below = world.get_block_state(x, y - 1, z);
+        if ((below >> 4) == 65u) {
+            const uint16_t trap_dir = st & 3u;
+            const uint16_t lad_meta = below & 0xFu;
+            if ((trap_dir == 0u && lad_meta == 2u) ||
+                (trap_dir == 1u && lad_meta == 3u) ||
+                (trap_dir == 2u && lad_meta == 4u) ||
+                (trap_dir == 3u && lad_meta == 5u)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 void PlayerPhysics::update_fluid_flags(const ChunkWorld& world) {

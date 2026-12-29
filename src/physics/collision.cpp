@@ -97,7 +97,7 @@ void compute_static_boxes_uncached(
         // Non-collidable blocks
         case 0: case 6: case 8: case 9: case 10: case 11: case 27: case 28: case 30:
         case 31: case 32: case 36: case 37: case 38: case 39: case 40: case 50: case 51:
-        case 55: case 59: case 63: case 65: case 66: case 68: case 69: case 70: case 72:
+        case 55: case 59: case 63: case 66: case 68: case 69: case 70: case 72:
         case 75: case 76: case 77: case 83: case 90: case 104: case 105: case 106: case 115:
         case 119: case 131: case 132: case 140: case 141: case 142: case 143: case 147:
         case 148: case 157: case 175: case 176: case 177:
@@ -116,6 +116,13 @@ void compute_static_boxes_uncached(
         case 60:  // farmland
             push(0.0, 0.0, 0.0, 1.0, 0.9375, 1.0);
             return;
+        case 65: {  // ladder (verbatim MCP-1.8.9 BlockLadder.java, thickness f = 0.125)
+            if (meta == 2u)      push(0.0, 0.0, 0.875, 1.0, 1.0, 1.0);   // NORTH
+            else if (meta == 3u) push(0.0, 0.0, 0.0,   1.0, 1.0, 0.125); // SOUTH
+            else if (meta == 4u) push(0.875, 0.0, 0.0, 1.0, 1.0, 1.0);   // WEST
+            else                 push(0.0, 0.0, 0.0,   0.125, 1.0, 1.0); // EAST (5) / default
+            return;
+        }
         case 78: {  // snow_layer (height = layers * 0.125; 0 layers = non-collidable)
             const uint16_t layers = meta & 7u;
             if (layers > 0u) {

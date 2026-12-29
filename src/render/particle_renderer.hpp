@@ -43,6 +43,9 @@ public:
     void spawn_block_break_debris(const Vec3& pos, const Vec3& color, int count = 12);
     // Ground footprint decal on soft snow/sand/dirt/grass/soul sand (ANM-07).
     void spawn_footprint(const Vec3& pos, float yaw_deg, const Vec3& tint);
+    // Subtle Effects micro-VFX: water-entry splash burst and cold-biome breath puff.
+    void spawn_splash_burst(const Vec3& pos, int count = 14);
+    void spawn_breath_puff(const Vec3& pos, const Vec3& fwd);
 
     void update_and_render(
         const Mat4& view_proj,

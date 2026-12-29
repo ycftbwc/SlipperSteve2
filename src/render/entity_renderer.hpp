@@ -83,6 +83,7 @@ struct FirstPersonHandState {
     bool invisible = false;
     bool on_fire = false;
     bool low_fire = true;
+    float hurt = 0.0f;
 };
 
 struct DroppedItemDraw {
@@ -170,7 +171,7 @@ private:
     int32_t hi_mvp_ = -1, hi_model_ = -1, hi_nmat_ = -1;
     int32_t hi_mode_ = -1, hi_slices_ = -1, hi_uv_ = -1, hi_layers_ = -1, hi_tint_ = -1, hi_tint_top_only_ = -1;
     int32_t hi_sun_dir_ = -1, hi_sun_ = -1, hi_amb_ = -1, hi_enc_ = -1, hi_time_ = -1;
-    int32_t hi_direct_exp_ = -1, hi_fog_params_ = -1, hi_sky_hor_ = -1, hi_eye_ = -1;
+    int32_t hi_direct_exp_ = -1, hi_fog_params_ = -1, hi_sky_hor_ = -1, hi_eye_ = -1, hi_hurt_ = -1;
     int32_t u_view_proj_loc_ = -1;
     int32_t u_light_vp_loc_ = -1;
     int32_t u_shadow_en_loc_ = -1;

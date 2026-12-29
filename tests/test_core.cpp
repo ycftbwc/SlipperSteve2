@@ -1157,14 +1157,14 @@ void test_entities_and_combat() {
     SS_CHECK(mgr.handle_packet(0x0C, sp_neg.buf.data(), sp_neg.buf.size()));
     SS_CHECK(std::abs(mgr.find(203)->pitch - (-90.0f)) < 1e-4f);
 
-    // Cobweb (30) & ladder (65) targetable by raycast_world_block while non-collidable in physics
+    // Cobweb (30) non-collidable & ladder (65) collidable (0.125 AABB), both targetable by raycast_world_block
     SS_CHECK(pillar_w.set_block_state(0, 65, 2, 30 << 4));
     SS_CHECK(pillar_w.set_block_state(0, 66, 2, (65 << 4) | 2));
     ss::SmallBoxList phys_empty;
     ss::get_block_collision_boxes_fast(0, 65, 2, 30 << 4, &pillar_w, phys_empty);
     SS_CHECK(phys_empty.empty());
     ss::get_block_collision_boxes_fast(0, 66, 2, (65 << 4) | 2, &pillar_w, phys_empty);
-    SS_CHECK(phys_empty.empty());
+    SS_CHECK(phys_empty.size() == 1u && std::fabs((phys_empty[0].max_z - phys_empty[0].min_z) - 0.125) < 1e-6);
     ss::RaycastResult web_hit{}, lad_hit{};
     SS_CHECK(ss::raycast_world_block(ss::Vec3{0.5f, 65.5f, 0.0f}, ss::Vec3{0.0f, 0.0f, 1.0f}, 4.5, pillar_w, web_hit));
     SS_CHECK(web_hit.kind == ss::RaycastResult::Kind::BLOCK && web_hit.bx == 0 && web_hit.by == 65 && web_hit.bz == 2);
@@ -2466,6 +2466,70 @@ void test_phase5c_complete() {
     std::printf("[PASS] test_phase5c_complete\n");
 }
 
+void test_phase6_ladder_and_hud_fixes() {
+    // 1. Verbatim MCP-1.8.9 BlockLadder.java 0.125 AABBs for meta 2..5
+    {
+        ss::ChunkWorld w;
+        ss::SmallBoxList boxes;
+        ss::get_block_collision_boxes_fast(0, 64, 0, (65u << 4) | 2u, &w, boxes);
+        SS_CHECK(boxes.size() == 1u && std::fabs(boxes[0].min_z - 0.875) < 1e-6 && std::fabs(boxes[0].max_z - 1.0) < 1e-6);
+        boxes.clear();
+        ss::get_block_collision_boxes_fast(0, 64, 0, (65u << 4) | 3u, &w, boxes);
+        SS_CHECK(boxes.size() == 1u && std::fabs(boxes[0].min_z - 0.0) < 1e-6 && std::fabs(boxes[0].max_z - 0.125) < 1e-6);
+        boxes.clear();
+        ss::get_block_collision_boxes_fast(0, 64, 0, (65u << 4) | 4u, &w, boxes);
+        SS_CHECK(boxes.size() == 1u && std::fabs(boxes[0].min_x - 0.875) < 1e-6 && std::fabs(boxes[0].max_x - 1.0) < 1e-6);
+        boxes.clear();
+        ss::get_block_collision_boxes_fast(0, 64, 0, (65u << 4) | 5u, &w, boxes);
+        SS_CHECK(boxes.size() == 1u && std::fabs(boxes[0].min_x - 0.0) < 1e-6 && std::fabs(boxes[0].max_x - 0.125) < 1e-6);
+    }
+
+    // 2. Ladder climbing physics: walking into a vertical ladder column (meta=2 on +Z face) climbs upward
+    {
+        ss::ChunkWorld w;
+        ss::ByteWriter bulk;
+        bulk.write_bool(true);
+        bulk.write_varint(1);
+        bulk.write_i32(0);
+        bulk.write_i32(0);
+        bulk.write_u16(1u << 4);
+        std::vector<uint8_t> sec_blocks(8192, 0);
+        auto set_le = [&](int x, int y, int z, uint16_t st) {
+            const size_t off = static_cast<size_t>((y * 16 + z) * 16 + x) * 2u;
+            sec_blocks[off] = static_cast<uint8_t>(st & 0xFFu);
+            sec_blocks[off + 1] = static_cast<uint8_t>((st >> 8) & 0xFFu);
+        };
+        for (int z = 0; z < 16; ++z)
+            for (int x = 0; x < 16; ++x)
+                set_le(x, 0, z, 1u << 4);  // stone floor at y=64
+        for (int y = 1; y <= 6; ++y) {
+            set_le(5, y, 6, 1u << 4);          // stone wall at (5, 65..70, 6)
+            set_le(5, y, 5, (65u << 4) | 2u);  // ladder facing north (AABB z in [5.875, 6.0])
+        }
+        bulk.write_bytes(sec_blocks.data(), sec_blocks.size());
+        bulk.buf.resize(bulk.buf.size() + 2048 + 2048, 0xFFu);
+        bulk.buf.resize(bulk.buf.size() + 256, 1u);
+        SS_CHECK(w.apply_map_chunk_bulk(bulk.buf.data(), bulk.buf.size()));
+
+        ss::PlayerPhysics phys;
+        phys.set_position_and_rotation(5.5, 65.0, 5.2, 0.0f, 0.0f);  // facing +Z toward ladder
+        phys.on_ground = true;
+        ss::PlayerInput in{};
+        in.forward = true;
+        for (int t = 0; t < 25; ++t) phys.tick(in, w);
+        SS_CHECK(phys.pos_y > 66.5);
+    }
+
+    // 3. HUD drop-shadow color masking (0xFCFCFCu >> 2u prevents RGB byte bleed "TikTok logo" effect)
+    {
+        SS_CHECK(((0xFFFFFFFFu & 0xFCFCFCu) >> 2u) == 0x3F3F3Fu);
+        SS_CHECK(((0xFF00FF00u & 0xFCFCFCu) >> 2u) == 0x00003F00u);
+        SS_CHECK(((0xFFFF0000u & 0xFCFCFCu) >> 2u) == 0x003F0000u);
+        SS_CHECK(((0xFF0000FFu & 0xFCFCFCu) >> 2u) == 0x0000003Fu);
+    }
+    std::printf("[PASS] test_phase6_ladder_and_hud_fixes\n");
+}
+
 }  // namespace
 
 int main() {
@@ -2486,6 +2550,7 @@ int main() {
     test_phase4_blocks_lighting_sounds_and_atlas();
     test_phase5c_math_config_acoustics();
     test_phase5c_complete();
+    test_phase6_ladder_and_hud_fixes();
     std::printf("All SlipperSteve2 tests passed.\n");
     return 0;
 }

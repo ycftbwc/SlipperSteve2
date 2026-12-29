@@ -319,6 +319,23 @@ void ParticleRenderer::spawn_footprint(const Vec3& pos, float yaw_deg, const Vec
     bursts_.push_back(bp);
 }
 
+void ParticleRenderer::spawn_splash_burst(const Vec3& pos, int count) {
+    spawn_burst({pos.x, pos.y + 0.15f, pos.z}, count, 0.72f, 0.88f, 1.0f, 3.0f, false);
+}
+
+void ParticleRenderer::spawn_breath_puff(const Vec3& pos, const Vec3& fwd) {
+    if (bursts_.size() >= 256u) return;
+    BurstParticle bp{};
+    bp.pos = pos;
+    bp.vel = {fwd.x * 0.42f, 0.18f, fwd.z * 0.42f};
+    bp.max_life = 0.95f;
+    bp.size = 0.14f;
+    bp.r = 235; bp.g = 242; bp.b = 252;
+    bp.additive = false;
+    bp.no_gravity = true;
+    bursts_.push_back(bp);
+}
+
 void ParticleRenderer::update_and_render(
     const Mat4& view_proj,
     const Vec3& eye,
