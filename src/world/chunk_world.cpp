@@ -189,6 +189,9 @@ void ChunkWorld::set_biome(int wx, int wz, uint8_t b) {
 
 void ChunkWorld::refresh_light_after_edit(int wx, int wy, int wz, uint16_t state) {
     const uint16_t bid = state >> 4;
+    const ChunkColumn16* existing = find_chunk(wx >> 4, wz >> 4);
+    if (!existing) return;
+    ChunkColumn16& col = chunks_.find({wx >> 4, wz >> 4})->second;
     const bool is_transparent = (bid == 0 || bid == 6 || bid == 18 || bid == 20 || bid == 26 ||
                                  bid == 27 || bid == 28 || bid == 30 || bid == 31 || bid == 32 ||
                                  bid == 34 || bid == 37 || bid == 38 || bid == 39 || bid == 40 ||
@@ -211,31 +214,55 @@ void ChunkWorld::refresh_light_after_edit(int wx, int wy, int wz, uint16_t state
                                  bid == 164 || bid == 165 || bid == 167 || bid == 171 || bid == 175 ||
                                  bid == 176 || bid == 177 || bid == 178 || bid == 180 || bid == 182 ||
                                  (bid >= 183 && bid <= 197));
-    if (!is_transparent) return;
-
     static constexpr int kD6[6][3] = {
         {0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}
     };
-    const uint8_t above_sky = get_sky_light(wx, wy + 1, wz);
+    const int lx = wx & 15, lz = wz & 15;
+    if (!is_transparent) {
+        // Placing an opaque block blocks skylight directly inside and dims the column below it.
+        if (col.has_skylight) {
+            col.set_sky_light(lx, wy, lz, 0u);
+            for (int dy = 1; dy <= 16 && wy - dy >= 0; ++dy) {
+                if (get_block_state(wx, wy - dy, wz) != 0u) break;
+                int max_nb = 0;
+                for (int d = 1; d <= 4; ++d) {
+                    max_nb = std::max(max_nb, static_cast<int>(get_sky_light(wx + kD6[d][0], wy - dy, wz + kD6[d][2])));
+                }
+                const uint8_t dimmed = static_cast<uint8_t>(std::max(0, max_nb - 1));
+                col.set_sky_light(lx, wy - dy, lz, dimmed);
+                mark_block_dirty(wx, wy - dy, wz);
+            }
+        }
+        uint8_t emit_blk = 0u;
+        if (bid == 89 || bid == 138 || bid == 169 || bid == 124) emit_blk = 15u;
+        else if (bid == 91) emit_blk = 15u;
+        col.set_block_light(lx, wy, lz, emit_blk);
+        return;
+    }
+
+    const uint8_t above_sky = col.has_skylight ? get_sky_light(wx, wy + 1, wz) : 0u;
     int best_sky = 0;
     int best_blk = 0;
     for (const auto& d : kD6) {
-        best_sky = std::max(best_sky, static_cast<int>(get_sky_light(wx + d[0], wy + d[1], wz + d[2])));
+        if (col.has_skylight) {
+            best_sky = std::max(best_sky, static_cast<int>(get_sky_light(wx + d[0], wy + d[1], wz + d[2])));
+        }
         best_blk = std::max(best_blk, static_cast<int>(get_block_light(wx + d[0], wy + d[1], wz + d[2])));
     }
-    const uint8_t new_sky = (above_sky == 15u)
-        ? 15u
-        : static_cast<uint8_t>(std::max(0, best_sky - 1));
+    const uint8_t new_sky = col.has_skylight
+        ? ((above_sky == 15u) ? 15u : static_cast<uint8_t>(std::max(0, best_sky - 1)))
+        : 0u;
     uint8_t emit_blk = 0u;
     if (bid == 10 || bid == 11 || bid == 51 || bid == 89 || bid == 138 || bid == 169) emit_blk = 15u;
     else if (bid == 50) emit_blk = 14u;
+    else if (bid == 76) emit_blk = 7u;
     const uint8_t new_blk = std::max(emit_blk, static_cast<uint8_t>(std::max(0, best_blk - 1)));
-    set_sky_light(wx, wy, wz, new_sky);
-    set_block_light(wx, wy, wz, new_blk);
-    if (state == 0u && new_sky == 15u) {
+    if (col.has_skylight) col.set_sky_light(lx, wy, lz, new_sky);
+    col.set_block_light(lx, wy, lz, new_blk);
+    if (col.has_skylight && state == 0u && new_sky == 15u) {
         for (int dy = 1; dy <= 16 && wy - dy >= 0; ++dy) {
             if (get_block_state(wx, wy - dy, wz) != 0u) break;
-            set_sky_light(wx, wy - dy, wz, 15u);
+            col.set_sky_light(lx, wy - dy, lz, 15u);
             mark_block_dirty(wx, wy - dy, wz);
         }
     }
@@ -325,31 +352,26 @@ bool ChunkWorld::parse_chunk_column_payload(
             air_sections_.push_back({col.cx, sy, col.cz});
         }
     }
-    // Parse block light nibble arrays (2048 B per present section)
+    col.has_skylight = has_skylight;
+    // Parse block light nibble arrays (2048 B per present section — preserve even for all-air sections!)
     for (int sy = 0; sy < 16; ++sy) {
         if (bitmask & (1u << sy)) {
-            if (col.sections[sy]) {
-                if (!col.block_light[sy]) col.block_light[sy] = std::make_unique<uint8_t[]>(2048);
-                std::memcpy(col.block_light[sy].get(), ptr + offset, 2048u);
-            } else {
-                col.block_light[sy].reset();
-            }
+            if (!col.block_light[sy]) col.block_light[sy] = std::make_unique<uint8_t[]>(2048);
+            std::memcpy(col.block_light[sy].get(), ptr + offset, 2048u);
             offset += 2048u;
         }
     }
-    // Parse sky light nibble arrays when present (2048 B per present section)
+    // Parse sky light nibble arrays when present (2048 B per present section — preserve even for all-air sections!)
     if (has_skylight) {
         for (int sy = 0; sy < 16; ++sy) {
             if (bitmask & (1u << sy)) {
-                if (col.sections[sy]) {
-                    if (!col.sky_light[sy]) col.sky_light[sy] = std::make_unique<uint8_t[]>(2048);
-                    std::memcpy(col.sky_light[sy].get(), ptr + offset, 2048u);
-                } else {
-                    col.sky_light[sy].reset();
-                }
+                if (!col.sky_light[sy]) col.sky_light[sy] = std::make_unique<uint8_t[]>(2048);
+                std::memcpy(col.sky_light[sy].get(), ptr + offset, 2048u);
                 offset += 2048u;
             }
         }
+    } else {
+        for (int sy = 0; sy < 16; ++sy) col.sky_light[sy].reset();
     }
     // Parse biome column bytes (256 B when ground_up_continuous)
     if (continuous) {
@@ -614,6 +636,139 @@ void ChunkWorld::pop_dirty_snapshots(
                             &p[ChunkColumn16::idx(0, ly, 15)], 16u * sizeof(uint16_t));
         }
 
+        out.push_back(std::move(snap));
+    }
+}
+
+void ChunkWorld::build_padded_textured_snapshot(
+    int32_t cx, int32_t sy, int32_t cz, PaddedTexturedSection& out) const {
+    const ChunkColumn16* center = find_chunk(cx, cz);
+    out.has_skylight = center ? center->has_skylight : true;
+    const uint8_t default_sky = out.has_skylight ? 15u : 0u;
+    std::memset(out.blocks, 0, sizeof(out.blocks));
+    std::memset(out.sky_light, default_sky, sizeof(out.sky_light));
+    std::memset(out.block_light, 0, sizeof(out.block_light));
+    std::memset(out.biomes, 1, sizeof(out.biomes));
+
+    const ChunkColumn16* cols[3][3]{};
+    for (int dcz = -1; dcz <= 1; ++dcz) {
+        for (int dcx = -1; dcx <= 1; ++dcx) {
+            cols[dcz + 1][dcx + 1] = find_chunk(cx + dcx, cz + dcz);
+        }
+    }
+
+    auto read_nibble = [](const uint8_t* arr, int lx, int ly, int lz) -> uint8_t {
+        const size_t i = ChunkColumn16::idx(lx, ly, lz);
+        const uint8_t b = arr[i >> 1];
+        return (i & 1u) ? static_cast<uint8_t>((b >> 4) & 0xFu) : static_cast<uint8_t>(b & 0xFu);
+    };
+
+    for (int py = 0; py < 18; ++py) {
+        const int wy = (sy << 4) + py - 1;
+        if (wy < 0) {
+            std::memset(&out.sky_light[PaddedTexturedSection::index(0, py, 0)], 0, 18 * 18);
+            continue;
+        }
+        if (wy >= 256) continue;
+        const int nsy = wy >> 4;
+        const int nly = wy & 15;
+        for (int pz = 0; pz < 18; ++pz) {
+            const int lz_rel = pz - 1;
+            const int cz_off = (lz_rel < 0) ? 0 : (lz_rel >= 16 ? 2 : 1);
+            const int nlz = lz_rel & 15;
+            for (int px = 0; px < 18; ++px) {
+                const int lx_rel = px - 1;
+                const int cx_off = (lx_rel < 0) ? 0 : (lx_rel >= 16 ? 2 : 1);
+                const ChunkColumn16* c = cols[cz_off][cx_off];
+                if (!c) continue;
+                const int nlx = lx_rel & 15;
+                const size_t dst = PaddedTexturedSection::index(px, py, pz);
+                if (c->sections[nsy]) {
+                    out.blocks[dst] = c->sections[nsy][ChunkColumn16::idx(nlx, nly, nlz)];
+                }
+                if (c->block_light[nsy]) {
+                    out.block_light[dst] = read_nibble(c->block_light[nsy].get(), nlx, nly, nlz);
+                }
+                if (!c->has_skylight) {
+                    out.sky_light[dst] = 0u;
+                } else if (c->sky_light[nsy]) {
+                    out.sky_light[dst] = read_nibble(c->sky_light[nsy].get(), nlx, nly, nlz);
+                } else {
+                    out.sky_light[dst] = 15u;
+                }
+            }
+        }
+    }
+
+    for (int bz = -2; bz <= 17; ++bz) {
+        const int cz_off = (bz < 0) ? 0 : (bz >= 16 ? 2 : 1);
+        const int nlz = bz & 15;
+        for (int bx = -2; bx <= 17; ++bx) {
+            const int cx_off = (bx < 0) ? 0 : (bx >= 16 ? 2 : 1);
+            const ChunkColumn16* c = cols[cz_off][cx_off];
+            out.biomes[PaddedTexturedSection::biome_index(bx, bz)] =
+                c ? c->get_biome(bx & 15, nlz) : 1u;
+        }
+    }
+}
+
+void ChunkWorld::pop_dirty_textured_snapshots(
+    size_t max_jobs, std::vector<DirtyTexturedSnapshot>& out,
+    int32_t cam_cx, int32_t cam_sy, int32_t cam_cz) {
+    out.clear();
+    if (max_jobs == 0u) return;
+
+    dirty_candidates_.clear();
+    for (auto& [coord, col] : chunks_) {
+        uint16_t dm = col.dirty_mask;
+        if (dm == 0u) continue;
+        const int64_t dx = static_cast<int64_t>(coord.cx) - cam_cx;
+        const int64_t dz = static_cast<int64_t>(coord.cz) - cam_cz;
+        const int64_t horiz_d2 = dx * dx + dz * dz;
+        while (dm != 0u) {
+            const int sy = __builtin_ctz(static_cast<unsigned>(dm));
+            const uint16_t bit = static_cast<uint16_t>(1u << sy);
+            dm &= static_cast<uint16_t>(~bit);
+            if (!col.sections[sy]) {
+                col.dirty_mask &= static_cast<uint16_t>(~bit);
+                col.priority_dirty_mask &= static_cast<uint16_t>(~bit);
+                unloaded_sections_.push_back({coord.cx, sy, coord.cz});
+                continue;
+            }
+            const int64_t dy = static_cast<int64_t>(sy) - cam_sy;
+            const uint32_t d2 = static_cast<uint32_t>(
+                std::min<int64_t>(horiz_d2 + dy * dy, 0xFFFFFFFFLL));
+            const bool prio = (col.priority_dirty_mask & bit) != 0u;
+            const uint64_t key = (prio ? 0ULL : (1ULL << 32)) | static_cast<uint64_t>(d2);
+            dirty_candidates_.push_back({key, &col, sy});
+        }
+    }
+    if (dirty_candidates_.empty()) return;
+
+    const size_t take = std::min(max_jobs, dirty_candidates_.size());
+    auto cmp = [](const DirtyCandidate& a, const DirtyCandidate& b) {
+        return a.priority_key < b.priority_key;
+    };
+    if (dirty_candidates_.size() > take) {
+        std::nth_element(dirty_candidates_.begin(),
+                         dirty_candidates_.begin() + static_cast<ptrdiff_t>(take),
+                         dirty_candidates_.end(), cmp);
+    }
+    std::sort(dirty_candidates_.begin(),
+              dirty_candidates_.begin() + static_cast<ptrdiff_t>(take), cmp);
+
+    out.reserve(take);
+    for (size_t i = 0; i < take; ++i) {
+        ChunkColumn16& col = *dirty_candidates_[i].col;
+        const int sy = dirty_candidates_[i].sy;
+        const uint16_t bit = static_cast<uint16_t>(1u << sy);
+        col.dirty_mask &= static_cast<uint16_t>(~bit);
+        col.priority_dirty_mask &= static_cast<uint16_t>(~bit);
+
+        DirtyTexturedSnapshot snap;
+        snap.key = {col.cx, sy, col.cz};
+        snap.generation = generation_;
+        build_padded_textured_snapshot(col.cx, sy, col.cz, snap.padded);
         out.push_back(std::move(snap));
     }
 }

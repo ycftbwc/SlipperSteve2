@@ -438,7 +438,7 @@ void draw_better_f3(ss::HudRenderer& hud, uint32_t win_w, const ss::Config& cfg,
         hud.push_text(lx + 4.0f, ly + 2.0f, 1.0f, col, txt);
         ly += 13.0f;
     };
-    std::snprintf(b, sizeof(b), "SlipperSteve2 Phase3 | %.1f FPS | GPU %.2f ms", fps, gpu_ms);
+    std::snprintf(b, sizeof(b), "SlipperSteve2 | %.1f FPS | GPU %.2f ms", fps, gpu_ms);
     line(0xFF88FFAAu, b);
     std::snprintf(b, sizeof(b), "Sec:%u Q:%llu P:%u | RSS:%.1f MiB",
                   vis_sec, static_cast<unsigned long long>(quads), part_n,
@@ -611,8 +611,12 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         fp.mood_id = cfg.effective_mood_id();
         fp.wetness = (cfg.weather == "rain") ? 0.85f : 0.0f;
         fp.snow_amount = (cfg.weather == "snow") ? 0.85f : 0.0f;
-        fp.render_scale = cfg.render_scale;
+        fp.render_scale = cfg.effective_render_scale(window.width(), window.height());
         fp.fast_pvp = (cfg.quality == "pvp" || cfg.quality == "low");
+        fp.occlusion_culling = cfg.occlusion_culling;
+        fp.spherical_culling = cfg.spherical_culling;
+        fp.rcas_sharpen = cfg.rcas_sharpen && !fp.fast_pvp;
+        fp.rcas_strength = cfg.rcas_strength;
         fp.season_tint = season_tint_for(cfg.season);
         fp.pbr_strength = cfg.pbr_strength;
         fp.wind_x = (cfg.weather == "rain") ? 1.85f : 1.0f;
@@ -815,6 +819,8 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         eval_pose(t_sec, eye, yaw_deg, pitch_deg);
         const float active_fov = cfg.fov_deg + (cfg.fov_deg / cfg.zoom_factor - cfg.fov_deg) * zoom_blend;
         fill_frame_params(fp, eye, build_vp(eye, yaw_deg, pitch_deg, active_fov), static_cast<float>(t_sec));
+        tworld.set_target_fbo(window.target_fbo());
+        tworld.wait_slot(slot % 3u);
         tworld.resize(window.width(), window.height());
         tworld.set_shadow_res(fp.shadow_res);
 
@@ -846,6 +852,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
             elp.dyn_light_count = fp.dyn_light_count;
             elp.capes_enabled = cfg.capes;
             elp.day_factor = wl.day_factor;
+            elp.direct_exp = tworld.direct_exposure();
             entity_renderer.draw_prepared(fp.view_proj, fp.eye, slot % 3u, &elp);
             ++st.draw_calls;
         }
@@ -855,10 +862,11 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         particles.update_and_render(fp.view_proj, fp.eye, cam_right, cam_up, &world,
                                     cfg.weather, wl.day_factor, cfg.effective_particle_level(),
                                     dt_sec, static_cast<float>(t_sec), slot % 3u,
-                                    fp.wind_x, fp.wind_z, fp.underwater);
+                                    fp.wind_x, fp.wind_z, fp.underwater, tworld.direct_exposure());
         if (particles.last_particle_count() > 0u) ++st.draw_calls;
 
         tworld.end_hdr_and_resolve(fp, st, window.target_fbo());
+        tworld.mark_frame_complete(slot % 3u);
 
         if (can_draw_hud && ((!hide_hud && (show_f3 || cfg.show_fps_corner || cfg.show_hud_in_bench)) || gfx_menu_open)) {
             hud.begin_frame(slot % 3u);
@@ -1183,8 +1191,11 @@ int main(int argc, char** argv) {
 
     ss::ChunkWorld world;
     ss::ChunkMesherPool mesher;
+    ss::TexturedMesherPool tmesher;
     std::vector<ss::ChunkWorld::DirtySnapshot> dirty_snaps;
+    std::vector<ss::ChunkWorld::DirtyTexturedSnapshot> dirty_tex_snaps;
     std::vector<ss::CompletedMesh> done_meshes;
+    std::vector<ss::CompletedTexturedMesh> done_tex_meshes;
     bool switcher_open = cfg.start_menu;
     int switcher_sel = initial_switcher_sel;
     bool prev_spawned = false;
@@ -1194,12 +1205,15 @@ int main(int argc, char** argv) {
     bool prev_suppress_world_input = switcher_open;
 
     if (streaming_mode) {
-        if (!use_textured_world) {
+        if (use_textured_world) {
+            tmesher.start(&palette, 2);
+        } else {
             mesher.start(&palette, 2);
         }
         session.set_world_callbacks(
             [&]() {
                 if (use_textured_world) {
+                    tmesher.clear_queues();
                     tworld.clear_sections();
                     particles.clear_emitters();
                 } else {
@@ -1226,6 +1240,7 @@ int main(int argc, char** argv) {
         window.set_chat_open(false);
         window.request_auto_lock();
         if (use_textured_world) {
+            tmesher.clear_queues();
             tworld.clear_sections();
             particles.clear_emitters();
         } else {
@@ -1395,6 +1410,10 @@ int main(int argc, char** argv) {
     float last_hover_pitch = 1e9f;
     uint32_t online_slot = 0;
     uint32_t last_vis_sections = 0;
+    float adaptive_scale = cfg.effective_render_scale(window.width(), window.height());
+    double ewma_gpu_ms = 8.0;
+    int adapt_slow_frames = 0;
+    int adapt_fast_frames = 0;
 
     while (!window.should_close() && !g_stop_requested) {
         const uint64_t t_frame_start = ss::now_ns();
@@ -1417,8 +1436,11 @@ int main(int argc, char** argv) {
                 &wctx);
         } else if (!use_textured_world) {
             renderer.wait_next_frame_slot();
-        } else if (online_mode && session.has_incoming()) {
-            session.drain_rx_only(ss::now_ns(), cfg);
+        } else {
+            tworld.wait_slot(online_slot);
+            if (online_mode && session.has_incoming()) {
+                session.drain_rx_only(ss::now_ns(), cfg);
+            }
         }
         window.poll_events();
         const uint64_t t_input_now = ss::now_ns();
@@ -1822,28 +1844,44 @@ int main(int argc, char** argv) {
                 world.clear_unloaded_sections();
             }
             if (!world.air_sections().empty()) {
-                if (!use_textured_world) {
-                    for (const ss::SectionKey& k : world.air_sections()) {
-                        renderer.upsert_empty_air_section(k);
-                    }
+                for (const ss::SectionKey& k : world.air_sections()) {
+                    if (use_textured_world) tworld.upsert_empty_air_section(k);
+                    else renderer.upsert_empty_air_section(k);
                 }
                 world.clear_air_sections();
             }
 
             if (use_textured_world) {
                 const bool initial_load = (tworld.total_quads() == 0u);
-                const size_t snap_budget = initial_load ? 24u : 6u;
+                const uint64_t stream_t0 = ss::now_ns();
+                const uint64_t stream_budget_ns = initial_load ? 6000000ULL : 1200000ULL;
+                const size_t snap_budget = initial_load ? 64u : 12u;
                 const int32_t cam_cx = static_cast<int32_t>(std::floor(eye.x)) >> 4;
                 const int32_t cam_sy = std::clamp(static_cast<int32_t>(std::floor(eye.y)) >> 4, 0, 15);
                 const int32_t cam_cz = static_cast<int32_t>(std::floor(eye.z)) >> 4;
-                world.pop_dirty_snapshots(snap_budget, dirty_snaps, cam_cx, cam_sy, cam_cz);
-                const ss::TexturedMeshOptions mopts{cfg.biome_blend, cfg.better_snow, cfg.connected_textures};
+                world.pop_dirty_textured_snapshots(snap_budget, dirty_tex_snaps, cam_cx, cam_sy, cam_cz);
+                const ss::TexturedMeshOptions mopts{
+                    cfg.biome_blend, cfg.better_snow, cfg.connected_textures,
+                    (cfg.quality != "low" && cfg.quality != "pvp")
+                };
+                for (auto& snap : dirty_tex_snaps) {
+                    tmesher.enqueue(std::move(snap), mopts);
+                }
+                tmesher.drain_completed(initial_load ? 48u : 8u, done_tex_meshes);
+                const uint32_t cur_gen = world.generation();
                 const float now_s = static_cast<float>(static_cast<double>(t_frame_start - t_loop_start) * 1e-9);
-                for (const auto& snap : dirty_snaps) {
-                    tmd_scratch.clear();
-                    ss::build_textured_section_mesh(world, snap.key.cx, snap.key.sy, snap.key.cz,
-                                                    palette, tmd_scratch, mopts);
-                    tworld.upsert_section(snap.key, tmd_scratch, now_s);
+                for (size_t i = 0; i < done_tex_meshes.size(); ++i) {
+                    const auto& cm = done_tex_meshes[i];
+                    if (cm.generation != cur_gen) continue;
+                    tworld.upsert_section(cm.key, cm.data, now_s);
+                    if (i + 1u < done_tex_meshes.size() && (ss::now_ns() - stream_t0) >= stream_budget_ns) {
+                        for (size_t j = i + 1u; j < done_tex_meshes.size(); ++j) {
+                            if (done_tex_meshes[j].generation == cur_gen) {
+                                tworld.upsert_section(done_tex_meshes[j].key, done_tex_meshes[j].data, now_s);
+                            }
+                        }
+                        break;
+                    }
                 }
                 if (session.has_spawned) {
                     const float p_dx = eye.x - last_particle_scan_pos.x;
@@ -2121,8 +2159,35 @@ int main(int argc, char** argv) {
                 ? std::clamp((6.0f - session.health) / 6.0f, 0.0f, 1.0f) * 0.75f
                 : 0.0f;
             fp.on_fire_vignette = 0.0f;
-            fp.render_scale = cfg.render_scale;
+            if (cfg.adaptive_fps && !cfg.render_scale_explicit) {
+                if (ewma_gpu_ms > 13.0) {
+                    ++adapt_slow_frames;
+                    adapt_fast_frames = 0;
+                    if (adapt_slow_frames >= 20) {
+                        adaptive_scale = std::max(0.55f, adaptive_scale - 0.08f);
+                        adapt_slow_frames = 0;
+                    }
+                } else if (ewma_gpu_ms < 8.5) {
+                    ++adapt_fast_frames;
+                    adapt_slow_frames = 0;
+                    if (adapt_fast_frames >= 60) {
+                        adaptive_scale = std::min(1.0f, adaptive_scale + 0.04f);
+                        adapt_fast_frames = 0;
+                    }
+                } else {
+                    adapt_slow_frames = 0;
+                    adapt_fast_frames = 0;
+                }
+                fp.render_scale = adaptive_scale;
+            } else {
+                fp.render_scale = cfg.effective_render_scale(window.width(), window.height());
+            }
             fp.fast_pvp = (cfg.quality == "pvp" || cfg.quality == "low");
+            fp.occlusion_culling = cfg.occlusion_culling;
+            fp.spherical_culling = cfg.spherical_culling;
+            fp.rcas_sharpen = cfg.rcas_sharpen && !fp.fast_pvp;
+            fp.rcas_strength = cfg.rcas_strength;
+            tworld.set_target_fbo(window.target_fbo());
             fp.season_tint = season_tint_for(cfg.season);
             fp.pbr_strength = cfg.pbr_strength;
             fp.wind_x = (active_weather == "rain") ? 1.85f : 1.0f;
@@ -2169,6 +2234,7 @@ int main(int argc, char** argv) {
             elp.dyn_light_count = fp.dyn_light_count;
             elp.capes_enabled = cfg.capes;
             elp.day_factor = wl.day_factor;
+            elp.direct_exp = tworld.direct_exposure();
             if (online_mode) {
                 entity_renderer.draw_prepared(vp, eye, online_slot, &elp);
             }
@@ -2178,13 +2244,13 @@ int main(int argc, char** argv) {
             particles.update_and_render(vp, eye, cright, cup, &world, active_weather,
                                         wl.day_factor, cfg.effective_particle_level(),
                                         static_cast<float>(dt_s), t_anim_sec, online_slot,
-                                        fp.wind_x, fp.wind_z, fp.underwater);
+                                        fp.wind_x, fp.wind_z, fp.underwater, tworld.direct_exposure());
             tworld.draw_translucent_pass(fp, trs);
             if (online_mode && !switcher_open && !gfx_menu_open && !session.inv.any_window_open()) {
                 const ss::ItemStack& held = session.inv.held_item();
                 const ss::IconUV held_uv = item_atlas.lookup(held.id, held.damage);
                 entity_renderer.render_first_person_hand(
-                    window.width(), window.height(), held.id, held.damage, 0u, false,
+                    window.width(), window.height(), held.id, held.damage, held.leather_color, held.enchanted,
                     swing_anim, walk_bob_phase, t_anim_sec, online_slot, &elp,
                     hud.atlas_tex(), &held_uv, tworld.albedo_arr(), &palette);
             }
@@ -2787,6 +2853,11 @@ int main(int argc, char** argv) {
             }
         }
         if (use_textured_world) {
+            if (rm.gpu_elapsed_ns > 0) {
+                const double gms = static_cast<double>(rm.gpu_elapsed_ns) * 1e-6;
+                ewma_gpu_ms = ewma_gpu_ms * 0.85 + gms * 0.15;
+            }
+            tworld.mark_frame_complete(online_slot);
             online_slot = (online_slot + 1u) % 3u;
         } else {
             renderer.mark_frame_complete();
@@ -3019,6 +3090,7 @@ int main(int argc, char** argv) {
     entity_renderer.destroy();
     hud.destroy();
     if (use_textured_world) {
+        tmesher.stop();
         particles.destroy();
         tworld.destroy();
     } else {

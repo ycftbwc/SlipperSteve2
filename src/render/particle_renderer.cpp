@@ -83,37 +83,42 @@ void main() {
 )GLSL";
 
 const char* kParticleFS = R"GLSL(#version 460 core
+uniform float uDirectExp;
 layout(location = 0) in vec2 vCorner;
 layout(location = 1) flat in vec4 vColor;
 layout(location = 2) flat in uint vMode;
 
 layout(location = 0) out vec4 fragColor;
 
+vec3 maybeTone(vec3 lit) {
+    if (uDirectExp <= 0.0) return lit;
+    vec3 x = max(lit * uDirectExp, vec3(0.0));
+    vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+    vec3 s = sqrt(m);
+    return mix(s, sqrt(s), 0.182);
+}
+
 void main() {
     float d = length(vCorner);
     if (vMode == 0u) {
-        // Soft disc (mist, smoke, snowflake)
         float m = smoothstep(1.0, 0.18, d);
         if (m < 0.02) discard;
         float a = vColor.a * m;
-        fragColor = vec4(vColor.rgb * a, a);
+        fragColor = vec4(maybeTone(vColor.rgb) * a, a);
     } else if (vMode == 1u) {
-        // Pure additive glow (embers, fireflies, combat crit sparks)
         float m = exp(-d * d * 3.8);
         if (m < 0.02) discard;
-        fragColor = vec4(vColor.rgb * (vColor.a * m * 3.2), 0.0);
+        fragColor = vec4(maybeTone(vColor.rgb * (vColor.a * m * 3.2)), 0.0);
     } else if (vMode == 2u) {
-        // Crisp tapered rain streak
         float taper = (1.0 - abs(vCorner.x)) * (1.0 - abs(vCorner.y) * 0.45);
         float a = vColor.a * taper;
         if (a < 0.015) discard;
-        fragColor = vec4(vColor.rgb * a, a);
+        fragColor = vec4(maybeTone(vColor.rgb) * a, a);
     } else {
-        // Expanding water/ground splash ring
         float ring = smoothstep(0.32, 0.0, abs(d - 0.72));
         float a = vColor.a * ring;
         if (a < 0.015) discard;
-        fragColor = vec4(vColor.rgb * a, a);
+        fragColor = vec4(maybeTone(vColor.rgb) * a, a);
     }
 }
 )GLSL";
@@ -125,11 +130,12 @@ ParticleRenderer::~ParticleRenderer() {
 }
 
 bool ParticleRenderer::init() {
-    program_ = gl::build_or_load_cached_program("particles_v1", kParticleVS, kParticleFS);
+    program_ = gl::build_or_load_cached_program("particles_v2", kParticleVS, kParticleFS);
     if (!program_) return false;
     u_vp_loc_ = gl::glGetUniformLocation(program_, "uViewProj");
     u_right_loc_ = gl::glGetUniformLocation(program_, "uCamRight");
     u_up_loc_ = gl::glGetUniformLocation(program_, "uCamUp");
+    u_direct_exp_loc_ = gl::glGetUniformLocation(program_, "uDirectExp");
 
     const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
     const GLsizeiptr bytes = static_cast<GLsizeiptr>(kInFlight * kMaxParticles * sizeof(ParticleGPU));
@@ -488,6 +494,7 @@ void ParticleRenderer::update_and_render(
     gl::glUniformMatrix4fv(u_vp_loc_, 1, GL_FALSE, view_proj.m);
     gl::glUniform3f(u_right_loc_, cam_right.x, cam_right.y, cam_right.z);
     gl::glUniform3f(u_up_loc_, cam_up.x, cam_up.y, cam_up.z);
+    if (u_direct_exp_loc_ >= 0) gl::glUniform1f(u_direct_exp_loc_, direct_exp);
     gl::glBindVertexArray(vao_);
     gl::glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(count),
                                           slot * kMaxParticles);

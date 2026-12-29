@@ -339,10 +339,7 @@ void SoundCueEngine::play(SoundCue cue, float volume, float pitch) {
     last_cue_ns_[ci] = now;
     ring_[w % kRingSize].store(pack_cue_event(ci, volume, pitch), std::memory_order_relaxed);
     write_idx_.store(w + 1u, std::memory_order_release);
-    if (wake_mu_.try_lock()) {
-        wake_cv_.notify_one();
-        wake_mu_.unlock();
-    }
+    wake_cv_.notify_one();
 }
 
 void SoundCueEngine::worker_loop() {
@@ -487,7 +484,7 @@ void SoundCueEngine::worker_loop() {
                 was_idle = true;
             }
             std::unique_lock<std::mutex> lk(wake_mu_);
-            wake_cv_.wait_for(lk, std::chrono::milliseconds(15));
+            wake_cv_.wait_for(lk, std::chrono::milliseconds(5));
             continue;
         }
 

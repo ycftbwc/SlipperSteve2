@@ -76,6 +76,7 @@ struct Config {
     bool vsync = false;
     bool tearing = true;
     float render_scale = 1.0f;
+    bool render_scale_explicit = false;
     uint32_t width = 1024;
     uint32_t height = 768;
     int render_distance = 8;
@@ -183,6 +184,17 @@ struct Config {
     bool show_fps_corner = false;
     bool cinematic_camera = false;
     float zoom_factor = 3.5f;
+    bool rcas_sharpen = true;
+    float rcas_strength = 0.25f;
+    bool adaptive_fps = false;
+
+    float effective_render_scale(uint32_t win_w, uint32_t win_h) const {
+        if (render_scale_explicit) return render_scale;
+        if (quality == "balanced" && static_cast<uint64_t>(win_w) * win_h > 1366ULL * 768ULL) {
+            return 0.75f;
+        }
+        return render_scale;
+    }
 
     int effective_shadow_res() const {
         if (!shadows || quality == "low" || quality == "pvp") return 0;
@@ -357,6 +369,10 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
         {"--fps-hud", &Config::show_fps_corner, true},
         {"--no-fps-hud", &Config::show_fps_corner, false},
         {"--cinematic", &Config::cinematic_camera, true},
+        {"--rcas", &Config::rcas_sharpen, true},
+        {"--no-rcas", &Config::rcas_sharpen, false},
+        {"--adaptive-fps", &Config::adaptive_fps, true},
+        {"--no-adaptive-fps", &Config::adaptive_fps, false},
     };
 
     bool port_overridden = false;
@@ -517,6 +533,11 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;
             cfg.render_scale = std::clamp(static_cast<float>(std::strtod(v, nullptr)), 0.25f, 1.0f);
+            cfg.render_scale_explicit = true;
+        } else if (key == "--rcas-strength") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.rcas_strength = std::clamp(static_cast<float>(std::strtod(v, nullptr)), 0.0f, 1.0f);
         } else if (key == "--width") {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;

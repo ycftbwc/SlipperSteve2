@@ -72,6 +72,18 @@ enum TexFlags : uint16_t {
     TEX_FLAG_RAND_ROT = 1u << 7,
 };
 
+struct BlockMaterialInfo {
+    uint8_t sound_group = 0;           // 0=stone,1=wood,2=grass,3=sand,4=gravel,5=metal,6=glass,7=wool,8=snow,9=water
+    float acoustic_absorption = 0.25f; // 0..1 high-freq absorption per bounce
+    float acoustic_reflectivity = 0.55f;
+    float light_r = 0.0f;
+    float light_g = 0.0f;
+    float light_b = 0.0f;
+    bool footstep_soft = false;
+};
+
+const BlockMaterialInfo& material_for_block(uint16_t bid);
+
 struct BlockPalette {
     uint32_t state_color[4096]{};
     uint8_t state_kind[4096]{};

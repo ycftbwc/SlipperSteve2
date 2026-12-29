@@ -261,6 +261,7 @@ uniform float uShadowEnabled;
 uniform int uDynLightCount;
 uniform vec4 uDynLightPosR[4];
 uniform vec4 uDynLightCol[4];
+uniform float uDirectExp;
 
 layout(location = 0) in vec3 vWorldPos;
 layout(location = 1) flat in vec3 vNorm;
@@ -339,6 +340,13 @@ void main() {
         }
     }
 
+    if (uDirectExp > 0.0) {
+        vec3 x = max(lit * uDirectExp, vec3(0.0));
+        vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+        vec3 s = sqrt(m);
+        lit = mix(s, sqrt(s), 0.182);
+    }
+
     fragColor = vec4(lit, 1.0);
 }
 )GLSL";
@@ -354,6 +362,7 @@ uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform vec3 uGroundBounce;
 uniform vec2 uFogParams;
+uniform float uDirectExp;
 
 layout(location = 0) in vec3 vWorldPos;
 layout(location = 1) flat in vec3 vNorm;
@@ -393,6 +402,12 @@ void main() {
     if (uFogParams.x > 0.0) {
         float fogFactor = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
         lit = mix(lit, uSkyHorizon, fogFactor * fogFactor * (3.0 - 2.0 * fogFactor));
+    }
+    if (uDirectExp > 0.0) {
+        vec3 x = max(lit * uDirectExp, vec3(0.0));
+        vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+        vec3 s = sqrt(m);
+        lit = mix(s, sqrt(s), 0.182);
     }
     fragColor = vec4(lit, 1.0);
 }
@@ -951,9 +966,9 @@ bool EntityRenderer::load_skin_array(const std::string& path) {
 }
 
 bool EntityRenderer::init(const std::string& skin_pack_path) {
-    program_ = gl::build_or_load_cached_program("entity_skinned_v6", kEntityVS, kEntityFS);
+    program_ = gl::build_or_load_cached_program("entity_skinned_v7", kEntityVS, kEntityFS);
     if (!program_) return false;
-    pvp_program_ = gl::build_or_load_cached_program("entity_skinned_pvp_v1", kEntityVS, kEntityPvpFS);
+    pvp_program_ = gl::build_or_load_cached_program("entity_skinned_pvp_v2", kEntityVS, kEntityPvpFS);
     if (!pvp_program_) return false;
     pvp_vp_ = gl::glGetUniformLocation(pvp_program_, "uViewProj");
     pvp_eye_ = gl::glGetUniformLocation(pvp_program_, "uEyePos");
@@ -963,6 +978,7 @@ bool EntityRenderer::init(const std::string& skin_pack_path) {
     pvp_sky_hor_ = gl::glGetUniformLocation(pvp_program_, "uSkyHorizon");
     pvp_ground_col_ = gl::glGetUniformLocation(pvp_program_, "uGroundBounce");
     pvp_fog_params_ = gl::glGetUniformLocation(pvp_program_, "uFogParams");
+    pvp_direct_exp_ = gl::glGetUniformLocation(pvp_program_, "uDirectExp");
     shadow_program_ = gl::build_or_load_cached_program("entity_shadow_v1", kEntityShadowVS, kEntityShadowFS);
     if (!shadow_program_) return false;
     hand_item_prog_ = gl::build_or_load_cached_program("entity_hand_item_v2", kHandItemVS, kHandItemFS);
@@ -994,6 +1010,7 @@ bool EntityRenderer::init(const std::string& skin_pack_path) {
     u_dyn_count_loc_ = gl::glGetUniformLocation(program_, "uDynLightCount");
     u_dyn_pos_r_loc_ = gl::glGetUniformLocation(program_, "uDynLightPosR");
     u_dyn_col_loc_ = gl::glGetUniformLocation(program_, "uDynLightCol");
+    u_direct_exp_loc_ = gl::glGetUniformLocation(program_, "uDirectExp");
     u_sh_light_vp_loc_ = gl::glGetUniformLocation(shadow_program_, "uLightVP");
 
     if (!load_skin_array(skin_pack_path)) return false;
@@ -1129,7 +1146,9 @@ void EntityRenderer::prepare_entities(
             }
             continue;
         }
-        if (e.invisible && (!is_player || e.equipment_id[0] <= 0)) continue;
+        const bool has_any_eq = (e.equipment_id[0] > 0 || e.equipment_id[1] > 0 ||
+                                 e.equipment_id[2] > 0 || e.equipment_id[3] > 0 || e.equipment_id[4] > 0);
+        if (e.invisible && (!is_player || !has_any_eq)) continue;
         if (shadow_staging_.size() + staging_.size() + 30u >= kMaxBoxes) continue;
 
         const float max_d2 = is_player
@@ -1239,6 +1258,7 @@ void EntityRenderer::draw_prepared(
         gl::glUniform3f(pvp_sky_hor_, lp.sky_hor.x, lp.sky_hor.y, lp.sky_hor.z);
         gl::glUniform3f(pvp_ground_col_, lp.ground_col.x, lp.ground_col.y, lp.ground_col.z);
         gl::glUniform2f(pvp_fog_params_, lp.fog_inv, lp.fog_bias);
+        if (pvp_direct_exp_ >= 0) gl::glUniform1f(pvp_direct_exp_, lp.direct_exp);
     } else {
         gl::glUseProgram(program_);
         gl::glUniformMatrix4fv(u_view_proj_loc_, 1, GL_FALSE, view_proj.m);
@@ -1268,6 +1288,7 @@ void EntityRenderer::draw_prepared(
         gl::glUniform1i(u_dyn_count_loc_, n_lights);
         gl::glUniform4fv(u_dyn_pos_r_loc_, 4, pos_r);
         gl::glUniform4fv(u_dyn_col_loc_, 4, cols);
+        if (u_direct_exp_loc_ >= 0) gl::glUniform1f(u_direct_exp_loc_, lp.direct_exp);
     }
 
     gl::glBindTextureUnit(0, skin_tex_);

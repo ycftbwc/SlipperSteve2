@@ -660,4 +660,65 @@ void BlockPalette::load_from_local_packs(const std::string& pack_dir, const std:
     rebuild_occludes();
 }
 
+const BlockMaterialInfo& material_for_block(uint16_t bid) {
+    // 0=stone, 1=wood, 2=grass, 3=sand, 4=gravel, 5=metal, 6=glass, 7=wool, 8=snow, 9=water
+    static constexpr BlockMaterialInfo kStone{0, 0.14f, 0.86f, 0.0f, 0.0f, 0.0f, false};
+    static constexpr BlockMaterialInfo kWood{1, 0.34f, 0.58f, 0.0f, 0.0f, 0.0f, false};
+    static constexpr BlockMaterialInfo kGrass{2, 0.62f, 0.24f, 0.0f, 0.0f, 0.0f, true};
+    static constexpr BlockMaterialInfo kSand{3, 0.68f, 0.20f, 0.0f, 0.0f, 0.0f, true};
+    static constexpr BlockMaterialInfo kGravel{4, 0.48f, 0.34f, 0.0f, 0.0f, 0.0f, false};
+    static constexpr BlockMaterialInfo kMetal{5, 0.08f, 0.94f, 0.0f, 0.0f, 0.0f, false};
+    static constexpr BlockMaterialInfo kGlass{6, 0.12f, 0.78f, 0.0f, 0.0f, 0.0f, false};
+    static constexpr BlockMaterialInfo kWool{7, 0.88f, 0.10f, 0.0f, 0.0f, 0.0f, true};
+    static constexpr BlockMaterialInfo kSnow{8, 0.82f, 0.12f, 0.0f, 0.0f, 0.0f, true};
+    static constexpr BlockMaterialInfo kWater{9, 0.26f, 0.64f, 0.0f, 0.0f, 0.0f, true};
+    static constexpr BlockMaterialInfo kTorch{1, 0.34f, 0.50f, 1.0f, 0.66f, 0.28f, false};
+    static constexpr BlockMaterialInfo kLava{0, 0.30f, 0.40f, 1.0f, 0.36f, 0.08f, false};
+    static constexpr BlockMaterialInfo kSeaLantern{6, 0.12f, 0.78f, 0.58f, 0.92f, 1.0f, false};
+    static constexpr BlockMaterialInfo kRedstoneLamp{6, 0.14f, 0.76f, 1.0f, 0.54f, 0.22f, false};
+    static constexpr BlockMaterialInfo kGlowstone{6, 0.18f, 0.72f, 1.0f, 0.78f, 0.42f, false};
+    static constexpr BlockMaterialInfo kPortal{6, 0.25f, 0.60f, 0.62f, 0.32f, 1.0f, false};
+    static constexpr BlockMaterialInfo kBeacon{6, 0.10f, 0.85f, 0.52f, 0.95f, 1.0f, false};
+    static constexpr BlockMaterialInfo kRedTorch{1, 0.34f, 0.50f, 1.0f, 0.18f, 0.12f, false};
+
+    switch (bid) {
+        case 8: case 9: return kWater;
+        case 10: case 11: return kLava;
+        case 50: case 51: return kTorch;
+        case 76: return kRedTorch;
+        case 89: return kGlowstone;
+        case 90: return kPortal;
+        case 124: return kRedstoneLamp;
+        case 138: return kBeacon;
+        case 169: return kSeaLantern;
+        case 2: case 18: case 31: case 32: case 37: case 38: case 39: case 40:
+        case 59: case 81: case 83: case 86: case 103: case 106: case 110: case 111:
+        case 115: case 141: case 142: case 161: case 170: case 175:
+            return kGrass;
+        case 3: case 12: case 60: case 88:
+            return kSand;
+        case 13: case 82:
+            return kGravel;
+        case 5: case 17: case 25: case 26: case 47: case 53: case 54: case 58:
+        case 63: case 64: case 65: case 68: case 72: case 84: case 85: case 96:
+        case 99: case 100: case 107: case 125: case 126: case 134: case 135:
+        case 136: case 146: case 158: case 162: case 163: case 164:
+        case 183: case 184: case 185: case 186: case 187:
+        case 188: case 189: case 190: case 191: case 192:
+        case 193: case 194: case 195: case 196: case 197:
+            return kWood;
+        case 41: case 42: case 57: case 71: case 101: case 118: case 133:
+        case 145: case 147: case 148: case 152: case 154: case 167:
+            return kMetal;
+        case 20: case 79: case 95: case 102: case 160: case 174:
+            return kGlass;
+        case 35: case 171:
+            return kWool;
+        case 78: case 80:
+            return kSnow;
+        default:
+            return kStone;
+    }
+}
+
 }  // namespace ss

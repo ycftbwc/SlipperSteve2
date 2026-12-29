@@ -79,15 +79,15 @@ inline bool translucent_face_visible(uint16_t st, uint16_t nst, const BlockPalet
 
 }  // namespace
 
-uint64_t compute_section_visibility(const PaddedSection& sec, const BlockPalette& pal) {
+uint64_t compute_section_visibility_padded(const uint16_t* blocks18, const BlockPalette& pal) {
     uint16_t op_occ[16][16]{};
     int opaque_count = 0;
     for (int y = 0; y < 16; ++y) {
         for (int z = 0; z < 16; ++z) {
-            const uint16_t* row_ptr = &sec.blocks[PaddedSection::index(1, y + 1, z + 1)];
+            const uint16_t* row_ptr = &blocks18[PaddedSection::index(1, y + 1, z + 1)];
             uint16_t bits = 0u;
             for (int x = 0; x < 16; ++x) {
-                if (pal.kind_for_state(row_ptr[x]) == BLK_KIND_OPAQUE) {
+                if (pal.occludes_for_state(row_ptr[x])) {
                     bits |= static_cast<uint16_t>(1u << x);
                 }
             }
@@ -163,6 +163,10 @@ uint64_t compute_section_visibility(const PaddedSection& sec, const BlockPalette
         }
     }
     return vis_mask;
+}
+
+uint64_t compute_section_visibility(const PaddedSection& sec, const BlockPalette& pal) {
+    return compute_section_visibility_padded(sec.blocks, pal);
 }
 
 void greedy_mesh_section_world(

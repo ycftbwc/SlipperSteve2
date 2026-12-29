@@ -56,6 +56,7 @@ struct ChunkColumn16 {
     uint16_t non_air_count[16]{};
     uint16_t dirty_mask = 0;
     uint16_t priority_dirty_mask = 0;
+    bool has_skylight = true;
 
     ChunkColumn16() { std::memset(biomes, 1, sizeof(biomes)); }
 
@@ -80,7 +81,7 @@ struct ChunkColumn16 {
     }
 
     uint8_t get_sky_light(int lx, int wy, int lz) const {
-        if (wy < 0) return 0u;
+        if (!has_skylight || wy < 0) return 0u;
         if (wy >= 256) return 15u;
         const int sy = wy >> 4;
         if (!sky_light[sy]) return 15u;
@@ -147,6 +148,40 @@ public:
     const std::unordered_map<ChunkCoord, ChunkColumn16, ChunkCoordHash>& all_chunks() const { return chunks_; }
     const ChunkColumn16* find_chunk(int32_t cx, int32_t cz) const;
 
+    // L1d-friendly padded snapshot for off-thread textured world meshing (zero ChunkWorld hash lookups).
+    struct PaddedTexturedSection {
+        uint16_t blocks[18 * 18 * 18]{};
+        uint8_t sky_light[18 * 18 * 18]{};
+        uint8_t block_light[18 * 18 * 18]{};
+        uint8_t biomes[20 * 20]{};  // lx,lz in [-2..17] for 5x5 biome blend
+        bool has_skylight = true;
+
+        static constexpr size_t index(int px, int py, int pz) {
+            return static_cast<size_t>((py * 18 + pz) * 18 + px);
+        }
+        static constexpr size_t biome_index(int bx, int bz) {
+            return static_cast<size_t>((bz + 2) * 20 + (bx + 2));
+        }
+        uint16_t block(int lx, int ly, int lz) const {
+            return blocks[index(lx + 1, ly + 1, lz + 1)];
+        }
+        uint8_t sky(int lx, int ly, int lz) const {
+            return sky_light[index(lx + 1, ly + 1, lz + 1)];
+        }
+        uint8_t blk(int lx, int ly, int lz) const {
+            return block_light[index(lx + 1, ly + 1, lz + 1)];
+        }
+        uint8_t biome(int lx, int lz) const {
+            return biomes[biome_index(std::clamp(lx, -2, 17), std::clamp(lz, -2, 17))];
+        }
+    };
+
+    struct DirtyTexturedSnapshot {
+        SectionKey key;
+        uint32_t generation = 0;
+        PaddedTexturedSection padded;
+    };
+
     // Collects up to `max_jobs` dirty sections, clears their dirty flags, and snapshots
     // L1d-sized PaddedSections ready for worker threads.
     struct DirtySnapshot {
@@ -159,6 +194,10 @@ public:
     void pop_dirty_snapshots(size_t max_jobs, std::vector<DirtySnapshot>& out) {
         pop_dirty_snapshots(max_jobs, out, 0, 4, 0);
     }
+    void pop_dirty_textured_snapshots(
+        size_t max_jobs, std::vector<DirtyTexturedSnapshot>& out,
+        int32_t cam_cx, int32_t cam_sy, int32_t cam_cz);
+    void build_padded_textured_snapshot(int32_t cx, int32_t sy, int32_t cz, PaddedTexturedSection& out) const;
 
     size_t chunk_count() const { return chunks_.size(); }
     const std::vector<SectionKey>& take_unloaded_sections() { return unloaded_sections_; }

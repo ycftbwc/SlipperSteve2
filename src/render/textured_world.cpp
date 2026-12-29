@@ -4,11 +4,14 @@
 #include "core/disk_cache.hpp"
 #include "render/gl_loader.hpp"
 #include "render/shader_cache.hpp"
+#include "world/chunk_mesher.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <sched.h>
+#include <sys/resource.h>
 
 namespace ss {
 
@@ -270,6 +273,7 @@ uniform float uTime;
 uniform float uWetness;
 uniform float uUnderwater;
 uniform float uInLava;
+uniform float uDirectExp;
 uniform int uDynLightCount;
 uniform vec4 uDynLightPosR[4];
 uniform vec4 uDynLightCol[4];
@@ -467,6 +471,7 @@ uniform vec3 uSunColor;
 uniform vec3 uSkyHorizon;
 uniform vec2 uFogParams;
 uniform float uTorchFlicker;
+uniform float uDirectExp;
 
 layout(location = 0) in vec3 vPos;
 layout(location = 1) in vec3 vUVLayer;
@@ -500,6 +505,12 @@ void main() {
         float dist = length(toEye);
         float ff = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
         lit = mix(lit, uSkyHorizon, ff * ff * (3.0 - 2.0 * ff));
+    }
+    if (uDirectExp > 0.0) {
+        vec3 x = max(lit * uDirectExp, vec3(0.0));
+        vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+        vec3 s = sqrt(m);
+        lit = mix(s, sqrt(s), 0.182);
     }
     outColor = vec4(lit, 1.0);
 }
@@ -661,6 +672,7 @@ uniform vec3 uSunColor;
 uniform vec3 uSkyHorizon;
 uniform vec2 uFogParams;
 uniform float uUnderwater;
+uniform float uDirectExp;
 
 layout(location = 0) in vec3 vPos;
 layout(location = 1) in vec3 vUVLayer;
@@ -727,6 +739,13 @@ void main() {
         float mie = m2 * m2 * m2 * 0.28;
         vec3 fogCol = mix(uSkyHorizon, uSunColor * 0.95, mie);
         lit = mix(lit, fogCol, fogFactor);
+    }
+
+    if (uDirectExp > 0.0) {
+        vec3 x = max(lit * uDirectExp, vec3(0.0));
+        vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+        vec3 s = sqrt(m);
+        lit = mix(s, sqrt(s), 0.182);
     }
 
     outColor = vec4(lit, 1.0);
@@ -843,6 +862,7 @@ uniform vec3 uSkyHorizon;
 uniform float uTime;
 uniform vec2 uWaveCS;
 uniform vec2 uFogParams;
+uniform float uDirectExp;
 
 layout(location = 0) in vec3 vPos;
 layout(location = 1) in vec3 vUVLayer;
@@ -927,6 +947,13 @@ void main() {
         lit = mix(lit, fogCol, fogFactor);
     }
 
+    if (uDirectExp > 0.0) {
+        vec3 x = max(lit * uDirectExp, vec3(0.0));
+        vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+        vec3 s = sqrt(m);
+        lit = mix(s, sqrt(s), 0.182);
+    }
+
     outColor = vec4(lit, outAlpha);
 }
 )GLSL";
@@ -962,6 +989,7 @@ uniform float uWetness;
 uniform int uDimension;
 uniform float uUnderwater;
 uniform float uInLava;
+uniform float uDirectExp;
 
 layout(location = 0) in vec3 vRayDir;
 layout(location = 0) out vec4 outColor;
@@ -1089,6 +1117,13 @@ void main() {
         col = mix(col, cloudCol, density * horizonFade * cOp);
     }
 
+    if (uDirectExp > 0.0) {
+        vec3 x = max(col * uDirectExp, vec3(0.0));
+        vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+        vec3 s = sqrt(m);
+        col = mix(s, sqrt(s), 0.182);
+    }
+
     outColor = vec4(col, 1.0);
 }
 )GLSL";
@@ -1103,6 +1138,7 @@ uniform float uTime;
 uniform float uDayFactor;
 uniform float uCloudsEnabled;
 uniform float uWetness;
+uniform float uDirectExp;
 
 layout(location = 0) in vec3 vRayDir;
 layout(location = 0) out vec4 outColor;
@@ -1134,6 +1170,12 @@ void main() {
         vec3 cloudCol = mix(shadowCol, brightCol, litTop);
         col = mix(col, cloudCol, density * smoothstep(0.02, 0.25, dir.y) * mix(0.82, 0.95, uWetness));
     }
+    if (uDirectExp > 0.0) {
+        vec3 x = max(col * uDirectExp, vec3(0.0));
+        vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+        vec3 s = sqrt(m);
+        col = mix(s, sqrt(s), 0.182);
+    }
     outColor = vec4(col, 1.0);
 }
 )GLSL";
@@ -1150,6 +1192,29 @@ void main() {
 )GLSL";
 
 const char* kResolveCommon = R"GLSL(
+// Exact AMD FSR 1.0 5-tap RCAS sharpening (adapted from Fsr.js / FsrRcasF)
+vec3 applyRcas(vec3 b, vec3 d, vec3 e, vec3 f, vec3 h, float sharpAmt) {
+    if (sharpAmt <= 0.001) return e;
+    const float FSR_RCAS_LIMIT = 0.25 - (1.0 / 16.0);
+    float bL = b.b * 0.5 + (b.r * 0.5 + b.g);
+    float dL = d.b * 0.5 + (d.r * 0.5 + d.g);
+    float eL = e.b * 0.5 + (e.r * 0.5 + e.g);
+    float fL = f.b * 0.5 + (f.r * 0.5 + f.g);
+    float hL = h.b * 0.5 + (h.r * 0.5 + h.g);
+    float nz = 0.25 * (bL + dL + fL + hL) - eL;
+    float rng = max(max(max(bL, dL), max(eL, fL)), hL) - min(min(min(bL, dL), min(eL, fL)), hL);
+    nz = clamp(abs(nz) / max(rng, 1e-4), 0.0, 1.0);
+    nz = -0.5 * nz + 1.0;
+
+    vec3 mn = min(min(b, d), min(f, h));
+    vec3 mx = max(max(b, d), max(f, h));
+    vec3 hitMin = min(mn, e) / max(4.0 * mx, vec3(1e-4));
+    vec3 hitMax = (1.0 - max(mx, e)) / max(4.0 * mn - 4.0, vec3(-1e-4));
+    vec3 lobeRGB = max(-hitMin, hitMax);
+    float lobe = max(-FSR_RCAS_LIMIT, min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0)) * sharpAmt * nz;
+    return clamp((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 0.0, 100.0);
+}
+
 vec3 toneMapMood(vec3 hdr, float exposure, int mood, vec2 uv, float hurtVig, float uw, vec2 extraVig) {
     vec3 x = max(hdr * exposure, vec3(0.0));
     vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -1186,12 +1251,14 @@ vec3 toneMapMood(vec3 hdr, float exposure, int mood, vec2 uv, float hurtVig, flo
 )GLSL";
 
 std::string build_resolve_fxaa_fast_fs() {
-    return R"GLSL(#version 460 core
+    return std::string(R"GLSL(#version 460 core
 layout(binding = 0) uniform sampler2D uHDR;
 uniform vec2 uInvRes;
 uniform float uExposure;
+uniform float uRcas;
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
+)GLSL") + kResolveCommon + R"GLSL(
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 void main() {
     vec3 hM = textureLod(uHDR, vUV, 0.0).rgb;
@@ -1207,9 +1274,9 @@ void main() {
     float lMin = min(lM, min(min(lN, lS), min(lE, lW)));
     float lMax = max(lM, max(max(lN, lS), max(lE, lW)));
     float range = lMax - lMin;
-    vec3 outHdr = hM;
+    vec3 outHdr = applyRcas(hN, hW, hM, hE, hS, uRcas);
     if (range >= max(0.04, lMax * 0.12)) {
-        outHdr = mix(hM, (hN + hS + hE + hW) * 0.25, clamp((range - 0.04) * 2.0, 0.0, 0.5));
+        outHdr = mix(outHdr, (hN + hS + hE + hW) * 0.25, clamp((range - 0.04) * 2.0, 0.0, 0.45));
     }
     vec3 x = max(outHdr * uExposure, vec3(0.0));
     vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -1228,6 +1295,7 @@ uniform int uMood;
 uniform float uVignette;
 uniform float uUnderwater;
 uniform vec2 uExtraVig;
+uniform float uRcas;
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 )GLSL") + kResolveCommon + R"GLSL(
@@ -1246,13 +1314,11 @@ void main() {
     float lMin = min(lM, min(min(lN, lS), min(lE, lW)));
     float lMax = max(lM, max(max(lN, lS), max(lE, lW)));
     float range = lMax - lMin;
-    vec3 outHdr = hM;
+    vec3 outHdr = applyRcas(hN, hW, hM, hE, hS, uRcas);
     if (range >= max(0.04, lMax * 0.12)) {
         vec3 avg = (hN + hS + hE + hW) * 0.25;
-        float blend = clamp((range - 0.04) * 2.0, 0.0, 0.5);
-        outHdr = mix(hM, avg, blend);
-    } else if (range > 0.005) {
-        outHdr = max(vec3(0.0), hM + (hM - (hN + hS + hE + hW) * 0.25) * 0.14);
+        float blend = clamp((range - 0.04) * 2.0, 0.0, 0.45);
+        outHdr = mix(outHdr, avg, blend);
     }
     outColor = vec4(toneMapMood(outHdr, uExposure, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
 }
@@ -1262,16 +1328,26 @@ void main() {
 std::string build_resolve_fast_fs() {
     return std::string(R"GLSL(#version 460 core
 layout(binding = 0) uniform sampler2D uHDR;
+uniform vec2 uInvRes;
 uniform float uExposure;
 uniform int uMood;
 uniform float uVignette;
 uniform float uUnderwater;
 uniform vec2 uExtraVig;
+uniform float uRcas;
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 )GLSL") + kResolveCommon + R"GLSL(
 void main() {
-    outColor = vec4(toneMapMood(textureLod(uHDR, vUV, 0.0).rgb, uExposure, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
+    vec3 hM = textureLod(uHDR, vUV, 0.0).rgb;
+    if (uRcas > 0.001) {
+        vec3 hN = textureLod(uHDR, vUV + vec2(0.0, uInvRes.y), 0.0).rgb;
+        vec3 hS = textureLod(uHDR, vUV - vec2(0.0, uInvRes.y), 0.0).rgb;
+        vec3 hE = textureLod(uHDR, vUV + vec2(uInvRes.x, 0.0), 0.0).rgb;
+        vec3 hW = textureLod(uHDR, vUV - vec2(uInvRes.x, 0.0), 0.0).rgb;
+        hM = applyRcas(hN, hW, hM, hE, hS, uRcas);
+    }
+    outColor = vec4(toneMapMood(hM, uExposure, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
 }
 )GLSL";
 }
@@ -1341,6 +1417,33 @@ Mat4 build_snapped_light_vp(const Vec3& center, const Vec3& sun_dir, int shadow_
     return mat4_mul(proj, view);
 }
 
+struct PaddedWorldView {
+    const ChunkWorld::PaddedTexturedSection* sec = nullptr;
+    int bx = 0, by = 0, bz = 0;
+
+    uint16_t get_block_state(int wx, int wy, int wz) const {
+        const int rx = wx - bx, ry = wy - by, rz = wz - bz;
+        if (rx < -1 || rx > 16 || ry < -1 || ry > 16 || rz < -1 || rz > 16) return 0u;
+        return sec->blocks[ChunkWorld::PaddedTexturedSection::index(rx + 1, ry + 1, rz + 1)];
+    }
+    uint8_t get_sky_light(int wx, int wy, int wz) const {
+        if (!sec->has_skylight) return 0u;
+        const int rx = std::clamp(wx - bx, -1, 16);
+        const int ry = std::clamp(wy - by, -1, 16);
+        const int rz = std::clamp(wz - bz, -1, 16);
+        return sec->sky_light[ChunkWorld::PaddedTexturedSection::index(rx + 1, ry + 1, rz + 1)];
+    }
+    uint8_t get_block_light(int wx, int wy, int wz) const {
+        const int rx = std::clamp(wx - bx, -1, 16);
+        const int ry = std::clamp(wy - by, -1, 16);
+        const int rz = std::clamp(wz - bz, -1, 16);
+        return sec->block_light[ChunkWorld::PaddedTexturedSection::index(rx + 1, ry + 1, rz + 1)];
+    }
+    uint8_t get_biome(int wx, int wz) const {
+        return sec->biome(wx - bx, wz - bz);
+    }
+};
+
 // ---- Biome tinting (configurable 1x1 / 3x3 / 5x5) ----
 void biome_rgb(uint8_t bio, bool is_water, float& r, float& g, float& b) {
     if (is_water) { r = 0.19f; g = 0.56f; b = 0.86f; return; }
@@ -1353,7 +1456,7 @@ void biome_rgb(uint8_t bio, bool is_water, float& r, float& g, float& b) {
     }
 }
 
-uint32_t sample_biome_tint(const ChunkWorld& world, int wx, int wz, bool is_water, int rad = 1) {
+uint32_t sample_biome_tint(const PaddedWorldView& world, int wx, int wz, bool is_water, int rad = 1) {
     float sr = 0, sg = 0, sb = 0;
     const int side = rad * 2 + 1;
     const float inv = 255.0f / static_cast<float>(side * side);
@@ -1386,7 +1489,7 @@ inline bool is_vertical_log_state(uint16_t st) {
     return (id == 17 || id == 162) && ((st & 12) == 0);
 }
 
-inline bool is_rounded_log_at(const ChunkWorld& world, const BlockPalette& pal,
+inline bool is_rounded_log_at(const PaddedWorldView& world, const BlockPalette& pal,
                               uint16_t st, int wx, int wy, int wz) {
     if (!is_vertical_log_state(st)) return false;
     return !pal.occludes_for_state(world.get_block_state(wx + 1, wy, wz)) &&
@@ -1403,7 +1506,7 @@ inline uint32_t hash_block(int x, int y, int z) {
     return h ^ (h >> 16u);
 }
 
-inline bool is_ao_solid(const ChunkWorld& w, const BlockPalette& pal, int wx, int wy, int wz) {
+inline bool is_ao_solid(const PaddedWorldView& w, const BlockPalette& pal, int wx, int wy, int wz) {
     return pal.occludes_for_state(w.get_block_state(wx, wy, wz));
 }
 
@@ -1413,7 +1516,7 @@ inline int vertex_ao(bool side1, bool side2, bool corner) {
 }
 
 // Exact vanilla 1.8.9 useNeighborBrightness: real servers store sky=0,blk=0 inside slabs/stairs/farmland/snow/chests!
-inline void sample_effective_light(const ChunkWorld& w, const BlockPalette& pal,
+inline void sample_effective_light(const PaddedWorldView& w, const BlockPalette& pal,
                                    int wx, int wy, int wz, int& out_sky, int& out_blk) {
     int s = w.get_sky_light(wx, wy, wz);
     int b = w.get_block_light(wx, wy, wz);
@@ -1441,7 +1544,7 @@ inline void sample_effective_light(const ChunkWorld& w, const BlockPalette& pal,
     out_blk = b;
 }
 
-inline void sample_corner_light(const ChunkWorld& w, const BlockPalette& pal,
+inline void sample_corner_light(const PaddedWorldView& w, const BlockPalette& pal,
                                 int bx, int by, int bz,
                                 int sx, int sy, int sz,
                                 int nx, int ny, int nz,
@@ -1518,28 +1621,48 @@ void emit_box_face(std::vector<TexturedQuad>& dst,
     dst.push_back(q);
 }
 
-void emit_full_box(TexturedMeshData& dst_mesh, uint8_t kind, uint16_t st,
+void emit_full_box(TexturedMeshData& dst_mesh, uint8_t fallback_kind, uint16_t st,
                    float x0, float y0, float z0, float x1, float y1, float z1,
-                   const BlockPalette& pal, uint32_t sky_blk, uint32_t ao_tint, bool uv_by_world = true) {
+                   const BlockPalette& pal, uint32_t sky_blk, uint32_t ao_tint,
+                   bool uv_by_world = true,
+                   const PaddedWorldView* cull_world = nullptr, int wx = 0, int wy = 0, int wz = 0) {
+    // Route sub-boxes by their OWN block state kind (fixes opaque parts of levers/banners/tripwire hooks going to cutout!)
+    const uint8_t sub_kind = pal.kind_for_state(st);
+    const uint8_t box_kind = (sub_kind != BLK_KIND_AIR) ? sub_kind : fallback_kind;
+    const float sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
+    const bool tall_or_neg = (sx > 1.001f || sy > 1.001f || sz > 1.001f ||
+                              (cull_world && y0 < static_cast<float>(wy) - 0.001f));
+    const bool world_uv = uv_by_world && !tall_or_neg;
     for (uint32_t f = 0; f < 6u; ++f) {
+        if (cull_world) {
+            bool touches = false;
+            int nx = wx, ny = wy, nz = wz;
+            if (f == FACE_POS_X && x1 >= static_cast<float>(wx + 1) - 0.001f) { touches = true; ++nx; }
+            else if (f == FACE_NEG_X && x0 <= static_cast<float>(wx) + 0.001f) { touches = true; --nx; }
+            else if (f == FACE_POS_Y && y1 >= static_cast<float>(wy + 1) - 0.001f) { touches = true; ++ny; }
+            else if (f == FACE_NEG_Y && y0 <= static_cast<float>(wy) + 0.001f) { touches = true; --ny; }
+            else if (f == FACE_POS_Z && z1 >= static_cast<float>(wz + 1) - 0.001f) { touches = true; ++nz; }
+            else if (f == FACE_NEG_Z && z0 <= static_cast<float>(wz) + 0.001f) { touches = true; --nz; }
+            if (touches && pal.occludes_for_state(cull_world->get_block_state(nx, ny, nz))) continue;
+        }
         const uint16_t layer = pal.layer_for_face(st, f);
         if (layer == 0xFFFFu) continue;
         const uint16_t fl = pal.flags_for_face(st, f);
         float du = 1.0f, dv = 1.0f, u0 = 0.0f, v0 = 0.0f;
-        if (uv_by_world) {
+        if (world_uv) {
             if (f == FACE_POS_X || f == FACE_NEG_X) {
-                u0 = z0 - std::floor(z0); du = (z1 - z0);
-                v0 = 1.0f - (y1 - std::floor(y0)); dv = (y1 - y0);
+                u0 = std::clamp(z0 - std::floor(z0), 0.0f, 1.0f); du = sz;
+                v0 = std::clamp(1.0f - (y1 - std::floor(y0)), 0.0f, 1.0f); dv = sy;
             } else if (f == FACE_POS_Z || f == FACE_NEG_Z) {
-                u0 = x0 - std::floor(x0); du = (x1 - x0);
-                v0 = 1.0f - (y1 - std::floor(y0)); dv = (y1 - y0);
+                u0 = std::clamp(x0 - std::floor(x0), 0.0f, 1.0f); du = sx;
+                v0 = std::clamp(1.0f - (y1 - std::floor(y0)), 0.0f, 1.0f); dv = sy;
             } else {
-                u0 = x0 - std::floor(x0); du = (x1 - x0);
-                v0 = z0 - std::floor(z0); dv = (z1 - z0);
+                u0 = std::clamp(x0 - std::floor(x0), 0.0f, 1.0f); du = sx;
+                v0 = std::clamp(z0 - std::floor(z0), 0.0f, 1.0f); dv = sz;
             }
         }
-        auto& dst = (kind == BLK_KIND_CUTOUT) ? dst_mesh.cutout
-                  : (kind == BLK_KIND_TRANSLUCENT) ? dst_mesh.translucent
+        auto& dst = (box_kind == BLK_KIND_CUTOUT) ? dst_mesh.cutout
+                  : (box_kind == BLK_KIND_TRANSLUCENT) ? dst_mesh.translucent
                   : dst_mesh.op_face[f];
         emit_box_face(dst, x0, y0, z0, x1, y1, z1, f, layer, fl, sky_blk, ao_tint, u0, v0, du, dv);
     }
@@ -1559,7 +1682,7 @@ uint32_t uniform_ao_tint(int ao, uint32_t tint_rgb) {
     return a4 | (tint_rgb << 8u);
 }
 
-void emit_octagonal_log(const ChunkWorld& world, const BlockPalette& pal,
+void emit_octagonal_log(const PaddedWorldView& world, const BlockPalette& pal,
                         uint16_t st, int wx, int wy, int wz, TexturedMeshData& out) {
     const float fx = static_cast<float>(wx);
     const float fy = static_cast<float>(wy);
@@ -1636,7 +1759,7 @@ void emit_octagonal_log(const ChunkWorld& world, const BlockPalette& pal,
     }
 }
 
-void compute_face_lighting(const ChunkWorld& world, const BlockPalette& pal,
+void compute_face_lighting(const PaddedWorldView& world, const BlockPalette& pal,
                            int wx, int wy, int wz, uint32_t face, uint32_t tint_rgb,
                            uint32_t& out_sky_blk, uint32_t& out_ao_tint, bool& out_flip) {
     static constexpr int kN[6][3] = {
@@ -1668,7 +1791,7 @@ void compute_face_lighting(const ChunkWorld& world, const BlockPalette& pal,
     out_flip = (ao[0] + ao[3] > ao[1] + ao[2]);
 }
 
-bool cube_face_visible(const ChunkWorld& world, const BlockPalette& pal,
+bool cube_face_visible(const PaddedWorldView& world, const BlockPalette& pal,
                        uint16_t self_st, uint8_t self_kind,
                        int nx, int ny, int nz) {
     const uint16_t nst = world.get_block_state(nx, ny, nz);
@@ -1889,20 +2012,23 @@ bool load_ss2pack_meta(const std::string& path, BlockPalette& pal, Ss2PackMeta& 
     return true;
 }
 
-void build_textured_section_mesh(
-    const ChunkWorld& world,
+void build_textured_section_mesh_padded(
+    const ChunkWorld::PaddedTexturedSection& sec,
     int32_t cx, int32_t sy, int32_t cz,
     const BlockPalette& pal,
     TexturedMeshData& out,
     const TexturedMeshOptions& opts) {
     out.clear();
-    const ChunkColumn16* col = world.find_chunk(cx, cz);
-    if (!col || !col->sections[sy]) return;
     const int base_x = cx << 4, base_y = sy << 4, base_z = cz << 4;
+    const PaddedWorldView world{&sec, base_x, base_y, base_z};
     const int bio_rad = std::clamp(opts.biome_blend, 0, 2);
 
-    auto pick_face_dst = [&](uint8_t kind, uint32_t face) -> std::vector<TexturedQuad>& {
-        if (kind == BLK_KIND_CUTOUT) return out.cutout;
+    auto pick_face_dst = [&](uint8_t kind, uint32_t face, uint16_t st) -> std::vector<TexturedQuad>& {
+        if (kind == BLK_KIND_CUTOUT) {
+            const int bid = st >> 4;
+            if (bid == 18 || bid == 161 || bid == 52) return out.cutout_culled;
+            return out.cutout;
+        }
         if (kind == BLK_KIND_TRANSLUCENT) return out.translucent;
         return out.op_face[face];
     };
@@ -1912,10 +2038,11 @@ void build_textured_section_mesh(
         uint16_t flags = 0;
         uint32_t sky_blk = 0;
         uint32_t ao_tint = 0;
+        uint16_t bid = 0;
         bool ao_flip = false;
         bool operator==(const MaskKey& o) const {
             return layer == o.layer && flags == o.flags && sky_blk == o.sky_blk &&
-                   ao_tint == o.ao_tint && ao_flip == o.ao_flip;
+                   ao_tint == o.ao_tint && ao_flip == o.ao_flip && bid == o.bid;
         }
     };
     static constexpr int kN[6][3] = {
@@ -1935,7 +2062,7 @@ void build_textured_section_mesh(
                     if (face == FACE_POS_X || face == FACE_NEG_X)      { lx = s; ly = v; lz = u; }
                     else if (face == FACE_POS_Y || face == FACE_NEG_Y) { lx = u; ly = s; lz = v; }
                     else                                               { lx = u; ly = v; lz = s; }
-                    const uint16_t st = col->get_state(lx, base_y + ly, lz);
+                    const uint16_t st = sec.block(lx, ly, lz);
                     if (st == 0u || pal.shape_for_state(st) != SHAPE_CUBE) continue;
                     const uint8_t kind = pal.kind_for_state(st);
                     if (kind == BLK_KIND_AIR) continue;
@@ -1943,7 +2070,6 @@ void build_textured_section_mesh(
                     if (is_rounded_log_at(world, pal, st, wx, wy, wz)) continue;
                     uint16_t layer = pal.layer_for_face(st, face);
                     if (layer == 0xFFFFu) continue;
-                    if (face == FACE_NEG_Y && wy <= 48 && world.get_block_state(wx, wy - 1, wz) == 0u) continue;
                     if (!cube_face_visible(world, pal, st, kind, wx + nx, wy + ny, wz + nz)) continue;
 
                     uint16_t fl = pal.flags_for_face(st, face);
@@ -1967,6 +2093,7 @@ void build_textured_section_mesh(
                     MaskKey mk{};
                     mk.layer = layer;
                     mk.flags = fl;
+                    mk.bid = (kind == BLK_KIND_CUTOUT) ? static_cast<uint16_t>(bid) : 0u;
                     compute_face_lighting(world, pal, wx, wy, wz, face, tint, mk.sky_blk, mk.ao_tint, mk.ao_flip);
                     const int idx = v * 16 + u;
                     mask[idx] = mk;
@@ -2015,7 +2142,7 @@ void build_textured_section_mesh(
                         u0 = 0.08f; v0 = 0.08f; du = static_cast<float>(w) - 0.16f; dv = static_cast<float>(h) - 0.16f;
                     }
                     emit_box_face(
-                        pick_face_dst(kind, face),
+                        pick_face_dst(kind, face, static_cast<uint16_t>(key.bid << 4)),
                         static_cast<float>(base_x + lx0) - eps, static_cast<float>(base_y + ly0) - eps, static_cast<float>(base_z + lz0) - eps,
                         static_cast<float>(base_x + lx1) + eps, static_cast<float>(base_y + ly1) + eps, static_cast<float>(base_z + lz1) + eps,
                         face, key.layer, key.flags, key.sky_blk, key.ao_tint,
@@ -2040,12 +2167,12 @@ void build_textured_section_mesh(
             const int wz = base_z + lz;
             for (int lx = 0; lx < 16; ++lx) {
                 const int wx = base_x + lx;
-                const uint16_t st = col->get_state(lx, wy, lz);
+                const uint16_t st = sec.block(lx, ly, lz);
                 if (st == 0u) continue;
                 const int bid = st >> 4;
                 if (is_rounded_log_at(world, pal, st, wx, wy, wz)) {
                     emit_octagonal_log(world, pal, st, wx, wy, wz, out);
-                } else if (bid == 18 || bid == 161) {
+                } else if (opts.emit_extra_flora && (bid == 18 || bid == 161)) {
                     bool exposed = false;
                     for (int d = 0; d < 6; ++d) {
                         const uint16_t nst = world.get_block_state(wx + kN[d][0], wy + kN[d][1], wz + kN[d][2]);
@@ -2059,14 +2186,14 @@ void build_textured_section_mesh(
                             const uint32_t h = hash_block(wx, wy, wz);
                             const float ang = static_cast<float>(h & 0xFFu) * (6.2831853f / 256.0f);
                             const float ca = std::cos(ang) * 0.72f, sa = std::sin(ang) * 0.72f;
-                            const float cx = static_cast<float>(wx) + 0.5f + ((static_cast<float>((h >> 8u) & 0xFu) / 15.0f) - 0.5f) * 0.14f;
-                            const float cy = static_cast<float>(wy) + 0.5f + ((static_cast<float>((h >> 12u) & 0xFu) / 15.0f) - 0.5f) * 0.12f;
-                            const float cz = static_cast<float>(wz) + 0.5f + ((static_cast<float>((h >> 16u) & 0xFu) / 15.0f) - 0.5f) * 0.14f;
+                            const float cxf = static_cast<float>(wx) + 0.5f + ((static_cast<float>((h >> 8u) & 0xFu) / 15.0f) - 0.5f) * 0.14f;
+                            const float cyf = static_cast<float>(wy) + 0.5f + ((static_cast<float>((h >> 12u) & 0xFu) / 15.0f) - 0.5f) * 0.12f;
+                            const float czf = static_cast<float>(wz) + 0.5f + ((static_cast<float>((h >> 16u) & 0xFu) / 15.0f) - 0.5f) * 0.14f;
                             const float half_h = 0.72f;
                             const uint32_t lt = uniform_light_pack(world.get_sky_light(wx, wy, wz), world.get_block_light(wx, wy, wz));
                             const uint32_t at = uniform_ao_tint(3, sample_biome_tint(world, wx, wz, false, bio_rad));
                             TexturedQuad qc{};
-                            qc.p0[0] = cx - ca; qc.p0[1] = cy + half_h; qc.p0[2] = cz - sa;
+                            qc.p0[0] = cxf - ca; qc.p0[1] = cyf + half_h; qc.p0[2] = czf - sa;
                             qc.du[0] = ca * 2.0f; qc.du[1] = 0.0f; qc.du[2] = sa * 2.0f;
                             qc.dv[0] = 0.0f; qc.dv[1] = -half_h * 2.0f; qc.dv[2] = 0.0f;
                             qc.layer_flags = pack_layer_flags(lyr, lfl, FACE_POS_Z, false, true, false);
@@ -2075,25 +2202,25 @@ void build_textured_section_mesh(
                             out.flora.push_back(qc);
                         }
                     }
-                } else if (bid == 2 && short_grass_layer != 0xFFFFu && world.get_block_state(wx, wy + 1, wz) == 0u) {
+                } else if (opts.emit_extra_flora && bid == 2 && short_grass_layer != 0xFFFFu && world.get_block_state(wx, wy + 1, wz) == 0u) {
                     const uint32_t h = hash_block(wx, wy, wz);
                     const bool is_edge =
                         (world.get_block_state(wx + 1, wy, wz) == 0u) ||
                         (world.get_block_state(wx - 1, wy, wz) == 0u) ||
                         (world.get_block_state(wx, wy, wz + 1) == 0u) ||
                         (world.get_block_state(wx, wy, wz - 1) == 0u);
-                    if ((is_edge && (h & 1u) == 0u) || (h % 7u) == 0u) {
+                    if ((is_edge && (h & 3u) == 0u) || (h % 11u) == 0u) {
                         const float fx = static_cast<float>(wx), fy = static_cast<float>(wy + 1), fz = static_cast<float>(wz);
                         const float ang = static_cast<float>(h & 0xFFu) * (6.2831853f / 256.0f);
                         const float ca = std::cos(ang) * 0.36f, sa = std::sin(ang) * 0.36f;
-                        const float cx = fx + 0.5f + ((static_cast<float>((h >> 8u) & 0xFu) / 15.0f) - 0.5f) * 0.20f;
-                        const float cz = fz + 0.5f + ((static_cast<float>((h >> 12u) & 0xFu) / 15.0f) - 0.5f) * 0.20f;
+                        const float cxf = fx + 0.5f + ((static_cast<float>((h >> 8u) & 0xFu) / 15.0f) - 0.5f) * 0.20f;
+                        const float czf = fz + 0.5f + ((static_cast<float>((h >> 12u) & 0xFu) / 15.0f) - 0.5f) * 0.20f;
                         const float th = 0.34f + static_cast<float>((h >> 16u) & 0xFu) * 0.008f;
                         const uint32_t lf = pack_layer_flags(short_grass_layer, short_grass_flags, FACE_POS_Z, false, true, false);
                         const uint32_t lt = uniform_light_pack(world.get_sky_light(wx, wy + 1, wz), world.get_block_light(wx, wy + 1, wz));
                         const uint32_t at = uniform_ao_tint(3, sample_biome_tint(world, wx, wz, false, bio_rad));
                         TexturedQuad q1{};
-                        q1.p0[0] = cx - ca; q1.p0[1] = fy + th; q1.p0[2] = cz - sa;
+                        q1.p0[0] = cxf - ca; q1.p0[1] = fy + th; q1.p0[2] = czf - sa;
                         q1.du[0] = ca * 2.0f; q1.du[1] = 0.0f; q1.du[2] = sa * 2.0f;
                         q1.dv[0] = 0.0f; q1.dv[1] = -th; q1.dv[2] = 0.0f;
                         q1.layer_flags = lf; q1.sky_blk = lt; q1.ao_tint = at;
@@ -2112,7 +2239,7 @@ void build_textured_section_mesh(
             const int wz = base_z + lz;
             for (int lx = 0; lx < 16; ++lx) {
                 const int wx = base_x + lx;
-                const uint16_t st = col->get_state(lx, wy, lz);
+                const uint16_t st = sec.block(lx, ly, lz);
                 if (st == 0u) continue;
                 const uint8_t shape = pal.shape_for_state(st);
                 if (shape == SHAPE_CUBE) continue;
@@ -2180,7 +2307,7 @@ void build_textured_section_mesh(
                             const int nx = wx + kN[f][0], ny = wy + kN[f][1], nz = wz + kN[f][2];
                             const uint16_t nst = world.get_block_state(nx, ny, nz);
                             if ((nst >> 4) == 8 || (nst >> 4) == 9) continue;
-                            if (f == FACE_NEG_Y && nst != 0u) continue;
+                            if (f == FACE_NEG_Y && pal.occludes_for_state(nst)) continue;
                             if (f != FACE_POS_Y && pal.occludes_for_state(nst)) continue;
                             const uint32_t wlp = uniform_light_pack(world.get_sky_light(nx, ny, nz), world.get_block_light(nx, ny, nz));
                             if (f == FACE_POS_Y) {
@@ -2188,11 +2315,11 @@ void build_textured_section_mesh(
                                 const float d01 = water_corner_depth(wx, wz + 1);
                                 const float d10 = water_corner_depth(wx + 1, wz);
                                 const float d11 = water_corner_depth(wx + 1, wz + 1);
-                                emit_box_face(pick_face_dst(kind, f), fx, fy, fz, fx + 1.0f, top_y, fz + 1.0f,
+                                emit_box_face(pick_face_dst(kind, f, st), fx, fy, fz, fx + 1.0f, top_y, fz + 1.0f,
                                               f, pal.layer_for_face(st, f), pal.flags_for_face(st, f),
                                               wlp, at, d00, d01, d10, d11, false, air_above);
                             } else {
-                                emit_box_face(pick_face_dst(kind, f), fx, fy, fz, fx + 1.0f, top_y, fz + 1.0f,
+                                emit_box_face(pick_face_dst(kind, f, st), fx, fy, fz, fx + 1.0f, top_y, fz + 1.0f,
                                               f, pal.layer_for_face(st, f), pal.flags_for_face(st, f),
                                               lp, at, 0.0f, 0.0f, 1.0f, 1.0f, false, false);
                             }
@@ -2253,10 +2380,10 @@ void build_textured_section_mesh(
                         break;
                     }
                     case SHAPE_SLAB_BOTTOM:
-                        emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 0.5f, fz + 1.0f, pal, lp, at);
+                        emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 0.5f, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz);
                         break;
                     case SHAPE_SLAB_TOP:
-                        emit_full_box(out, kind, st, fx, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at);
+                        emit_full_box(out, kind, st, fx, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz);
                         break;
                     case SHAPE_STAIR: {
                         const bool upside_down = (meta & 4) != 0;
@@ -2265,7 +2392,7 @@ void build_textured_section_mesh(
                         const float by1 = upside_down ? (fy + 1.0f) : (fy + 0.5f);
                         const float uy0 = upside_down ? fy : (fy + 0.5f);
                         const float uy1 = upside_down ? (fy + 0.5f) : (fy + 1.0f);
-                        emit_full_box(out, kind, st, fx, by0, fz, fx + 1.0f, by1, fz + 1.0f, pal, lp, at);
+                        emit_full_box(out, kind, st, fx, by0, fz, fx + 1.0f, by1, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz);
 
                         // Quadrant mask: bit0=NW(-X,-Z), bit1=NE(+X,-Z), bit2=SW(-X,+Z), bit3=SE(+X,+Z)
                         auto dir_mask = [](int d) -> uint8_t {
@@ -2291,15 +2418,15 @@ void build_textured_section_mesh(
                             qmask = static_cast<uint8_t>(qmask | dir_mask(front_st & 3));
                         }
 
-                        if (qmask == 0xAu)      emit_full_box(out, kind, st, fx + 0.5f, uy0, fz, fx + 1.0f, uy1, fz + 1.0f, pal, lp, at);
-                        else if (qmask == 0x5u) emit_full_box(out, kind, st, fx, uy0, fz, fx + 0.5f, uy1, fz + 1.0f, pal, lp, at);
-                        else if (qmask == 0xCu) emit_full_box(out, kind, st, fx, uy0, fz + 0.5f, fx + 1.0f, uy1, fz + 1.0f, pal, lp, at);
-                        else if (qmask == 0x3u) emit_full_box(out, kind, st, fx, uy0, fz, fx + 1.0f, uy1, fz + 0.5f, pal, lp, at);
+                        if (qmask == 0xAu)      emit_full_box(out, kind, st, fx + 0.5f, uy0, fz, fx + 1.0f, uy1, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz);
+                        else if (qmask == 0x5u) emit_full_box(out, kind, st, fx, uy0, fz, fx + 0.5f, uy1, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz);
+                        else if (qmask == 0xCu) emit_full_box(out, kind, st, fx, uy0, fz + 0.5f, fx + 1.0f, uy1, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz);
+                        else if (qmask == 0x3u) emit_full_box(out, kind, st, fx, uy0, fz, fx + 1.0f, uy1, fz + 0.5f, pal, lp, at, true, &world, wx, wy, wz);
                         else {
-                            if (qmask & 1u) emit_full_box(out, kind, st, fx, uy0, fz, fx + 0.5f, uy1, fz + 0.5f, pal, lp, at);
-                            if (qmask & 2u) emit_full_box(out, kind, st, fx + 0.5f, uy0, fz, fx + 1.0f, uy1, fz + 0.5f, pal, lp, at);
-                            if (qmask & 4u) emit_full_box(out, kind, st, fx, uy0, fz + 0.5f, fx + 0.5f, uy1, fz + 1.0f, pal, lp, at);
-                            if (qmask & 8u) emit_full_box(out, kind, st, fx + 0.5f, uy0, fz + 0.5f, fx + 1.0f, uy1, fz + 1.0f, pal, lp, at);
+                            if (qmask & 1u) emit_full_box(out, kind, st, fx, uy0, fz, fx + 0.5f, uy1, fz + 0.5f, pal, lp, at, true, &world, wx, wy, wz);
+                            if (qmask & 2u) emit_full_box(out, kind, st, fx + 0.5f, uy0, fz, fx + 1.0f, uy1, fz + 0.5f, pal, lp, at, true, &world, wx, wy, wz);
+                            if (qmask & 4u) emit_full_box(out, kind, st, fx, uy0, fz + 0.5f, fx + 0.5f, uy1, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz);
+                            if (qmask & 8u) emit_full_box(out, kind, st, fx + 0.5f, uy0, fz + 0.5f, fx + 1.0f, uy1, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz);
                         }
                         break;
                     }
@@ -2317,41 +2444,41 @@ void build_textured_section_mesh(
                         break;
                     }
                     case SHAPE_FENCE: {
-                        emit_full_box(out, kind, st, fx + 0.375f, fy, fz + 0.375f, fx + 0.625f, fy + 1.0f, fz + 0.625f, pal, lp, at);
+                        emit_full_box(out, kind, st, fx + 0.375f, fy, fz + 0.375f, fx + 0.625f, fy + 1.0f, fz + 0.625f, pal, lp, at, true, &world, wx, wy, wz);
                         auto conn = [&](int dx, int dz) -> bool {
                             const uint16_t nst = world.get_block_state(wx + dx, wy, wz + dz);
                             const uint8_t ns = pal.shape_for_state(nst);
                             return ns == SHAPE_FENCE || ns == SHAPE_FENCE_GATE || pal.occludes_for_state(nst);
                         };
                         if (conn(1, 0)) {
-                            emit_full_box(out, kind, st, fx + 0.625f, fy + 0.75f, fz + 0.4375f, fx + 1.0f, fy + 0.9375f, fz + 0.5625f, pal, lp, at);
-                            emit_full_box(out, kind, st, fx + 0.625f, fy + 0.375f, fz + 0.4375f, fx + 1.0f, fy + 0.5625f, fz + 0.5625f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx + 0.625f, fy + 0.75f, fz + 0.4375f, fx + 1.0f, fy + 0.9375f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz);
+                            emit_full_box(out, kind, st, fx + 0.625f, fy + 0.375f, fz + 0.4375f, fx + 1.0f, fy + 0.5625f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz);
                         }
                         if (conn(-1, 0)) {
-                            emit_full_box(out, kind, st, fx, fy + 0.75f, fz + 0.4375f, fx + 0.375f, fy + 0.9375f, fz + 0.5625f, pal, lp, at);
-                            emit_full_box(out, kind, st, fx, fy + 0.375f, fz + 0.4375f, fx + 0.375f, fy + 0.5625f, fz + 0.5625f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx, fy + 0.75f, fz + 0.4375f, fx + 0.375f, fy + 0.9375f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz);
+                            emit_full_box(out, kind, st, fx, fy + 0.375f, fz + 0.4375f, fx + 0.375f, fy + 0.5625f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz);
                         }
                         if (conn(0, 1)) {
-                            emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.75f, fz + 0.625f, fx + 0.5625f, fy + 0.9375f, fz + 1.0f, pal, lp, at);
-                            emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.375f, fz + 0.625f, fx + 0.5625f, fy + 0.5625f, fz + 1.0f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.75f, fz + 0.625f, fx + 0.5625f, fy + 0.9375f, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz);
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.375f, fz + 0.625f, fx + 0.5625f, fy + 0.5625f, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz);
                         }
                         if (conn(0, -1)) {
-                            emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.75f, fz, fx + 0.5625f, fy + 0.9375f, fz + 0.375f, pal, lp, at);
-                            emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.375f, fz, fx + 0.5625f, fy + 0.5625f, fz + 0.375f, pal, lp, at);
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.75f, fz, fx + 0.5625f, fy + 0.9375f, fz + 0.375f, pal, lp, at, true, &world, wx, wy, wz);
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.375f, fz, fx + 0.5625f, fy + 0.5625f, fz + 0.375f, pal, lp, at, true, &world, wx, wy, wz);
                         }
                         break;
                     }
                     case SHAPE_WALL: {
-                        emit_full_box(out, kind, st, fx + 0.25f, fy, fz + 0.25f, fx + 0.75f, fy + 1.0f, fz + 0.75f, pal, lp, at);
+                        emit_full_box(out, kind, st, fx + 0.25f, fy, fz + 0.25f, fx + 0.75f, fy + 1.0f, fz + 0.75f, pal, lp, at, true, &world, wx, wy, wz);
                         auto wconn = [&](int dx, int dz) -> bool {
                             const uint16_t nst = world.get_block_state(wx + dx, wy, wz + dz);
                             const uint8_t ns = pal.shape_for_state(nst);
                             return ns == SHAPE_WALL || ns == SHAPE_FENCE_GATE || pal.occludes_for_state(nst);
                         };
-                        if (wconn(1, 0))  emit_full_box(out, kind, st, fx + 0.75f, fy, fz + 0.3125f, fx + 1.0f, fy + 0.8125f, fz + 0.6875f, pal, lp, at);
-                        if (wconn(-1, 0)) emit_full_box(out, kind, st, fx, fy, fz + 0.3125f, fx + 0.25f, fy + 0.8125f, fz + 0.6875f, pal, lp, at);
-                        if (wconn(0, 1))  emit_full_box(out, kind, st, fx + 0.3125f, fy, fz + 0.75f, fx + 0.6875f, fy + 0.8125f, fz + 1.0f, pal, lp, at);
-                        if (wconn(0, -1)) emit_full_box(out, kind, st, fx + 0.3125f, fy, fz, fx + 0.6875f, fy + 0.8125f, fz + 0.25f, pal, lp, at);
+                        if (wconn(1, 0))  emit_full_box(out, kind, st, fx + 0.75f, fy, fz + 0.3125f, fx + 1.0f, fy + 0.8125f, fz + 0.6875f, pal, lp, at, true, &world, wx, wy, wz);
+                        if (wconn(-1, 0)) emit_full_box(out, kind, st, fx, fy, fz + 0.3125f, fx + 0.25f, fy + 0.8125f, fz + 0.6875f, pal, lp, at, true, &world, wx, wy, wz);
+                        if (wconn(0, 1))  emit_full_box(out, kind, st, fx + 0.3125f, fy, fz + 0.75f, fx + 0.6875f, fy + 0.8125f, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz);
+                        if (wconn(0, -1)) emit_full_box(out, kind, st, fx + 0.3125f, fy, fz, fx + 0.6875f, fy + 0.8125f, fz + 0.25f, pal, lp, at, true, &world, wx, wy, wz);
                         break;
                     }
                     case SHAPE_FENCE_GATE: {
@@ -2838,13 +2965,114 @@ void build_textured_section_mesh(
                         break;
                     }
                     case SHAPE_LILY:
-                        emit_box_face(pick_face_dst(kind, FACE_POS_Y), fx, fy, fz, fx + 1.0f, fy + 0.02f, fz + 1.0f,
+                        emit_box_face(pick_face_dst(kind, FACE_POS_Y, st), fx, fy, fz, fx + 1.0f, fy + 0.02f, fz + 1.0f,
                                       FACE_POS_Y, base_layer, fl, lp, at, 0, 0, 1, 1);
                         break;
                     default:
                         break;
                 }
             }
+        }
+    }
+    out.vis_mask = compute_section_visibility_padded(sec.blocks, pal);
+}
+
+void build_textured_section_mesh(
+    const ChunkWorld& world,
+    int32_t cx, int32_t sy, int32_t cz,
+    const BlockPalette& pal,
+    TexturedMeshData& out,
+    const TexturedMeshOptions& opts) {
+    out.clear();
+    const ChunkColumn16* col = world.find_chunk(cx, cz);
+    if (!col || !col->sections[sy]) return;
+    ChunkWorld::PaddedTexturedSection snap;
+    world.build_padded_textured_snapshot(cx, sy, cz, snap);
+    build_textured_section_mesh_padded(snap, cx, sy, cz, pal, out, opts);
+}
+
+TexturedMesherPool::~TexturedMesherPool() { stop(); }
+
+void TexturedMesherPool::start(const BlockPalette* palette, size_t num_threads) {
+    stop();
+    palette_ = palette;
+    stop_flag_.store(false, std::memory_order_release);
+    workers_.reserve(num_threads);
+    for (size_t i = 0; i < num_threads; ++i) {
+        workers_.emplace_back(&TexturedMesherPool::worker_loop, this);
+    }
+}
+
+void TexturedMesherPool::stop() {
+    stop_flag_.store(true, std::memory_order_release);
+    job_cv_.notify_all();
+    for (auto& th : workers_) {
+        if (th.joinable()) th.join();
+    }
+    workers_.clear();
+    clear_queues();
+}
+
+void TexturedMesherPool::clear_queues() {
+    {
+        std::lock_guard<std::mutex> lk(job_mu_);
+        job_queue_.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(done_mu_);
+        done_queue_.clear();
+    }
+}
+
+void TexturedMesherPool::enqueue(ChunkWorld::DirtyTexturedSnapshot&& snap, const TexturedMeshOptions& opts) {
+    {
+        std::lock_guard<std::mutex> lk(job_mu_);
+        job_queue_.push_back({std::move(snap), opts});
+    }
+    job_cv_.notify_one();
+}
+
+void TexturedMesherPool::drain_completed(size_t max_count, std::vector<CompletedTexturedMesh>& out) {
+    out.clear();
+    std::lock_guard<std::mutex> lk(done_mu_);
+    while (!done_queue_.empty() && out.size() < max_count) {
+        out.push_back(std::move(done_queue_.front()));
+        done_queue_.pop_front();
+    }
+}
+
+size_t TexturedMesherPool::pending_jobs() const {
+    std::lock_guard<std::mutex> lk(job_mu_);
+    return job_queue_.size();
+}
+
+void TexturedMesherPool::worker_loop() {
+    setpriority(PRIO_PROCESS, 0, 10);
+#ifdef SCHED_BATCH
+    {
+        struct sched_param sp{};
+        sched_setscheduler(0, SCHED_BATCH, &sp);
+    }
+#endif
+    while (true) {
+        Job job;
+        {
+            std::unique_lock<std::mutex> lk(job_mu_);
+            job_cv_.wait(lk, [&]() {
+                return stop_flag_.load(std::memory_order_acquire) || !job_queue_.empty();
+            });
+            if (stop_flag_.load(std::memory_order_acquire)) break;
+            job = std::move(job_queue_.front());
+            job_queue_.pop_front();
+        }
+        CompletedTexturedMesh done;
+        done.key = job.snap.key;
+        done.generation = job.snap.generation;
+        build_textured_section_mesh_padded(job.snap.padded, job.snap.key.cx, job.snap.key.sy, job.snap.key.cz,
+                                           *palette_, done.data, job.opts);
+        {
+            std::lock_guard<std::mutex> lk(done_mu_);
+            done_queue_.push_back(std::move(done));
         }
     }
 }
@@ -2881,6 +3109,7 @@ bool TexturedWorldRenderer::create_shaders() {
         u.season_tint = gl::glGetUniformLocation(prog, "uSeasonTint");
         u.pbr_strength = gl::glGetUniformLocation(prog, "uPbrStrength");
         u.mood_id = gl::glGetUniformLocation(prog, "uMoodId");
+        u.direct_exp = gl::glGetUniformLocation(prog, "uDirectExp");
     };
 
     const std::string op_lean = build_world_opaque_fs(false);
@@ -2894,15 +3123,15 @@ bool TexturedWorldRenderer::create_shaders() {
     load_wu(op_fx_prog_, op_fx_u_);
 
     const std::string op_pvp = build_world_opaque_pvp_fs();
-    op_pvp_prog_ = gl::build_or_load_cached_program("tworld_op_pvp_v1", kWorldOpaqueVS, op_pvp.c_str());
+    op_pvp_prog_ = gl::build_or_load_cached_program("tworld_op_pvp_v2", kWorldOpaqueVS, op_pvp.c_str());
     if (!op_pvp_prog_) return false;
     load_wu(op_pvp_prog_, op_pvp_u_);
 
-    cu_prog_ = gl::build_or_load_cached_program("tworld_cu_v8", kWorldCutoutVS, kWorldCutoutFS);
+    cu_prog_ = gl::build_or_load_cached_program("tworld_cu_v9", kWorldCutoutVS, kWorldCutoutFS);
     if (!cu_prog_) return false;
     load_wu(cu_prog_, cu_u_);
 
-    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v10", kWorldTranslucentVS, kWorldTranslucentFS);
+    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v11", kWorldTranslucentVS, kWorldTranslucentFS);
     if (!tr_prog_) return false;
     load_wu(tr_prog_, tr_u_);
     tr_u_wave_cs_ = gl::glGetUniformLocation(tr_prog_, "uWaveCS");
@@ -2916,7 +3145,7 @@ bool TexturedWorldRenderer::create_shaders() {
     sh_cu_vp_ = gl::glGetUniformLocation(shadow_cu_prog_, "uLightVP");
     sh_cu_time_ = gl::glGetUniformLocation(shadow_cu_prog_, "uTime");
 
-    sky_prog_ = gl::build_or_load_cached_program("tworld_sky_v9", kSkyVS, kSkyFS);
+    sky_prog_ = gl::build_or_load_cached_program("tworld_sky_v10", kSkyVS, kSkyFS);
     if (!sky_prog_) return false;
     s_u_inv_vp_ = gl::glGetUniformLocation(sky_prog_, "uInvVP");
     s_u_eye_ = gl::glGetUniformLocation(sky_prog_, "uEyePos");
@@ -2932,8 +3161,9 @@ bool TexturedWorldRenderer::create_shaders() {
     s_u_dim_ = gl::glGetUniformLocation(sky_prog_, "uDimension");
     s_u_underwater_ = gl::glGetUniformLocation(sky_prog_, "uUnderwater");
     s_u_in_lava_ = gl::glGetUniformLocation(sky_prog_, "uInLava");
+    s_u_direct_exp_ = gl::glGetUniformLocation(sky_prog_, "uDirectExp");
 
-    sky_day_prog_ = gl::build_or_load_cached_program("tworld_sky_day_v1", kSkyVS, kSkyDayFS);
+    sky_day_prog_ = gl::build_or_load_cached_program("tworld_sky_day_v2", kSkyVS, kSkyDayFS);
     if (!sky_day_prog_) return false;
     s_d_inv_vp_ = gl::glGetUniformLocation(sky_day_prog_, "uInvVP");
     s_d_eye_ = gl::glGetUniformLocation(sky_day_prog_, "uEyePos");
@@ -2944,15 +3174,17 @@ bool TexturedWorldRenderer::create_shaders() {
     s_d_day_ = gl::glGetUniformLocation(sky_day_prog_, "uDayFactor");
     s_d_clouds_ = gl::glGetUniformLocation(sky_day_prog_, "uCloudsEnabled");
     s_d_wetness_ = gl::glGetUniformLocation(sky_day_prog_, "uWetness");
+    s_d_direct_exp_ = gl::glGetUniformLocation(sky_day_prog_, "uDirectExp");
 
     const std::string res_fxaa_fast = build_resolve_fxaa_fast_fs();
-    resolve_fxaa_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_v6", kResolveVS, res_fxaa_fast.c_str());
+    resolve_fxaa_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_v7", kResolveVS, res_fxaa_fast.c_str());
     if (!resolve_fxaa_prog_) return false;
     r_fxaa_inv_res_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uInvRes");
     r_fxaa_exposure_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uExposure");
+    r_fxaa_rcas_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uRcas");
 
     const std::string res_fxaa_mood = build_resolve_fxaa_fs();
-    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v5", kResolveVS, res_fxaa_mood.c_str());
+    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v6", kResolveVS, res_fxaa_mood.c_str());
     if (!resolve_fxaa_mood_prog_) return false;
     r_fxaa_m_inv_res_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uInvRes");
     r_fxaa_m_exposure_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uExposure");
@@ -2960,14 +3192,18 @@ bool TexturedWorldRenderer::create_shaders() {
     r_fxaa_m_vig_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uVignette");
     r_fxaa_m_uw_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uUnderwater");
     r_fxaa_m_extra_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uExtraVig");
+    r_fxaa_m_rcas_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uRcas");
 
     const std::string res_fast = build_resolve_fast_fs();
-    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v4", kResolveVS, res_fast.c_str());
+    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v5", kResolveVS, res_fast.c_str());
     if (!resolve_fast_prog_) return false;
+    r_fast_inv_res_ = gl::glGetUniformLocation(resolve_fast_prog_, "uInvRes");
     r_fast_exposure_ = gl::glGetUniformLocation(resolve_fast_prog_, "uExposure");
     r_fast_mood_ = gl::glGetUniformLocation(resolve_fast_prog_, "uMood");
     r_fast_vig_ = gl::glGetUniformLocation(resolve_fast_prog_, "uVignette");
     r_fast_uw_ = gl::glGetUniformLocation(resolve_fast_prog_, "uUnderwater");
+    r_fast_extra_ = gl::glGetUniformLocation(resolve_fast_prog_, "uExtraVig");
+    r_fast_rcas_ = gl::glGetUniformLocation(resolve_fast_prog_, "uRcas");
     r_fast_extra_ = gl::glGetUniformLocation(resolve_fast_prog_, "uExtraVig");
     return true;
 }
@@ -3342,10 +3578,18 @@ bool TexturedWorldRenderer::init_common(uint32_t win_w, uint32_t win_h, const st
             gl::glNamedBufferStorage(vbo, static_cast<GLsizeiptr>(cap) * sizeof(TexturedQuad), nullptr, GL_DYNAMIC_STORAGE_BIT);
         };
         mk_dyn(op_vbo_, op_cap_, op_pool_.capacity());
+        mk_dyn(cuc_vbo_, cuc_cap_, cuc_pool_.capacity());
         mk_dyn(cu_vbo_, cu_cap_, cu_pool_.capacity());
         mk_dyn(fl_vbo_, fl_cap_, fl_pool_.capacity());
         mk_dyn(tr_vbo_, tr_cap_, tr_pool_.capacity());
     }
+
+    // Persistent coherent-mapped MDI command buffer (3 frame slots * kMaxMdiCmds commands)
+    const GLsizeiptr mdi_bytes = static_cast<GLsizeiptr>(kMdiSlots * kMaxMdiCmds) * static_cast<GLsizeiptr>(sizeof(DrawArraysIndirectCommand));
+    gl::glCreateBuffers(1, &mdi_vbo_);
+    const GLbitfield mdi_flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
+    gl::glNamedBufferStorage(mdi_vbo_, mdi_bytes, nullptr, mdi_flags);
+    mdi_ptr_ = static_cast<DrawArraysIndirectCommand*>(gl::glMapNamedBufferRange(mdi_vbo_, 0, mdi_bytes, mdi_flags));
 
     gl::glGenQueries(1, &gpu_query_);
     gl::glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
@@ -3370,21 +3614,94 @@ void TexturedWorldRenderer::resize(uint32_t win_w, uint32_t win_h) {
     create_hdr_fbo();
 }
 
+void TexturedWorldRenderer::wait_slot(uint32_t slot) {
+    slot %= kMdiSlots;
+    mdi_slot_ = slot;
+    mdi_cursor_ = slot * kMaxMdiCmds;
+    if (fences_[slot]) {
+        gl::glClientWaitSync(static_cast<GLsync>(fences_[slot]), GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000ULL);
+        gl::glDeleteSync(static_cast<GLsync>(fences_[slot]));
+        fences_[slot] = nullptr;
+    }
+}
+
+void TexturedWorldRenderer::mark_frame_complete(uint32_t slot) {
+    slot %= kMdiSlots;
+    if (fences_[slot]) {
+        gl::glDeleteSync(static_cast<GLsync>(fences_[slot]));
+    }
+    fences_[slot] = gl::glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+}
+
+void TexturedWorldRenderer::link_neighbors(uint32_t idx) {
+    static constexpr int kD[6][3] = {
+        {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}
+    };
+    TexturedSectionMesh& sm = sections_[idx];
+    for (int d = 0; d < 6; ++d) {
+        const SectionKey nk{sm.key.cx + kD[d][0], sm.key.sy + kD[d][1], sm.key.cz + kD[d][2]};
+        auto it = section_map_.find(nk);
+        if (it != section_map_.end()) {
+            const uint32_t nb = it->second;
+            sm.neighbors[d] = static_cast<int32_t>(nb);
+            sections_[nb].neighbors[d ^ 1] = static_cast<int32_t>(idx);
+        } else {
+            sm.neighbors[d] = -1;
+        }
+    }
+}
+
+void TexturedWorldRenderer::unlink_neighbors(uint32_t idx) {
+    TexturedSectionMesh& sm = sections_[idx];
+    for (int d = 0; d < 6; ++d) {
+        const int32_t nb = sm.neighbors[d];
+        if (nb >= 0 && static_cast<size_t>(nb) < sections_.size()) {
+            sections_[static_cast<size_t>(nb)].neighbors[d ^ 1] = -1;
+        }
+        sm.neighbors[d] = -1;
+    }
+}
+
+void TexturedWorldRenderer::free_section_allocs(TexturedSectionMesh& sm) {
+    uint64_t old_q = sm.cuc_count + sm.cu_count + sm.fl_count + sm.tr_count;
+    for (int f = 0; f < 7; ++f) {
+        old_q += sm.op_count[f];
+        sm.op_first[f] = 0;
+        sm.op_count[f] = 0;
+    }
+    if (sm.op_alloc.valid()) op_pool_.free(sm.op_alloc);
+    if (sm.cuc_alloc.valid()) cuc_pool_.free(sm.cuc_alloc);
+    if (sm.cu_alloc.valid()) cu_pool_.free(sm.cu_alloc);
+    if (sm.fl_alloc.valid()) fl_pool_.free(sm.fl_alloc);
+    if (sm.tr_alloc.valid()) tr_pool_.free(sm.tr_alloc);
+    sm.op_alloc = {}; sm.cuc_alloc = {}; sm.cu_alloc = {}; sm.fl_alloc = {}; sm.tr_alloc = {};
+    sm.cuc_first = sm.cuc_count = 0;
+    sm.cu_first = sm.cu_count = 0;
+    sm.fl_first = sm.fl_count = 0;
+    sm.tr_first = sm.tr_count = 0;
+    if (total_quads_ >= old_q) total_quads_ -= old_q; else total_quads_ = 0;
+}
+
+bool TexturedWorldRenderer::use_direct_pvp(const TexturedFrameParams& p) const {
+    return p.fast_pvp && !p.bloom_enabled && !p.rcas_sharpen && p.mood_id == 0 &&
+           p.render_scale >= 0.99f && !p.underwater && !p.in_lava &&
+           p.dyn_light_count == 0 && p.wetness <= 0.01f &&
+           p.hurt_vignette <= 0.01f && p.low_hp_vignette <= 0.01f && p.on_fire_vignette <= 0.01f &&
+           op_pvp_prog_ != 0u;
+}
+
 void TexturedWorldRenderer::upload_world_from_chunks(const ChunkWorld& world, const BlockPalette& pal,
                                                      const TexturedMeshOptions& opts) {
-    std::vector<TexturedQuad> all_op, all_cu, all_fl, all_tr;
+    std::vector<TexturedQuad> all_op, all_cuc, all_cu, all_fl, all_tr;
     sections_.clear();
     section_map_.clear();
     free_sections_.clear();
     live_section_count_ = 0;
 
+    TexturedMeshData md;
+    ChunkWorld::PaddedTexturedSection snap;
     for (const auto& [coord, col] : world.all_chunks()) {
         for (int sy = 0; sy < 16; ++sy) {
-            if (!col.sections[sy]) continue;
-            TexturedMeshData md;
-            build_textured_section_mesh(world, coord.cx, sy, coord.cz, pal, md, opts);
-            if (md.empty()) continue;
-
             TexturedSectionMesh sm{};
             sm.key = {coord.cx, sy, coord.cz};
             sm.ox = coord.cx * 16; sm.oy = sy * 16; sm.oz = coord.cz * 16;
@@ -3394,12 +3711,27 @@ void TexturedWorldRenderer::upload_world_from_chunks(const ChunkWorld& world, co
             sm.ex = 8.5f; sm.ey = 8.5f; sm.ez = 8.5f;
             sm.spawn_sec = -10.0f;
             sm.alive = true;
+            if (!col.sections[sy]) {
+                sm.is_air_only = true;
+                sm.vis_mask = 0xFFFFFFFFFULL;
+                const uint32_t idx = static_cast<uint32_t>(sections_.size());
+                section_map_[sm.key] = idx;
+                sections_.push_back(sm);
+                continue;
+            }
+            world.build_padded_textured_snapshot(coord.cx, sy, coord.cz, snap);
+            build_textured_section_mesh_padded(snap, coord.cx, sy, coord.cz, pal, md, opts);
+            sm.vis_mask = md.vis_mask;
+            sm.is_air_only = md.empty();
 
             for (int f = 0; f < 7; ++f) {
                 sm.op_first[f] = static_cast<uint32_t>(all_op.size());
                 sm.op_count[f] = static_cast<uint32_t>(md.op_face[f].size());
                 all_op.insert(all_op.end(), md.op_face[f].begin(), md.op_face[f].end());
             }
+            sm.cuc_first = static_cast<uint32_t>(all_cuc.size());
+            sm.cuc_count = static_cast<uint32_t>(md.cutout_culled.size());
+            all_cuc.insert(all_cuc.end(), md.cutout_culled.begin(), md.cutout_culled.end());
             sm.cu_first = static_cast<uint32_t>(all_cu.size());
             sm.cu_count = static_cast<uint32_t>(md.cutout.size());
             all_cu.insert(all_cu.end(), md.cutout.begin(), md.cutout.end());
@@ -3409,8 +3741,14 @@ void TexturedWorldRenderer::upload_world_from_chunks(const ChunkWorld& world, co
             sm.tr_first = static_cast<uint32_t>(all_tr.size());
             sm.tr_count = static_cast<uint32_t>(md.translucent.size());
             all_tr.insert(all_tr.end(), md.translucent.begin(), md.translucent.end());
+            const uint32_t idx = static_cast<uint32_t>(sections_.size());
+            section_map_[sm.key] = idx;
             sections_.push_back(sm);
+            if (!sm.is_air_only) ++live_section_count_;
         }
+    }
+    for (uint32_t i = 0; i < static_cast<uint32_t>(sections_.size()); ++i) {
+        link_neighbors(i);
     }
 
     auto upload_vbo = [&](uint32_t& vbo, uint32_t& cap, const std::vector<TexturedQuad>& src) {
@@ -3421,15 +3759,15 @@ void TexturedWorldRenderer::upload_world_from_chunks(const ChunkWorld& world, co
         gl::glNamedBufferStorage(vbo, static_cast<GLsizeiptr>(cap) * sizeof(TexturedQuad), src.data(), 0);
     };
     upload_vbo(op_vbo_, op_cap_, all_op);
+    upload_vbo(cuc_vbo_, cuc_cap_, all_cuc);
     upload_vbo(cu_vbo_, cu_cap_, all_cu);
     upload_vbo(fl_vbo_, fl_cap_, all_fl);
     upload_vbo(tr_vbo_, tr_cap_, all_tr);
-    op_count_ = op_cap_; cu_count_ = cu_cap_; fl_count_ = fl_cap_; tr_count_ = tr_cap_;
-    total_quads_ = static_cast<uint64_t>(op_count_) + cu_count_ + fl_count_ + tr_count_;
-    live_section_count_ = static_cast<uint32_t>(sections_.size());
+    op_count_ = op_cap_; cuc_count_ = cuc_cap_; cu_count_ = cu_cap_; fl_count_ = fl_cap_; tr_count_ = tr_cap_;
+    total_quads_ = static_cast<uint64_t>(op_count_) + cuc_count_ + cu_count_ + fl_count_ + tr_count_;
     shadow_world_dirty_ = true;
-    std::printf("[tworld] Uploaded %zu sections | op=%u cu=%u fl=%u tr=%u (total=%llu quads)\n",
-                sections_.size(), op_count_, cu_count_, fl_count_, tr_count_,
+    std::printf("[tworld] Uploaded %u sections | op=%u cuc=%u cu=%u fl=%u tr=%u (total=%llu quads)\n",
+                live_section_count_, op_count_, cuc_count_, cu_count_, fl_count_, tr_count_,
                 static_cast<unsigned long long>(total_quads_));
 }
 
@@ -3464,10 +3802,47 @@ bool TexturedWorldRenderer::ensure_pool_alloc(uint32_t& vbo, uint32_t& cap, Rang
     return true;
 }
 
+void TexturedWorldRenderer::upsert_empty_air_section(const SectionKey& key) {
+    if (!streaming_) return;
+    auto it = section_map_.find(key);
+    if (it != section_map_.end()) {
+        TexturedSectionMesh& sm = sections_[it->second];
+        if (!sm.is_air_only) {
+            free_section_allocs(sm);
+            if (live_section_count_ > 0) --live_section_count_;
+        }
+        sm.is_air_only = true;
+        sm.vis_mask = 0xFFFFFFFFFULL;
+        sm.alive = true;
+        return;
+    }
+    uint32_t idx = 0;
+    if (!free_sections_.empty()) {
+        idx = free_sections_.back();
+        free_sections_.pop_back();
+    } else {
+        idx = static_cast<uint32_t>(sections_.size());
+        sections_.emplace_back();
+    }
+    TexturedSectionMesh& sm = sections_[idx];
+    sm = TexturedSectionMesh{};
+    sm.key = key;
+    sm.ox = key.cx * 16; sm.oy = key.sy * 16; sm.oz = key.cz * 16;
+    sm.bx = static_cast<float>(sm.ox) + 8.0f;
+    sm.by = static_cast<float>(sm.oy) + 8.0f;
+    sm.bz = static_cast<float>(sm.oz) + 8.0f;
+    sm.ex = 8.5f; sm.ey = 8.5f; sm.ez = 8.5f;
+    sm.vis_mask = 0xFFFFFFFFFULL;
+    sm.is_air_only = true;
+    sm.alive = true;
+    section_map_[key] = idx;
+    link_neighbors(idx);
+}
+
 void TexturedWorldRenderer::upsert_section(const SectionKey& key, const TexturedMeshData& md, float now_sec) {
     if (!streaming_) return;
     if (md.empty()) {
-        remove_section(key);
+        upsert_empty_air_section(key);
         return;
     }
 
@@ -3477,17 +3852,11 @@ void TexturedWorldRenderer::upsert_section(const SectionKey& key, const Textured
     if (it != section_map_.end()) {
         idx = it->second;
         TexturedSectionMesh& old = sections_[idx];
-        uint64_t old_q = old.cu_count + old.fl_count + old.tr_count;
-        for (int f = 0; f < 7; ++f) {
-            old_q += old.op_count[f];
-            if (old.op_alloc[f].valid()) op_pool_.free(old.op_alloc[f]);
-            old.op_alloc[f] = {};
-            old.op_count[f] = 0;
+        if (old.is_air_only) {
+            is_new = true;
+            ++live_section_count_;
         }
-        if (old.cu_alloc.valid()) cu_pool_.free(old.cu_alloc);
-        if (old.fl_alloc.valid()) fl_pool_.free(old.fl_alloc);
-        if (old.tr_alloc.valid()) tr_pool_.free(old.tr_alloc);
-        if (total_quads_ >= old_q) total_quads_ -= old_q; else total_quads_ = 0;
+        free_section_allocs(old);
     } else {
         is_new = true;
         if (!free_sections_.empty()) {
@@ -3508,8 +3877,29 @@ void TexturedWorldRenderer::upsert_section(const SectionKey& key, const Textured
     sm.by = static_cast<float>(sm.oy) + 8.0f;
     sm.bz = static_cast<float>(sm.oz) + 8.0f;
     sm.ex = 8.5f; sm.ey = 8.5f; sm.ez = 8.5f;
+    sm.vis_mask = md.vis_mask;
+    sm.is_air_only = false;
     sm.alive = true;
     sm.spawn_sec = is_new ? now_sec : -10.0f;
+    if (is_new) link_neighbors(idx);
+
+    // Pack all 7 opaque face buckets into ONE contiguous RangePool allocation (kills 7x fragmentation!).
+    uint32_t op_total = 0;
+    for (int f = 0; f < 7; ++f) op_total += static_cast<uint32_t>(md.op_face[f].size());
+    if (op_total > 0u && ensure_pool_alloc(op_vbo_, op_cap_, op_pool_, op_total, sm.op_alloc)) {
+        uint32_t cursor = sm.op_alloc.offset;
+        for (int f = 0; f < 7; ++f) {
+            const uint32_t n = static_cast<uint32_t>(md.op_face[f].size());
+            sm.op_first[f] = cursor;
+            sm.op_count[f] = n;
+            if (n > 0u) {
+                gl::glNamedBufferSubData(op_vbo_, static_cast<GLintptr>(cursor) * sizeof(TexturedQuad),
+                                         static_cast<GLsizeiptr>(n) * sizeof(TexturedQuad), md.op_face[f].data());
+                cursor += n;
+                total_quads_ += n;
+            }
+        }
+    }
 
     auto upload_slice = [&](uint32_t& vbo, uint32_t& cap, RangePool& pool,
                             const std::vector<TexturedQuad>& src,
@@ -3524,11 +3914,12 @@ void TexturedWorldRenderer::upsert_section(const SectionKey& key, const Textured
         total_quads_ += n;
     };
 
-    for (int f = 0; f < 7; ++f) upload_slice(op_vbo_, op_cap_, op_pool_, md.op_face[f], sm.op_alloc[f], sm.op_first[f], sm.op_count[f]);
+    upload_slice(cuc_vbo_, cuc_cap_, cuc_pool_, md.cutout_culled, sm.cuc_alloc, sm.cuc_first, sm.cuc_count);
     upload_slice(cu_vbo_, cu_cap_, cu_pool_, md.cutout, sm.cu_alloc, sm.cu_first, sm.cu_count);
     upload_slice(fl_vbo_, fl_cap_, fl_pool_, md.flora, sm.fl_alloc, sm.fl_first, sm.fl_count);
     upload_slice(tr_vbo_, tr_cap_, tr_pool_, md.translucent, sm.tr_alloc, sm.tr_first, sm.tr_count);
     op_count_ = op_pool_.used_quads();
+    cuc_count_ = cuc_pool_.used_quads();
     cu_count_ = cu_pool_.used_quads();
     fl_count_ = fl_pool_.used_quads();
     tr_count_ = tr_pool_.used_quads();
@@ -3546,21 +3937,13 @@ void TexturedWorldRenderer::remove_section(const SectionKey& key) {
     if (it == section_map_.end()) return;
     const uint32_t idx = it->second;
     section_map_.erase(it);
+    unlink_neighbors(idx);
     TexturedSectionMesh& sm = sections_[idx];
-    uint64_t old_q = sm.cu_count + sm.fl_count + sm.tr_count;
-    for (int f = 0; f < 7; ++f) {
-        old_q += sm.op_count[f];
-        if (sm.op_alloc[f].valid()) op_pool_.free(sm.op_alloc[f]);
-        sm.op_alloc[f] = {}; sm.op_count[f] = 0;
-    }
-    if (sm.cu_alloc.valid()) cu_pool_.free(sm.cu_alloc);
-    if (sm.fl_alloc.valid()) fl_pool_.free(sm.fl_alloc);
-    if (sm.tr_alloc.valid()) tr_pool_.free(sm.tr_alloc);
-    sm.cu_alloc = {}; sm.fl_alloc = {}; sm.tr_alloc = {};
-    sm.cu_count = 0; sm.fl_count = 0; sm.tr_count = 0;
+    const bool was_live = !sm.is_air_only;
+    free_section_allocs(sm);
     sm.alive = false;
-    if (total_quads_ >= old_q) total_quads_ -= old_q; else total_quads_ = 0;
-    if (live_section_count_ > 0) --live_section_count_;
+    sm.is_air_only = false;
+    if (was_live && live_section_count_ > 0) --live_section_count_;
     free_sections_.push_back(idx);
     shadow_world_dirty_ = true;
 }
@@ -3570,8 +3953,8 @@ void TexturedWorldRenderer::clear_sections() {
     sections_.clear();
     section_map_.clear();
     free_sections_.clear();
-    op_pool_.reset(); cu_pool_.reset(); fl_pool_.reset(); tr_pool_.reset();
-    op_count_ = cu_count_ = fl_count_ = tr_count_ = 0;
+    op_pool_.reset(); cuc_pool_.reset(); cu_pool_.reset(); fl_pool_.reset(); tr_pool_.reset();
+    op_count_ = cuc_count_ = cu_count_ = fl_count_ = tr_count_ = 0;
     total_quads_ = 0; live_section_count_ = 0;
     shadow_world_dirty_ = true;
 }
@@ -3583,8 +3966,8 @@ void TexturedWorldRenderer::update_world_shadow(const TexturedFrameParams& p, co
     const float dy = p.eye.y - last_shadow_eye_.y;
     const float dz = p.eye.z - last_shadow_eye_.z;
     const float sun_dot = vdot(sun_dir, last_shadow_sun_);
-    const bool cam_moved = (dx * dx + dy * dy + dz * dz > 9.0f) || (sun_dot < 0.9995f);
-    const bool dirty_ready = shadow_world_dirty_ && ((p.time_sec - last_shadow_rebuild_sec_) >= 0.50f || p.time_sec < last_shadow_rebuild_sec_);
+    const bool cam_moved = (dx * dx + dy * dy + dz * dz > 36.0f) || (sun_dot < 0.9990f);
+    const bool dirty_ready = shadow_world_dirty_ && ((p.time_sec - last_shadow_rebuild_sec_) >= 1.0f || p.time_sec < last_shadow_rebuild_sec_);
     const bool need_rebuild = !shadow_valid_ || cam_moved || dirty_ready;
     if (!need_rebuild) return;
 
@@ -3610,33 +3993,66 @@ void TexturedWorldRenderer::update_world_shadow(const TexturedFrameParams& p, co
 
     const Frustum lfr = Frustum::from_view_proj(light_vp_);
     gl::glBindVertexArray(quad_vao_);
-    if (op_vbo_ && op_count_ > 0u) {
+    if (op_vbo_ && op_count_ > 0u && mdi_ptr_) {
         gl::glUseProgram(shadow_op_prog_);
         gl::glUniformMatrix4fv(sh_op_vp_, 1, GL_FALSE, light_vp_.m);
         gl::glVertexArrayVertexBuffer(quad_vao_, 0, op_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+        const uint32_t slot_end = (mdi_slot_ + 1u) * kMaxMdiCmds;
+        const uint32_t cmd_start = mdi_cursor_;
         for (const TexturedSectionMesh& sm : sections_) {
-            if (!sm.alive) continue;
+            if (!sm.alive || sm.is_air_only) continue;
             const float sdx = sm.bx - p.eye.x, sdy = sm.by - p.eye.y, sdz = sm.bz - p.eye.z;
             if (sdx * sdx + sdy * sdy + sdz * sdz > 2304.0f) continue;
             if (!lfr.aabb_center_extent_visible(sm.bx, sm.by, sm.bz, sm.ex, sm.ey, sm.ez)) continue;
+            uint32_t run_first = 0, run_cnt = 0;
             for (int f = 0; f < 7; ++f) {
                 if (sm.op_count[f] == 0u) continue;
-                gl::glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.op_count[f]), sm.op_first[f]);
+                if (run_cnt > 0u && run_first + run_cnt == sm.op_first[f]) {
+                    run_cnt += sm.op_count[f];
+                } else {
+                    if (run_cnt > 0u && mdi_cursor_ < slot_end) {
+                        mdi_ptr_[mdi_cursor_++] = {4u, run_cnt, 0u, run_first};
+                    }
+                    run_first = sm.op_first[f];
+                    run_cnt = sm.op_count[f];
+                }
+            }
+            if (run_cnt > 0u && mdi_cursor_ < slot_end) {
+                mdi_ptr_[mdi_cursor_++] = {4u, run_cnt, 0u, run_first};
             }
         }
+        const uint32_t cmd_cnt = mdi_cursor_ - cmd_start;
+        if (cmd_cnt > 0u) {
+            gl::glBindBuffer(GL_DRAW_INDIRECT_BUFFER, mdi_vbo_);
+            gl::glMultiDrawArraysIndirect(
+                GL_TRIANGLE_STRIP,
+                reinterpret_cast<const void*>(static_cast<uintptr_t>(cmd_start) * sizeof(DrawArraysIndirectCommand)),
+                static_cast<GLsizei>(cmd_cnt), 0);
+        }
     }
-    if (cu_vbo_ && cu_count_ > 0u) {
+    // Skip alpha-tested cutout shadow pass at <=512 for big integrated-GPU savings!
+    if (shadow_res_ > 512 && cu_vbo_ && cu_count_ > 0u && mdi_ptr_) {
         gl::glBindTextureUnit(0, albedo_arr_);
         gl::glUseProgram(shadow_cu_prog_);
         gl::glUniformMatrix4fv(sh_cu_vp_, 1, GL_FALSE, light_vp_.m);
         gl::glUniform1f(sh_cu_time_, p.time_sec);
         gl::glVertexArrayVertexBuffer(quad_vao_, 0, cu_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+        const uint32_t slot_end = (mdi_slot_ + 1u) * kMaxMdiCmds;
+        const uint32_t cmd_start = mdi_cursor_;
         for (const TexturedSectionMesh& sm : sections_) {
             if (!sm.alive || sm.cu_count == 0u) continue;
             const float sdx = sm.bx - p.eye.x, sdy = sm.by - p.eye.y, sdz = sm.bz - p.eye.z;
             if (sdx * sdx + sdy * sdy + sdz * sdz > 2304.0f) continue;
             if (!lfr.aabb_center_extent_visible(sm.bx, sm.by, sm.bz, sm.ex, sm.ey, sm.ez)) continue;
-            gl::glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.cu_count), sm.cu_first);
+            if (mdi_cursor_ < slot_end) mdi_ptr_[mdi_cursor_++] = {4u, sm.cu_count, 0u, sm.cu_first};
+        }
+        const uint32_t cmd_cnt = mdi_cursor_ - cmd_start;
+        if (cmd_cnt > 0u) {
+            gl::glBindBuffer(GL_DRAW_INDIRECT_BUFFER, mdi_vbo_);
+            gl::glMultiDrawArraysIndirect(
+                GL_TRIANGLE_STRIP,
+                reinterpret_cast<const void*>(static_cast<uintptr_t>(cmd_start) * sizeof(DrawArraysIndirectCommand)),
+                static_cast<GLsizei>(cmd_cnt), 0);
         }
     }
     gl::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -3683,7 +4099,9 @@ bool TexturedWorldRenderer::prepare_shadows(const TexturedFrameParams& p,
     update_world_shadow(p, sun_dir, dummy);
     last_light_.light_vp = light_vp_;
 
-    if (will_draw_entity_shadows && shadow_fbo_ && shadow_tex_) {
+    const bool do_ent_blit = will_draw_entity_shadows && shadow_fbo_ && shadow_tex_ &&
+                             ((frame_idx_ & 1u) == 0u || active_shadow_tex_ != shadow_tex_ || dummy.shadow_rebuilt);
+    if (do_ent_blit) {
         gl::glBlitNamedFramebuffer(world_shadow_fbo_, shadow_fbo_,
                                    0, 0, shadow_res_, shadow_res_,
                                    0, 0, shadow_res_, shadow_res_,
@@ -3701,6 +4119,9 @@ bool TexturedWorldRenderer::prepare_shadows(const TexturedFrameParams& p,
         return true;
     }
 
+    if (will_draw_entity_shadows && shadow_tex_ && active_shadow_tex_ == shadow_tex_ && !dummy.shadow_rebuilt) {
+        return false;
+    }
     // Zero shadow FBO blit when no entity shadows need stamping!
     active_shadow_tex_ = world_shadow_tex_;
     return false;
@@ -3724,8 +4145,9 @@ void TexturedWorldRenderer::end_entity_shadow_pass() {
     gl::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     gl::glDisable(GL_POLYGON_OFFSET_FILL);
     gl::glDepthFunc(GL_GEQUAL);
-    gl::glBindFramebuffer(GL_FRAMEBUFFER, hdr_fbo_);
-    gl::glViewport(0, 0, static_cast<GLsizei>(hdr_w_), static_cast<GLsizei>(hdr_h_));
+    gl::glBindFramebuffer(GL_FRAMEBUFFER, direct_pvp_active_ ? last_target_fbo_ : hdr_fbo_);
+    if (direct_pvp_active_) gl::glViewport(0, 0, static_cast<GLsizei>(win_w_), static_cast<GLsizei>(win_h_));
+    else gl::glViewport(0, 0, static_cast<GLsizei>(hdr_w_), static_cast<GLsizei>(hdr_h_));
 }
 
 TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFrameParams& p) {
@@ -3805,6 +4227,12 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         hdr_scale_ = want_scale;
         create_hdr_fbo();
     }
+    direct_pvp_active_ = use_direct_pvp(p);
+    const float target_exp = (1.24f * (1.0f - day_factor) + 0.72f * day_factor) * p.exposure_bias;
+    adapted_exposure_ += (target_exp - adapted_exposure_) * 0.08f;
+    direct_exposure_ = std::clamp(adapted_exposure_, 0.65f, 1.38f);
+    const float direct_exp_u = direct_pvp_active_ ? direct_exposure_ : 0.0f;
+
     int32_t anim_remap[32]{};
     const int n_anim = static_cast<int>(std::min<size_t>(pack_meta_.anims.size(), 16u));
     const double mc_ticks = static_cast<double>(p.time_sec) * 20.0;
@@ -3823,8 +4251,13 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         anim_remap[i * 2 + 1] = static_cast<int32_t>(ai.base_layer + fi);
     }
 
-    gl::glBindFramebuffer(GL_FRAMEBUFFER, hdr_fbo_);
-    gl::glViewport(0, 0, static_cast<GLsizei>(hdr_w_), static_cast<GLsizei>(hdr_h_));
+    if (direct_pvp_active_) {
+        gl::glBindFramebuffer(GL_FRAMEBUFFER, last_target_fbo_);
+        gl::glViewport(0, 0, static_cast<GLsizei>(win_w_), static_cast<GLsizei>(win_h_));
+    } else {
+        gl::glBindFramebuffer(GL_FRAMEBUFFER, hdr_fbo_);
+        gl::glViewport(0, 0, static_cast<GLsizei>(hdr_w_), static_cast<GLsizei>(hdr_h_));
+    }
     const float clear_depth = 0.0f;
     gl::glDepthMask(GL_TRUE);
     if (p.dimension != 0) {
@@ -3873,80 +4306,265 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         if (u.season_tint >= 0) gl::glUniform3f(u.season_tint, p.season_tint.x, p.season_tint.y, p.season_tint.z);
         if (u.pbr_strength >= 0) gl::glUniform1f(u.pbr_strength, p.pbr_strength);
         if (u.mood_id >= 0) gl::glUniform1i(u.mood_id, p.mood_id);
+        if (u.direct_exp >= 0) gl::glUniform1f(u.direct_exp, direct_exp_u);
+    };
+
+    // BFS portal occlusion culling + spherical cylinder culling (ported from SlipperSteve WorldRenderer!)
+    const bool use_sphere = p.spherical_culling && p.render_dist_blocks > 8.0f;
+    const float max_hr = p.render_dist_blocks + 16.0f;
+    const float max_hr2 = max_hr * max_hr;
+    const float max_vd = max_hr;
+
+    vis_secs_.clear();
+    vis_secs_.reserve(sections_.size());
+    bool used_bfs = false;
+    if (p.occlusion_culling && !section_map_.empty()) {
+        const SectionKey cam_key{
+            static_cast<int32_t>(std::floor(p.eye.x)) >> 4,
+            static_cast<int32_t>(std::floor(p.eye.y)) >> 4,
+            static_cast<int32_t>(std::floor(p.eye.z)) >> 4};
+        auto it = section_map_.find(cam_key);
+        if (it != section_map_.end()) {
+            used_bfs = true;
+            if (bfs_visited_.size() < sections_.size()) bfs_visited_.resize(sections_.size(), 0u);
+            std::memset(bfs_visited_.data(), 0, sections_.size());
+            bfs_queue_.clear();
+            const uint32_t start_idx = it->second;
+            bfs_visited_[start_idx] = 1u;
+            bfs_queue_.push_back({start_idx, 0xFFu, 0u});
+            size_t qh = 0;
+            while (qh < bfs_queue_.size()) {
+                const BfsNode cur = bfs_queue_[qh++];
+                const TexturedSectionMesh& sm = sections_[cur.idx];
+                if (sm.alive && !sm.is_air_only &&
+                    last_frustum_.aabb_center_extent_visible(sm.bx, sm.by, sm.bz, sm.ex, sm.ey, sm.ez)) {
+                    vis_secs_.push_back(cur.idx);
+                }
+                for (uint8_t d = 0; d < 6u; ++d) {
+                    if ((cur.forbid_mask & (1u << d)) != 0u) continue;
+                    if (cur.enter_face != 0xFFu && ((sm.vis_mask >> (cur.enter_face * 6u + d)) & 1ULL) == 0ULL) continue;
+                    const int32_t nb_i = sm.neighbors[d];
+                    if (nb_i < 0) continue;
+                    const uint32_t nb = static_cast<uint32_t>(nb_i);
+                    if (bfs_visited_[nb]) continue;
+                    const TexturedSectionMesh& ns = sections_[nb];
+                    if (!ns.alive) continue;
+                    if (use_sphere) {
+                        const float hdx = ns.bx - p.eye.x, hdz = ns.bz - p.eye.z;
+                        if (hdx * hdx + hdz * hdz > max_hr2 || std::fabs(ns.by - p.eye.y) > max_vd) continue;
+                    }
+                    if (!last_frustum_.aabb_center_extent_visible(ns.bx, ns.by, ns.bz, ns.ex, ns.ey, ns.ez)) continue;
+                    bfs_visited_[nb] = 1u;
+                    const uint8_t opp = d ^ 1u;
+                    bfs_queue_.push_back({nb, opp, static_cast<uint8_t>(cur.forbid_mask | (1u << opp))});
+                }
+            }
+        }
+    }
+    if (!used_bfs) {
+        for (uint32_t i = 0; i < static_cast<uint32_t>(sections_.size()); ++i) {
+            const TexturedSectionMesh& sm = sections_[i];
+            if (!sm.alive || sm.is_air_only) continue;
+            if (use_sphere) {
+                const float hdx = sm.bx - p.eye.x, hdz = sm.bz - p.eye.z;
+                if (hdx * hdx + hdz * hdz > max_hr2 || std::fabs(sm.by - p.eye.y) > max_vd) continue;
+            }
+            if (last_frustum_.aabb_center_extent_visible(sm.bx, sm.by, sm.bz, sm.ex, sm.ey, sm.ez)) {
+                vis_secs_.push_back(i);
+            }
+        }
+        std::sort(vis_secs_.begin(), vis_secs_.end(), [&](uint32_t a, uint32_t b) {
+            const TexturedSectionMesh& sa = sections_[a], &sb = sections_[b];
+            const float dax = sa.bx - p.eye.x, day = sa.by - p.eye.y, daz = sa.bz - p.eye.z;
+            const float dbx = sb.bx - p.eye.x, dby = sb.by - p.eye.y, dbz = sb.bz - p.eye.z;
+            return (dax * dax + day * day + daz * daz) < (dbx * dbx + dby * dby + dbz * dbz);
+        });
+    }
+
+    auto sec_hits_dyn_light = [&](const TexturedSectionMesh& sm) -> bool {
+        if (last_light_.dyn_light_count <= 0) return false;
+        for (int i = 0; i < last_light_.dyn_light_count; ++i) {
+            const DynamicLight& dl = p.dyn_lights[i];
+            const float cx = std::clamp(dl.pos.x, static_cast<float>(sm.ox), static_cast<float>(sm.ox + 16));
+            const float cy = std::clamp(dl.pos.y, static_cast<float>(sm.oy), static_cast<float>(sm.oy + 16));
+            const float cz = std::clamp(dl.pos.z, static_cast<float>(sm.oz), static_cast<float>(sm.oz + 16));
+            const float dx = dl.pos.x - cx, dy = dl.pos.y - cy, dz = dl.pos.z - cz;
+            if (dx * dx + dy * dy + dz * dz <= dl.radius * dl.radius) return true;
+        }
+        return false;
+    };
+
+    const uint32_t slot_end = (mdi_slot_ + 1u) * kMaxMdiCmds;
+    auto push_op_cmds = [&](const TexturedSectionMesh& sm, uint64_t& q_acc) {
+        const bool vis_f[7] = {
+            p.eye.x > static_cast<float>(sm.ox),       p.eye.x < static_cast<float>(sm.ox + 16),
+            p.eye.y > static_cast<float>(sm.oy),       p.eye.y < static_cast<float>(sm.oy + 16),
+            p.eye.z > static_cast<float>(sm.oz),       p.eye.z < static_cast<float>(sm.oz + 16),
+            true,
+        };
+        uint32_t run_first = 0, run_cnt = 0;
+        for (int f = 0; f < 7; ++f) {
+            if (!vis_f[f] || sm.op_count[f] == 0u) continue;
+            if (run_cnt > 0u && run_first + run_cnt == sm.op_first[f]) {
+                run_cnt += sm.op_count[f];
+            } else {
+                if (run_cnt > 0u && mdi_cursor_ < slot_end) {
+                    mdi_ptr_[mdi_cursor_++] = {4u, run_cnt, 0u, run_first};
+                    q_acc += run_cnt;
+                }
+                run_first = sm.op_first[f];
+                run_cnt = sm.op_count[f];
+            }
+        }
+        if (run_cnt > 0u && mdi_cursor_ < slot_end) {
+            mdi_ptr_[mdi_cursor_++] = {4u, run_cnt, 0u, run_first};
+            q_acc += run_cnt;
+        }
     };
 
     gl::glBindVertexArray(quad_vao_);
-    vis_secs_.clear();
-    vis_secs_.reserve(sections_.size());
-    for (uint32_t i = 0; i < static_cast<uint32_t>(sections_.size()); ++i) {
-        const TexturedSectionMesh& sm = sections_[i];
-        if (!sm.alive) continue;
-        if (last_frustum_.aabb_center_extent_visible(sm.bx, sm.by, sm.bz, sm.ex, sm.ey, sm.ez)) {
-            vis_secs_.push_back(i);
-        }
-    }
-    std::sort(vis_secs_.begin(), vis_secs_.end(), [&](uint32_t a, uint32_t b) {
-        const TexturedSectionMesh& sa = sections_[a], &sb = sections_[b];
-        const float dax = sa.bx - p.eye.x, day = sa.by - p.eye.y, daz = sa.bz - p.eye.z;
-        const float dbx = sb.bx - p.eye.x, dby = sb.by - p.eye.y, dbz = sb.bz - p.eye.z;
-        return (dax * dax + day * day + daz * daz) < (dbx * dbx + dby * dby + dbz * dbz);
-    });
+    if (mdi_vbo_) gl::glBindBuffer(GL_DRAW_INDIRECT_BUFFER, mdi_vbo_);
 
-    if (op_vbo_ && op_count_ > 0u) {
-        const bool need_op_fx = (last_light_.dyn_light_count > 0 || p.wetness > 0.01f || p.underwater || p.in_lava);
-        const bool use_op_pvp = (p.fast_pvp && !need_op_fx && op_pvp_prog_ != 0u);
-        const WorldUniforms& ou = use_op_pvp ? op_pvp_u_ : (need_op_fx ? op_fx_u_ : op_u_);
-        gl::glUseProgram(use_op_pvp ? op_pvp_prog_ : (need_op_fx ? op_fx_prog_ : op_prog_));
-        bind_world_uniforms(ou);
-        gl::glVertexArrayVertexBuffer(quad_vao_, 0, op_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
-        float last_fade = 1.0f;
+    if (op_vbo_ && op_count_ > 0u && mdi_ptr_) {
+        const bool global_op_fx = (p.wetness > 0.01f || p.underwater || p.in_lava);
+        const bool use_op_pvp = (p.fast_pvp && !global_op_fx && op_pvp_prog_ != 0u);
+        op_fx_secs_.clear();
+        op_fade_secs_.clear();
+
+        // 1 MDI call for all non-fading lean opaque sections!
+        const uint32_t lean_start = mdi_cursor_;
+        uint64_t lean_q = 0;
         for (uint32_t idx : vis_secs_) {
             TexturedSectionMesh& sm = sections_[idx];
-            float fade = 1.0f;
             if (sm.spawn_sec > -1.0f) {
-                fade = std::clamp((p.time_sec - sm.spawn_sec) / 0.35f, 0.0f, 1.0f);
+                const float fade = std::clamp((p.time_sec - sm.spawn_sec) / 0.35f, 0.0f, 1.0f);
                 if (fade >= 1.0f) sm.spawn_sec = -10.0f;
+                else { op_fade_secs_.push_back(idx); continue; }
             }
-            if (fade != last_fade && ou.chunk_fade >= 0) {
-                gl::glUniform1f(ou.chunk_fade, fade);
-                last_fade = fade;
+            if (global_op_fx || sec_hits_dyn_light(sm)) {
+                op_fx_secs_.push_back(idx);
+                continue;
             }
-            const bool vis_f[7] = {
-                p.eye.x > static_cast<float>(sm.ox),       p.eye.x < static_cast<float>(sm.ox + 16),
-                p.eye.y > static_cast<float>(sm.oy),       p.eye.y < static_cast<float>(sm.oy + 16),
-                p.eye.z > static_cast<float>(sm.oz),       p.eye.z < static_cast<float>(sm.oz + 16),
-                true,
-            };
-            for (int f = 0; f < 7; ++f) {
-                if (!vis_f[f] || sm.op_count[f] == 0u) continue;
-                gl::glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.op_count[f]), sm.op_first[f]);
-                ++stats.draw_calls; stats.quads_drawn += sm.op_count[f];
+            push_op_cmds(sm, lean_q);
+        }
+        const uint32_t lean_cnt = mdi_cursor_ - lean_start;
+        if (lean_cnt > 0u) {
+            gl::glUseProgram(use_op_pvp ? op_pvp_prog_ : op_prog_);
+            bind_world_uniforms(use_op_pvp ? op_pvp_u_ : op_u_);
+            gl::glVertexArrayVertexBuffer(quad_vao_, 0, op_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+            gl::glMultiDrawArraysIndirect(
+                GL_TRIANGLE_STRIP,
+                reinterpret_cast<const void*>(static_cast<uintptr_t>(lean_start) * sizeof(DrawArraysIndirectCommand)),
+                static_cast<GLsizei>(lean_cnt), 0);
+            ++stats.draw_calls; stats.quads_drawn += lean_q;
+        }
+
+        // 1 MDI call ONLY for opaque sections intersecting dynamic lights (or all if rain/underwater)!
+        if (!op_fx_secs_.empty()) {
+            const uint32_t fx_start = mdi_cursor_;
+            uint64_t fx_q = 0;
+            for (uint32_t idx : op_fx_secs_) push_op_cmds(sections_[idx], fx_q);
+            const uint32_t fx_cnt = mdi_cursor_ - fx_start;
+            if (fx_cnt > 0u) {
+                gl::glUseProgram(op_fx_prog_);
+                bind_world_uniforms(op_fx_u_);
+                gl::glVertexArrayVertexBuffer(quad_vao_, 0, op_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+                gl::glMultiDrawArraysIndirect(
+                    GL_TRIANGLE_STRIP,
+                    reinterpret_cast<const void*>(static_cast<uintptr_t>(fx_start) * sizeof(DrawArraysIndirectCommand)),
+                    static_cast<GLsizei>(fx_cnt), 0);
+                ++stats.draw_calls; stats.quads_drawn += fx_q;
+            }
+        }
+
+        // Fallback loop only for briefly fading-in newly streamed sections (<0.35s)
+        if (!op_fade_secs_.empty()) {
+            gl::glUseProgram(use_op_pvp ? op_pvp_prog_ : op_prog_);
+            const WorldUniforms& ou = use_op_pvp ? op_pvp_u_ : op_u_;
+            bind_world_uniforms(ou);
+            gl::glVertexArrayVertexBuffer(quad_vao_, 0, op_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+            for (uint32_t idx : op_fade_secs_) {
+                const TexturedSectionMesh& sm = sections_[idx];
+                const float fade = std::clamp((p.time_sec - sm.spawn_sec) / 0.35f, 0.0f, 1.0f);
+                if (ou.chunk_fade >= 0) gl::glUniform1f(ou.chunk_fade, fade);
+                const bool vis_f[7] = {
+                    p.eye.x > static_cast<float>(sm.ox), p.eye.x < static_cast<float>(sm.ox + 16),
+                    p.eye.y > static_cast<float>(sm.oy), p.eye.y < static_cast<float>(sm.oy + 16),
+                    p.eye.z > static_cast<float>(sm.oz), p.eye.z < static_cast<float>(sm.oz + 16), true,
+                };
+                for (int f = 0; f < 7; ++f) {
+                    if (!vis_f[f] || sm.op_count[f] == 0u) continue;
+                    gl::glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.op_count[f]), sm.op_first[f]);
+                    ++stats.draw_calls; stats.quads_drawn += sm.op_count[f];
+                }
             }
         }
     }
 
-    if ((cu_vbo_ && cu_count_ > 0u) || (fl_vbo_ && fl_count_ > 0u)) {
-        gl::glDisable(GL_CULL_FACE);
+    // Cutout passes: culled leaves/spawner (GL_CULL_FACE ON — halves overdraw!) + double-sided plants + <=28m flora
+    if ((cuc_vbo_ && cuc_count_ > 0u) || (cu_vbo_ && cu_count_ > 0u) || (fl_vbo_ && fl_count_ > 0u)) {
         gl::glUseProgram(cu_prog_);
         bind_world_uniforms(cu_u_);
-        if (cu_vbo_ && cu_count_ > 0u) {
-            gl::glVertexArrayVertexBuffer(quad_vao_, 0, cu_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+        if (cuc_vbo_ && cuc_count_ > 0u && mdi_ptr_) {
+            gl::glEnable(GL_CULL_FACE);
+            gl::glCullFace(GL_BACK);
+            const uint32_t cs = mdi_cursor_;
+            uint64_t cq = 0;
             for (uint32_t idx : vis_secs_) {
                 const TexturedSectionMesh& sm = sections_[idx];
-                if (sm.cu_count == 0u) continue;
-                gl::glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.cu_count), sm.cu_first);
-                ++stats.draw_calls; stats.quads_drawn += sm.cu_count;
+                if (sm.cuc_count == 0u || mdi_cursor_ >= slot_end) continue;
+                mdi_ptr_[mdi_cursor_++] = {4u, sm.cuc_count, 0u, sm.cuc_first};
+                cq += sm.cuc_count;
+            }
+            const uint32_t cc = mdi_cursor_ - cs;
+            if (cc > 0u) {
+                gl::glVertexArrayVertexBuffer(quad_vao_, 0, cuc_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+                gl::glMultiDrawArraysIndirect(
+                    GL_TRIANGLE_STRIP,
+                    reinterpret_cast<const void*>(static_cast<uintptr_t>(cs) * sizeof(DrawArraysIndirectCommand)),
+                    static_cast<GLsizei>(cc), 0);
+                ++stats.draw_calls; stats.quads_drawn += cq;
             }
         }
-        if (fl_vbo_ && fl_count_ > 0u) {
-            gl::glVertexArrayVertexBuffer(quad_vao_, 0, fl_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+        gl::glDisable(GL_CULL_FACE);
+        if (cu_vbo_ && cu_count_ > 0u && mdi_ptr_) {
+            const uint32_t cs = mdi_cursor_;
+            uint64_t cq = 0;
             for (uint32_t idx : vis_secs_) {
                 const TexturedSectionMesh& sm = sections_[idx];
-                if (sm.fl_count == 0u) continue;
+                if (sm.cu_count == 0u || mdi_cursor_ >= slot_end) continue;
+                mdi_ptr_[mdi_cursor_++] = {4u, sm.cu_count, 0u, sm.cu_first};
+                cq += sm.cu_count;
+            }
+            const uint32_t cc = mdi_cursor_ - cs;
+            if (cc > 0u) {
+                gl::glVertexArrayVertexBuffer(quad_vao_, 0, cu_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+                gl::glMultiDrawArraysIndirect(
+                    GL_TRIANGLE_STRIP,
+                    reinterpret_cast<const void*>(static_cast<uintptr_t>(cs) * sizeof(DrawArraysIndirectCommand)),
+                    static_cast<GLsizei>(cc), 0);
+                ++stats.draw_calls; stats.quads_drawn += cq;
+            }
+        }
+        if (fl_vbo_ && fl_count_ > 0u && mdi_ptr_) {
+            const uint32_t cs = mdi_cursor_;
+            uint64_t cq = 0;
+            for (uint32_t idx : vis_secs_) {
+                const TexturedSectionMesh& sm = sections_[idx];
+                if (sm.fl_count == 0u || mdi_cursor_ >= slot_end) continue;
                 const float dx = sm.bx - p.eye.x, dy = sm.by - p.eye.y, dz = sm.bz - p.eye.z;
-                if (dx * dx + dy * dy + dz * dz > 1936.0f) continue;
-                gl::glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.fl_count), sm.fl_first);
-                ++stats.draw_calls; stats.quads_drawn += sm.fl_count;
+                if (dx * dx + dy * dy + dz * dz > 784.0f) continue;  // 28m flora cutoff
+                mdi_ptr_[mdi_cursor_++] = {4u, sm.fl_count, 0u, sm.fl_first};
+                cq += sm.fl_count;
+            }
+            const uint32_t cc = mdi_cursor_ - cs;
+            if (cc > 0u) {
+                gl::glVertexArrayVertexBuffer(quad_vao_, 0, fl_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+                gl::glMultiDrawArraysIndirect(
+                    GL_TRIANGLE_STRIP,
+                    reinterpret_cast<const void*>(static_cast<uintptr_t>(cs) * sizeof(DrawArraysIndirectCommand)),
+                    static_cast<GLsizei>(cc), 0);
+                ++stats.draw_calls; stats.quads_drawn += cq;
             }
         }
     }
@@ -3968,6 +4586,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
             gl::glUniform1f(s_d_day_, day_factor);
             gl::glUniform1f(s_d_clouds_, p.clouds_enabled ? 1.0f : 0.0f);
             gl::glUniform1f(s_d_wetness_, p.wetness);
+            if (s_d_direct_exp_ >= 0) gl::glUniform1f(s_d_direct_exp_, direct_exp_u);
         } else {
             gl::glUseProgram(sky_prog_);
             gl::glUniformMatrix4fv(s_u_inv_vp_, 1, GL_FALSE, inv_vp.m);
@@ -3988,6 +4607,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
             gl::glUniform1i(s_u_dim_, p.dimension);
             gl::glUniform1f(s_u_underwater_, p.underwater ? 1.0f : 0.0f);
             if (s_u_in_lava_ >= 0) gl::glUniform1f(s_u_in_lava_, p.in_lava ? 1.0f : 0.0f);
+            if (s_u_direct_exp_ >= 0) gl::glUniform1f(s_u_direct_exp_, direct_exp_u);
         }
         gl::glBindVertexArray(dummy_vao_);
         gl::glDrawArraysInstanced(GL_TRIANGLES, 0, 3, 1);
@@ -4008,9 +4628,9 @@ void TexturedWorldRenderer::draw_translucent_pass(const TexturedFrameParams& p,
     const Vec3 sky_zen = last_light_.sky_zen, sky_hor = last_light_.sky_hor, ground_col = last_light_.ground_col;
     const float fog_inv = last_light_.fog_inv, fog_bias = last_light_.fog_bias, torch_flicker = last_light_.torch_flicker;
 
-    // 4. Translucent pass: vertex-interpolated Beer-Lambert water + foam + waterfall + glass (ZERO depth blit!)
-    gl::glBindFramebuffer(GL_FRAMEBUFFER, hdr_fbo_);
-    if (tr_vbo_ && tr_count_ > 0u) {
+    // 4. Translucent pass: vertex-interpolated Beer-Lambert water + foam + waterfall + glass (1 MDI draw!)
+    gl::glBindFramebuffer(GL_FRAMEBUFFER, direct_pvp_active_ ? last_target_fbo_ : hdr_fbo_);
+    if (tr_vbo_ && tr_count_ > 0u && mdi_ptr_) {
         gl::glEnable(GL_BLEND);
         gl::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         gl::glDepthMask(GL_FALSE);
@@ -4032,6 +4652,7 @@ void TexturedWorldRenderer::draw_translucent_pass(const TexturedFrameParams& p,
         }
         gl::glUniform2f(tr_u_.fog_params, fog_inv, fog_bias);
         gl::glUniform1f(tr_u_.torch_flicker, torch_flicker);
+        if (tr_u_.direct_exp >= 0) gl::glUniform1f(tr_u_.direct_exp, direct_pvp_active_ ? direct_exposure_ : 0.0f);
         if (tr_u_.anim_count >= 0) {
             int32_t anim_remap[32]{};
             const int n_anim = static_cast<int>(std::min<size_t>(pack_meta_.anims.size(), 16u));
@@ -4053,13 +4674,25 @@ void TexturedWorldRenderer::draw_translucent_pass(const TexturedFrameParams& p,
             gl::glUniform1i(tr_u_.anim_count, n_anim);
             if (n_anim > 0) gl::glUniform2iv(tr_u_.anim_remap, n_anim, anim_remap);
         }
-        gl::glBindVertexArray(quad_vao_);
-        gl::glVertexArrayVertexBuffer(quad_vao_, 0, tr_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+        const uint32_t slot_end = (mdi_slot_ + 1u) * kMaxMdiCmds;
+        const uint32_t ts = mdi_cursor_;
+        uint64_t tq = 0;
         for (uint32_t idx : vis_secs_) {
             const TexturedSectionMesh& sm = sections_[idx];
-            if (sm.tr_count == 0u) continue;
-            gl::glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(sm.tr_count), sm.tr_first);
-            ++stats.draw_calls; stats.quads_drawn += sm.tr_count;
+            if (sm.tr_count == 0u || mdi_cursor_ >= slot_end) continue;
+            mdi_ptr_[mdi_cursor_++] = {4u, sm.tr_count, 0u, sm.tr_first};
+            tq += sm.tr_count;
+        }
+        const uint32_t tc = mdi_cursor_ - ts;
+        if (tc > 0u) {
+            gl::glBindVertexArray(quad_vao_);
+            gl::glBindBuffer(GL_DRAW_INDIRECT_BUFFER, mdi_vbo_);
+            gl::glVertexArrayVertexBuffer(quad_vao_, 0, tr_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+            gl::glMultiDrawArraysIndirect(
+                GL_TRIANGLE_STRIP,
+                reinterpret_cast<const void*>(static_cast<uintptr_t>(ts) * sizeof(DrawArraysIndirectCommand)),
+                static_cast<GLsizei>(tc), 0);
+            ++stats.draw_calls; stats.quads_drawn += tq;
         }
         gl::glDisable(GL_BLEND);
         gl::glDepthMask(GL_TRUE);
@@ -4071,40 +4704,56 @@ void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
                                         TexturedRenderStats& stats,
                                         uint32_t target_fbo) {
     const uint64_t t0 = now_ns();
-    const float day_factor = last_light_.day_factor;
+    if (direct_pvp_active_) {
+        gl::glBindFramebuffer(GL_FRAMEBUFFER, target_fbo);
+        gl::glViewport(0, 0, static_cast<GLsizei>(win_w_), static_cast<GLsizei>(win_h_));
+        if (query_active_) {
+            gl::glEndQuery(GL_TIME_ELAPSED);
+            query_active_ = false;
+            query_pending_ = true;
+        }
+        ++frame_idx_;
+        stats.cpu_submit_ns += (now_ns() - t0);
+        return;
+    }
 
-    // 5. HDR -> ACES Filmic + Mood Color Grading + Vignette + optional FXAA
+    // 5. HDR -> ACES Filmic + Mood Color Grading + Vignette + optional AMD FSR RCAS + optional FXAA
     gl::glBindFramebuffer(GL_FRAMEBUFFER, target_fbo);
     gl::glViewport(0, 0, static_cast<GLsizei>(win_w_), static_cast<GLsizei>(win_h_));
     gl::glDisable(GL_DEPTH_TEST);
     gl::glDisable(GL_CULL_FACE);
     gl::glBindTextureUnit(0, hdr_color_tex_);
-    const float target_exp = (1.24f * (1.0f - day_factor) + 0.72f * day_factor) * p.exposure_bias;
-    adapted_exposure_ += (target_exp - adapted_exposure_) * 0.08f;
     const float exposure = std::clamp(adapted_exposure_, 0.65f, 1.38f);
+    const float rcas = p.rcas_sharpen ? std::clamp(p.rcas_strength, 0.0f, 1.0f) : 0.0f;
+    const float inv_w = 1.0f / static_cast<float>(hdr_w_);
+    const float inv_h = 1.0f / static_cast<float>(hdr_h_);
     if (p.fxaa) {
         const bool need_mood = (p.mood_id != 0 || p.hurt_vignette > 0.01f || p.low_hp_vignette > 0.01f ||
                                 p.on_fire_vignette > 0.01f || p.underwater || p.in_lava);
         if (need_mood) {
             gl::glUseProgram(resolve_fxaa_mood_prog_);
-            gl::glUniform2f(r_fxaa_m_inv_res_, 1.0f / static_cast<float>(hdr_w_), 1.0f / static_cast<float>(hdr_h_));
+            gl::glUniform2f(r_fxaa_m_inv_res_, inv_w, inv_h);
             gl::glUniform1f(r_fxaa_m_exposure_, exposure);
             gl::glUniform1i(r_fxaa_m_mood_, p.mood_id);
             gl::glUniform1f(r_fxaa_m_vig_, p.hurt_vignette);
             gl::glUniform1f(r_fxaa_m_uw_, p.underwater ? 1.0f : 0.0f);
             if (r_fxaa_m_extra_ >= 0) gl::glUniform2f(r_fxaa_m_extra_, p.low_hp_vignette, p.on_fire_vignette);
+            if (r_fxaa_m_rcas_ >= 0) gl::glUniform1f(r_fxaa_m_rcas_, rcas);
         } else {
             gl::glUseProgram(resolve_fxaa_prog_);
-            gl::glUniform2f(r_fxaa_inv_res_, 1.0f / static_cast<float>(hdr_w_), 1.0f / static_cast<float>(hdr_h_));
+            gl::glUniform2f(r_fxaa_inv_res_, inv_w, inv_h);
             gl::glUniform1f(r_fxaa_exposure_, exposure);
+            if (r_fxaa_rcas_ >= 0) gl::glUniform1f(r_fxaa_rcas_, rcas);
         }
     } else {
         gl::glUseProgram(resolve_fast_prog_);
+        if (r_fast_inv_res_ >= 0) gl::glUniform2f(r_fast_inv_res_, inv_w, inv_h);
         gl::glUniform1f(r_fast_exposure_, exposure);
         gl::glUniform1i(r_fast_mood_, p.mood_id);
         gl::glUniform1f(r_fast_vig_, p.hurt_vignette);
         gl::glUniform1f(r_fast_uw_, p.underwater ? 1.0f : 0.0f);
         if (r_fast_extra_ >= 0) gl::glUniform2f(r_fast_extra_, p.low_hp_vignette, p.on_fire_vignette);
+        if (r_fast_rcas_ >= 0) gl::glUniform1f(r_fast_rcas_, rcas);
     }
     gl::glBindVertexArray(dummy_vao_);
     gl::glDrawArraysInstanced(GL_TRIANGLES, 0, 3, 1);
@@ -4127,9 +4776,17 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
 }
 
 void TexturedWorldRenderer::destroy() {
+    for (uint32_t i = 0; i < kMdiSlots; ++i) {
+        if (fences_[i]) { gl::glDeleteSync(static_cast<GLsync>(fences_[i])); fences_[i] = nullptr; }
+    }
+    if (mdi_vbo_) {
+        if (mdi_ptr_) { gl::glUnmapNamedBuffer(mdi_vbo_); mdi_ptr_ = nullptr; }
+        gl::glDeleteBuffers(1, &mdi_vbo_); mdi_vbo_ = 0;
+    }
     if (query_active_) { gl::glEndQuery(GL_TIME_ELAPSED); query_active_ = false; }
     if (gpu_query_) { gl::glDeleteQueries(1, &gpu_query_); gpu_query_ = 0; }
     if (op_vbo_) { gl::glDeleteBuffers(1, &op_vbo_); op_vbo_ = 0; }
+    if (cuc_vbo_) { gl::glDeleteBuffers(1, &cuc_vbo_); cuc_vbo_ = 0; }
     if (cu_vbo_) { gl::glDeleteBuffers(1, &cu_vbo_); cu_vbo_ = 0; }
     if (fl_vbo_) { gl::glDeleteBuffers(1, &fl_vbo_); fl_vbo_ = 0; }
     if (tr_vbo_) { gl::glDeleteBuffers(1, &tr_vbo_); tr_vbo_ = 0; }

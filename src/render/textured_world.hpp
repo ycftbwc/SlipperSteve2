@@ -6,8 +6,13 @@
 #include "world/block_palette.hpp"
 #include "world/chunk_world.hpp"
 
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -34,21 +39,25 @@ enum QuadBucketKind : uint8_t {
 };
 
 struct TexturedMeshData {
-    std::vector<TexturedQuad> op_face[7];  // 0..5 axis faces (CPU backface-culled), 6 = diagonal log bevels
-    std::vector<TexturedQuad> cutout;
-    std::vector<TexturedQuad> flora;
+    std::vector<TexturedQuad> op_face[7];   // 0..5 axis faces (CPU backface-culled), 6 = diagonal log bevels
+    std::vector<TexturedQuad> cutout_culled;// full-cube leaves & spawner (drawn with GL_CULL_FACE enabled!)
+    std::vector<TexturedQuad> cutout;       // double-sided plants, ladders, rails, vines, fire, torches
+    std::vector<TexturedQuad> flora;        // distance-culled small tufts/flowers/bush cards
     std::vector<TexturedQuad> translucent;
+    uint64_t vis_mask = 0xFFFFFFFFFULL;
     bool empty() const {
         for (int f = 0; f < 7; ++f) {
             if (!op_face[f].empty()) return false;
         }
-        return cutout.empty() && flora.empty() && translucent.empty();
+        return cutout_culled.empty() && cutout.empty() && flora.empty() && translucent.empty();
     }
     void clear() {
         for (int f = 0; f < 7; ++f) op_face[f].clear();
+        cutout_culled.clear();
         cutout.clear();
         flora.clear();
         translucent.clear();
+        vis_mask = 0xFFFFFFFFFULL;
     }
 };
 
@@ -56,6 +65,7 @@ struct TexturedMeshOptions {
     int biome_blend = 1;     // 0=1x1, 1=3x3, 2=5x5
     bool better_snow = true;
     bool ctm = true;
+    bool emit_extra_flora = true;
 };
 
 struct TexturedSectionMesh {
@@ -63,16 +73,21 @@ struct TexturedSectionMesh {
     int32_t ox = 0, oy = 0, oz = 0;
     uint32_t op_first[7]{};
     uint32_t op_count[7]{};
+    QuadAlloc op_alloc{};    // single contiguous allocation for all 7 opaque buckets!
+    uint32_t cuc_first = 0, cuc_count = 0;
     uint32_t cu_first = 0, cu_count = 0;
     uint32_t fl_first = 0, fl_count = 0;
     uint32_t tr_first = 0, tr_count = 0;
-    QuadAlloc op_alloc[7]{};
+    QuadAlloc cuc_alloc{};
     QuadAlloc cu_alloc{};
     QuadAlloc fl_alloc{};
     QuadAlloc tr_alloc{};
+    uint64_t vis_mask = 0xFFFFFFFFFULL;
+    int32_t neighbors[6]{-1, -1, -1, -1, -1, -1};
     float bx = 0, by = 0, bz = 0;
     float ex = 8, ey = 8, ez = 8;
     float spawn_sec = -10.0f;
+    bool is_air_only = false;
     bool alive = true;
 };
 
@@ -118,12 +133,57 @@ struct Ss2PackMeta {
 
 bool load_ss2pack_meta(const std::string& path, BlockPalette& pal, Ss2PackMeta& out_meta);
 
+void build_textured_section_mesh_padded(
+    const ChunkWorld::PaddedTexturedSection& sec,
+    int32_t cx, int32_t sy, int32_t cz,
+    const BlockPalette& pal,
+    TexturedMeshData& out,
+    const TexturedMeshOptions& opts = {});
+
 void build_textured_section_mesh(
     const ChunkWorld& world,
     int32_t cx, int32_t sy, int32_t cz,
     const BlockPalette& pal,
     TexturedMeshData& out,
     const TexturedMeshOptions& opts = {});
+
+struct CompletedTexturedMesh {
+    SectionKey key;
+    uint32_t generation = 0;
+    TexturedMeshData data;
+};
+
+class TexturedMesherPool {
+public:
+    TexturedMesherPool() = default;
+    ~TexturedMesherPool();
+
+    TexturedMesherPool(const TexturedMesherPool&) = delete;
+    TexturedMesherPool& operator=(const TexturedMesherPool&) = delete;
+
+    void start(const BlockPalette* palette, size_t num_threads = 2);
+    void stop();
+    void enqueue(ChunkWorld::DirtyTexturedSnapshot&& snap, const TexturedMeshOptions& opts);
+    void clear_queues();
+    void drain_completed(size_t max_count, std::vector<CompletedTexturedMesh>& out);
+    size_t pending_jobs() const;
+
+private:
+    struct Job {
+        ChunkWorld::DirtyTexturedSnapshot snap;
+        TexturedMeshOptions opts;
+    };
+    void worker_loop();
+
+    const BlockPalette* palette_ = nullptr;
+    std::atomic<bool> stop_flag_{false};
+    std::vector<std::thread> workers_;
+    mutable std::mutex job_mu_;
+    std::condition_variable job_cv_;
+    std::deque<Job> job_queue_;
+    std::mutex done_mu_;
+    std::deque<CompletedTexturedMesh> done_queue_;
+};
 
 struct TexturedRenderStats {
     uint32_t draw_calls = 0;
@@ -159,6 +219,11 @@ struct TexturedFrameParams {
     float exposure_bias = 1.0f;
     float render_scale = 1.0f;
     bool fast_pvp = false;
+    bool occlusion_culling = true;
+    bool spherical_culling = true;
+    bool rcas_sharpen = false;
+    float rcas_strength = 0.25f;
+    bool bloom_enabled = false;
     float wind_x = 1.0f;
     float wind_z = 0.45f;
     Vec3 player_pos{0.0f, -1000.0f, 0.0f};
@@ -188,9 +253,16 @@ public:
     void upload_world_from_chunks(const ChunkWorld& world, const BlockPalette& pal,
                                   const TexturedMeshOptions& opts = {});
     void upsert_section(const SectionKey& key, const TexturedMeshData& md, float now_sec);
+    void upsert_empty_air_section(const SectionKey& key);
     void remove_section(const SectionKey& key);
     void clear_sections();
     void mark_shadow_dirty() { shadow_world_dirty_ = true; }
+    void wait_slot(uint32_t slot);
+    void mark_frame_complete(uint32_t slot);
+    bool is_direct_pvp_active() const { return direct_pvp_active_; }
+    float direct_exposure() const { return direct_pvp_active_ ? direct_exposure_ : 0.0f; }
+    uint32_t last_target_fbo() const { return last_target_fbo_; }
+    void set_target_fbo(uint32_t fbo) { last_target_fbo_ = fbo; }
 
     uint64_t total_quads() const { return total_quads_; }
     uint32_t total_sections() const { return live_section_count_; }
@@ -235,6 +307,19 @@ private:
     bool upload_pack_textures(const std::string& tex_compress);
     void update_world_shadow(const TexturedFrameParams& p, const Vec3& sun_dir, TexturedRenderStats& stats);
     bool ensure_pool_alloc(uint32_t& vbo, uint32_t& cap, RangePool& pool, uint32_t count, QuadAlloc& out_a);
+    void link_neighbors(uint32_t idx);
+    void unlink_neighbors(uint32_t idx);
+    void free_section_allocs(TexturedSectionMesh& sm);
+    bool use_direct_pvp(const TexturedFrameParams& p) const;
+
+    struct DrawArraysIndirectCommand {
+        uint32_t count;
+        uint32_t instance_count;
+        uint32_t first;
+        uint32_t base_instance;
+    };
+    static constexpr uint32_t kMaxMdiCmds = 16384u;
+    static constexpr uint32_t kMdiSlots = 3u;
 
     bool streaming_ = false;
     uint32_t op_prog_ = 0;
@@ -251,18 +336,32 @@ private:
     uint32_t resolve_fast_prog_ = 0;
     uint32_t dummy_vao_ = 0;
     uint32_t quad_vao_ = 0;
-    uint32_t op_vbo_ = 0, cu_vbo_ = 0, fl_vbo_ = 0, tr_vbo_ = 0;
-    uint32_t op_cap_ = 0, cu_cap_ = 0, fl_cap_ = 0, tr_cap_ = 0;
-    uint32_t op_count_ = 0, cu_count_ = 0, fl_count_ = 0, tr_count_ = 0;
+    uint32_t op_vbo_ = 0, cuc_vbo_ = 0, cu_vbo_ = 0, fl_vbo_ = 0, tr_vbo_ = 0;
+    uint32_t op_cap_ = 0, cuc_cap_ = 0, cu_cap_ = 0, fl_cap_ = 0, tr_cap_ = 0;
+    uint32_t op_count_ = 0, cuc_count_ = 0, cu_count_ = 0, fl_count_ = 0, tr_count_ = 0;
+    uint32_t mdi_vbo_ = 0;
+    DrawArraysIndirectCommand* mdi_ptr_ = nullptr;
+    uint32_t mdi_slot_ = 0;
+    uint32_t mdi_cursor_ = 0;
+    void* fences_[kMdiSlots]{};
     uint64_t total_quads_ = 0;
     uint32_t live_section_count_ = 0;
 
     RangePool op_pool_{1048576u};
+    RangePool cuc_pool_{262144u};
     RangePool cu_pool_{262144u};
     RangePool fl_pool_{262144u};
     RangePool tr_pool_{131072u};
     std::unordered_map<SectionKey, uint32_t, SectionKeyHash> section_map_;
     std::vector<uint32_t> free_sections_;
+    std::vector<uint8_t> bfs_visited_;
+    struct BfsNode { uint32_t idx; uint8_t enter_face; uint8_t forbid_mask; };
+    std::vector<BfsNode> bfs_queue_;
+    std::vector<uint32_t> op_fx_secs_;
+    std::vector<uint32_t> op_fade_secs_;
+    bool direct_pvp_active_ = false;
+    float direct_exposure_ = 0.72f;
+    uint32_t last_target_fbo_ = 0;
 
     uint32_t albedo_arr_ = 0;
     uint32_t normal_arr_ = 0;
@@ -315,19 +414,19 @@ private:
         int32_t dyn_count = -1, dyn_pos_r = -1, dyn_col = -1;
         int32_t anim_count = -1, anim_remap = -1;
         int32_t wind_vec = -1, player_pos = -1, season_tint = -1;
-        int32_t pbr_strength = -1, mood_id = -1;
+        int32_t pbr_strength = -1, mood_id = -1, direct_exp = -1;
     };
     WorldUniforms op_u_{}, op_fx_u_{}, op_pvp_u_{}, cu_u_{}, tr_u_{};
     int32_t tr_u_wave_cs_ = -1;
     int32_t sh_op_vp_ = -1, sh_cu_vp_ = -1, sh_cu_time_ = -1;
     int32_t s_u_inv_vp_ = -1, s_u_eye_ = -1, s_u_sun_dir_ = -1, s_u_time_ = -1;
     int32_t s_u_tod_ = -1, s_u_zen_ = -1, s_u_hor_ = -1, s_u_day_ = -1;
-    int32_t s_u_clouds_ = -1, s_u_dim_ = -1, s_u_underwater_ = -1, s_u_in_lava_ = -1, s_u_wetness_ = -1, s_u_moon_right_ = -1;
+    int32_t s_u_clouds_ = -1, s_u_dim_ = -1, s_u_underwater_ = -1, s_u_in_lava_ = -1, s_u_wetness_ = -1, s_u_moon_right_ = -1, s_u_direct_exp_ = -1;
     int32_t s_d_inv_vp_ = -1, s_d_eye_ = -1, s_d_sun_dir_ = -1, s_d_zen_ = -1, s_d_hor_ = -1;
-    int32_t s_d_time_ = -1, s_d_day_ = -1, s_d_clouds_ = -1, s_d_wetness_ = -1;
-    int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1;
-    int32_t r_fxaa_m_inv_res_ = -1, r_fxaa_m_exposure_ = -1, r_fxaa_m_mood_ = -1, r_fxaa_m_vig_ = -1, r_fxaa_m_uw_ = -1, r_fxaa_m_extra_ = -1;
-    int32_t r_fast_exposure_ = -1, r_fast_mood_ = -1, r_fast_vig_ = -1, r_fast_uw_ = -1, r_fast_extra_ = -1;
+    int32_t s_d_time_ = -1, s_d_day_ = -1, s_d_clouds_ = -1, s_d_wetness_ = -1, s_d_direct_exp_ = -1;
+    int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1, r_fxaa_rcas_ = -1;
+    int32_t r_fxaa_m_inv_res_ = -1, r_fxaa_m_exposure_ = -1, r_fxaa_m_mood_ = -1, r_fxaa_m_vig_ = -1, r_fxaa_m_uw_ = -1, r_fxaa_m_extra_ = -1, r_fxaa_m_rcas_ = -1;
+    int32_t r_fast_inv_res_ = -1, r_fast_exposure_ = -1, r_fast_mood_ = -1, r_fast_vig_ = -1, r_fast_uw_ = -1, r_fast_extra_ = -1, r_fast_rcas_ = -1;
 };
 
 }  // namespace ss

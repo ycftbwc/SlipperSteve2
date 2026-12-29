@@ -53,7 +53,8 @@ public:
         uint32_t frame_slot,
         float wind_x = 1.0f,
         float wind_z = 0.45f,
-        bool underwater = false);
+        bool underwater = false,
+        float direct_exp = 0.0f);
 
     uint32_t last_particle_count() const { return last_count_; }
 
@@ -82,6 +83,7 @@ private:
     int32_t u_vp_loc_ = -1;
     int32_t u_right_loc_ = -1;
     int32_t u_up_loc_ = -1;
+    int32_t u_direct_exp_loc_ = -1;
 
     std::vector<Emitter> emitters_;
     std::vector<BurstParticle> bursts_;

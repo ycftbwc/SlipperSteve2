@@ -15,7 +15,8 @@
 namespace ss {
 
 // Computes a 6x6 face-connectivity visibility mask (bits f1*6 + f2).
-// Bit is 1 iff a path of non-opaque blocks connects face f1 to face f2 inside the 16x16x16 section.
+// Bit is 1 iff a path of non-occluding blocks connects face f1 to face f2 inside the 16x16x16 section.
+uint64_t compute_section_visibility_padded(const uint16_t* blocks18, const BlockPalette& pal);
 uint64_t compute_section_visibility(const PaddedSection& sec, const BlockPalette& pal);
 
 // Greedy-meshes a 16x16x16 section into separate opaque and translucent PackedQuad lists.

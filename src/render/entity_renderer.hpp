@@ -47,6 +47,7 @@ struct EntityLightParams {
     int dyn_light_count = 0;
     bool capes_enabled = true;
     float day_factor = 1.0f;
+    float direct_exp = 0.0f;
 };
 
 struct alignas(16) EntityPartGPU {
@@ -141,9 +142,10 @@ private:
     int32_t u_dyn_count_loc_ = -1;
     int32_t u_dyn_pos_r_loc_ = -1;
     int32_t u_dyn_col_loc_ = -1;
+    int32_t u_direct_exp_loc_ = -1;
     int32_t u_sh_light_vp_loc_ = -1;
     int32_t pvp_vp_ = -1, pvp_eye_ = -1, pvp_sun_dir_ = -1, pvp_sun_col_ = -1;
-    int32_t pvp_sky_zen_ = -1, pvp_sky_hor_ = -1, pvp_ground_col_ = -1, pvp_fog_params_ = -1;
+    int32_t pvp_sky_zen_ = -1, pvp_sky_hor_ = -1, pvp_ground_col_ = -1, pvp_fog_params_ = -1, pvp_direct_exp_ = -1;
 
     uint32_t vao_ = 0;
     uint32_t cube_vbo_ = 0;

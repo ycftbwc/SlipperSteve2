@@ -100,7 +100,7 @@ def read_str_buf(buf: bytes, pos: int):
     return buf[pos:pos + ln].decode("utf-8", "replace"), pos + ln
 
 
-def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False, lobby_stress: bool = False) -> bytearray:
+def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False, lobby_stress: bool = False, pika_hub: bool = False) -> bytearray:
     """Builds 16x16x16 uint16 LE block-state array (id<<4 | meta) for a test BedWars arena."""
     blocks = bytearray(4096 * 2)
     base_x = cx * 16
@@ -255,6 +255,98 @@ def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False
                             continue
                         if not (lx == tx and lz == tz and ly < 69):
                             set_w(lx, ly, lz, 18, 0)
+    if pika_hub:
+        # Dense 17x17 Pika-Network-style multi-level hub:
+        # - Solid ground + ornate castle walls/arches/towers/stained-glass skylights/banners/chests/trees
+        # - Floating walkways at y=40..48 (explicitly tests block undersides at y<=48!) & y=68..72
+        # - Rushing waterfall into central plaza lake + bridges + fences + stairs + slabs
+        if -60 <= base_x <= 60 and -60 <= base_z <= 60:
+            for lz in range(16):
+                wz = base_z + lz
+                for lx in range(16):
+                    wx = base_x + lx
+                    ax, az = abs(wx), abs(wz)
+                    if ax <= 56 and az <= 56:
+                        if base_y <= 61 < base_y + 16:
+                            set_b(lx, 61 - base_y, lz, 1, 0)
+                        if base_y <= 62 < base_y + 16:
+                            set_b(lx, 62 - base_y, lz, 98 if (ax <= 24 and az <= 24) else 3, 0)
+                        if base_y <= 63 < base_y + 16:
+                            if ax <= 24 and az <= 24:
+                                pat = ((wx + wz) & 3) == 0
+                                set_b(lx, 63 - base_y, lz, 155 if pat else 98, 0)
+                            elif (ax <= 4 or az <= 4):
+                                set_b(lx, 63 - base_y, lz, 98, 2 if ((wx ^ wz) & 1) else 0)
+                            else:
+                                set_b(lx, 63 - base_y, lz, 2, 0)
+                                if (wx * 7 + wz * 13) % 19 == 0:
+                                    set_w(wx, 64, wz, 31, 1)
+                        # Ornate outer castle curtain wall with crenellations & stained glass arches
+                        if (ax == 26 and az <= 26) or (az == 26 and ax <= 26):
+                            opening = (ax <= 4 or az <= 4)
+                            for wy in range(64, 78):
+                                if opening and wy <= 71:
+                                    continue
+                                if (wy in (67, 68, 69, 70)) and ((wx + wz) % 6 in (2, 3)):
+                                    set_w(wx, wy, wz, 95, (wx + wz) & 15)
+                                else:
+                                    set_w(wx, wy, wz, 98 if wy < 76 else 44, 0)
+                        # 4 corner towers with quartz ribs & lanterns
+                        for tx, tz in ((-26, -26), (26, -26), (-26, 26), (26, 26)):
+                            if abs(wx - tx) <= 3 and abs(wz - tz) <= 3:
+                                shell = (abs(wx - tx) == 3 or abs(wz - tz) == 3)
+                                for wy in range(64, 86):
+                                    if shell:
+                                        if wy in (69, 70, 77, 78) and (abs(wx - tx) == 0 or abs(wz - tz) == 0):
+                                            set_w(wx, wy, wz, 160, 3)
+                                        else:
+                                            set_w(wx, wy, wz, 155 if (abs(wx - tx) == 3 and abs(wz - tz) == 3) else 98, 0)
+                                if abs(wx - tx) <= 1 and abs(wz - tz) <= 1:
+                                    set_w(wx, 86, wz, 89, 0)
+                        # Central sunken lake & rushing waterfall from tower bridge
+                        if ax <= 7 and 2 <= az <= 9 and wz > 0:
+                            set_w(wx, 62, wz, 12, 0)
+                            set_w(wx, 63, wz, 9, 0)
+                        if ax == 0 and wz == 10:
+                            for wy in range(64, 75):
+                                set_w(wx, wy, wz, 98, 0)
+                        if ax == 0 and wz == 9:
+                            for wy in range(64, 74):
+                                set_w(wx, wy, wz, 8, 0)
+                        # Floating skywalk bridges at y=42 & y=46 (CRITICAL underside test at y<=48!)
+                        if (abs(wz + 12) <= 2 and ax <= 18) or (abs(wx) <= 2 and -24 <= wz <= 10):
+                            set_w(wx, 42, wz, 5, 0)
+                            if abs(wz + 12) == 2 or abs(wx) == 2:
+                                set_w(wx, 43, wz, 85, 0)
+                        if -6 <= wx <= 6 and -20 <= wz <= -10:
+                            set_w(wx, 46, wz, 98, 0)
+                            if (wx in (-6, 6) or wz in (-20, -10)) and ((wx + wz) & 1) == 0:
+                                set_w(wx, 47, wz, 139, 0)
+                        # Upper lobby balcony ring at y=69 with slabs/stairs/torches/chests/banners
+                        if 14 <= ax <= 17 and az <= 17 or 14 <= az <= 17 and ax <= 17:
+                            if not (ax <= 3 or az <= 3):
+                                set_w(wx, 69, wz, 44, 8)
+                                if ax == 14 or az == 14:
+                                    set_w(wx, 70, wz, 85, 0)
+                                    if ((wx + wz) % 7) == 0:
+                                        set_w(wx, 71, wz, 50, 5)
+            # Scattered oak/spruce trees on outer lawn ring
+            for tx in (-42, -34, 34, 42):
+                for tz in (-42, -16, 16, 42):
+                    for ty in range(64, 70):
+                        set_w(tx, ty, tz, 17, 0)
+                    for lx in range(tx - 2, tx + 3):
+                        for lz in range(tz - 2, tz + 3):
+                            for ly in (68, 69, 70, 71):
+                                if ly == 71 and abs(lx - tx) + abs(lz - tz) > 2:
+                                    continue
+                                if not (lx == tx and lz == tz and ly < 70):
+                                    set_w(lx, ly, lz, 18, 0)
+            # Banners & chests near spawn plaza
+            for bx in (-8, -4, 4, 8):
+                set_w(bx, 64, -10, 54, 2)
+                set_w(bx, 64, -8, 176, 8)
+                set_w(bx, 65, -8, 50, 5)
     return blocks
 
 
@@ -291,35 +383,35 @@ def compute_real_lighting(blocks: bytearray):
     return blk_light, sky_light
 
 
-_BULK_CACHE: dict[tuple[int, bool, bool], bytes] = {}
+_BULK_CACHE: dict[tuple[int, bool, bool, bool], bytes] = {}
 
 
-def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_stress: bool = False) -> bytes:
-    cache_key = (radius, demo_blocks, lobby_stress)
+def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_stress: bool = False, pika_hub: bool = False) -> bytes:
+    cache_key = (radius, demo_blocks, lobby_stress, pika_hub)
     cached = _BULK_CACHE.get(cache_key)
     if cached is not None:
         return cached
     cols = []
     data_buf = bytearray()
+    sec_ys = (2, 3, 4, 5) if pika_hub else (3, 4)
     for cz in range(-radius, radius + 1):
         for cx in range(-radius, radius + 1):
-            sec3 = build_pvp_chunk_section(cx, cz, 3, demo_blocks, lobby_stress)
-            sec4 = build_pvp_chunk_section(cx, cz, 4, demo_blocks, lobby_stress)
             bitmask = 0
             col_blocks = bytearray()
             col_blk_l = bytearray()
             col_sky_l = bytearray()
-            for bit, sec in ((3, sec3), (4, sec4)):
+            for bit in sec_ys:
+                sec = build_pvp_chunk_section(cx, cz, bit, demo_blocks, lobby_stress, pika_hub)
                 non_empty = any(sec)
                 if non_empty or (bit == 3 and bitmask == 0):
                     bitmask |= (1 << bit)
                     col_blocks.extend(sec)
-                    if lobby_stress and non_empty:
+                    if (lobby_stress or pika_hub) and non_empty:
                         bl, sl = compute_real_lighting(sec)
                         col_blk_l.extend(bl)
                         col_sky_l.extend(sl)
                     else:
-                        col_blk_l.extend(b"\x00" * 2048 if lobby_stress else b"\xFF" * 2048)
+                        col_blk_l.extend(b"\x00" * 2048 if (lobby_stress or pika_hub) else b"\xFF" * 2048)
                         col_sky_l.extend(b"\xFF" * 2048)
             cols.append((cx, cz, bitmask))
             data_buf.extend(col_blocks)
@@ -340,11 +432,12 @@ def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_s
 
 class ClientSession:
     def __init__(self, conn: socket.socket, radius: int, demo_blocks: bool = False,
-                 lobby_stress: bool = False, hold_slot: int = -1):
+                 lobby_stress: bool = False, hold_slot: int = -1, pika_hub: bool = False):
         self.conn = conn
         self.radius = radius
         self.demo_blocks = demo_blocks
         self.lobby_stress = lobby_stress
+        self.pika_hub = pika_hub
         self.hold_slot = hold_slot
         self.thr = -1
         self.tx_lock = threading.Lock()
@@ -417,9 +510,11 @@ class ClientSession:
             # JoinGame
             self.send_packet(0x01, struct.pack(">iBbBB", 1, 0, 0, 1, 20) + pack_str("default") + b"\x00")
             # Stream PvP arena chunks (S26 MapChunkBulk)
-            self.send_packet(0x26, build_map_chunk_bulk_payload(self.radius, self.demo_blocks, self.lobby_stress))
+            self.send_packet(0x26, build_map_chunk_bulk_payload(self.radius, self.demo_blocks, self.lobby_stress, self.pika_hub))
             # PosLook (spawn overlooking mid, demo garden, or lobby plaza)
-            if self.lobby_stress:
+            if self.pika_hub:
+                self.send_packet(0x08, struct.pack(">dddffB", 0.5, 65.8, -20.5, 0.0, 10.0, 0))
+            elif self.lobby_stress:
                 self.send_packet(0x08, struct.pack(">dddffB", 0.5, 65.8, -22.5, 0.0, 12.0, 0))
             elif self.demo_blocks:
                 self.send_packet(0x08, struct.pack(">dddffB", 0.0, 65.5, -22.5, 0.0, 14.0, 0))
@@ -504,6 +599,43 @@ class ClientSession:
                     # Armor stand (type=30) with index 10 byte bit 0x10 = marker flag
                     meta = bytes([10, 0x10, 0x7F])
                     self.send_packet(0x0F, pack_varint(eid) + struct.pack(">Biiibbbhhh", 30, hx, int(66.5 * 32), hz, 0, 0, 0, 0, 0, 0) + meta)
+            if self.pika_hub:
+                import math
+                armor_sets = [(310, 311, 312, 313), (306, 307, 308, 309), (314, 315, 316, 317), (298, 299, 300, 301)]
+                for i in range(60):
+                    eid = 500 + i
+                    ring = 7.0 + (i % 4) * 5.0
+                    ang = i * 2.0 * math.pi / 60.0
+                    px = int(round(math.cos(ang) * ring * 32.0))
+                    pz = int(round((-4.0 + math.sin(ang) * ring) * 32.0))
+                    yaw_b = int(round(((math.degrees(math.atan2(-math.cos(ang), -math.sin(ang)))) % 360.0) * 256.0 / 360.0)) & 0xFF
+                    if yaw_b >= 128:
+                        yaw_b -= 256
+                    pu = b"\x00" * 14 + struct.pack(">H", 200 + i)
+                    held_id = 50 if (i % 15 == 0) else (276 if (i % 3 == 0) else (261 if (i % 3 == 1) else 322))
+                    self.send_packet(0x0C, pack_varint(eid) + pu + struct.pack(">iiibb", px, int(64 * 32), pz, yaw_b, 0) + struct.pack(">h", held_id) + b"\x7f")
+                    aset = armor_sets[i & 3]
+                    self.send_packet(0x04, pack_varint(eid) + struct.pack(">h", 4) + pack_slot(aset[0], 1, 0))
+                    self.send_packet(0x04, pack_varint(eid) + struct.pack(">h", 3) + pack_slot(aset[1], 1, 0))
+                    self.send_packet(0x04, pack_varint(eid) + struct.pack(">h", 2) + pack_slot(aset[2], 1, 0))
+                    self.send_packet(0x04, pack_varint(eid) + struct.pack(">h", 1) + pack_slot(aset[3], 1, 0))
+                for i in range(40):
+                    eid = 600 + i
+                    hx = int(round((-10.0 + (i % 10) * 2.2) * 32.0))
+                    hy = int(round((65.5 + (i // 10) * 0.45) * 32.0))
+                    hz = int(round((-11.0 - (i // 10) * 1.5) * 32.0))
+                    meta = bytes([10, 0x10, 0x7F])
+                    self.send_packet(0x0F, pack_varint(eid) + struct.pack(">Biiibbbhhh", 30, hx, hy, hz, 0, 0, 0, 0, 0, 0) + meta)
+                # 12 dropped ground items (S0E SpawnObject type=2 + S1C EntityMetadata idx=10 type=5 ItemStack!)
+                drop_items = [276, 264, 322, 2, 5, 368, 261, 46, 310, 266, 345, 50]
+                for i, iid in enumerate(drop_items):
+                    eid = 700 + i
+                    ix = int(round((-5.5 + i * 1.0) * 32.0))
+                    iy = int(round(64.25 * 32.0))
+                    iz = int(round(-16.0 * 32.0))
+                    self.send_packet(0x0E, pack_varint(eid) + struct.pack(">biiibb", 2, ix, iy, iz, 0, 0) + struct.pack(">i", 0))
+                    meta_item = bytes([(5 << 5) | 10]) + pack_slot(iid, 1 if iid >= 260 else 16, 0) + b"\x7F"
+                    self.send_packet(0x1C, pack_varint(eid) + meta_item)
             self.send_chat("Welcome to Mock189! Type /register or /login or /switch.")
 
             def keepalive_loop():
@@ -623,21 +755,22 @@ def main():
     ap.add_argument("--chunks", type=int, default=8)
     ap.add_argument("--demo-blocks", action="store_true")
     ap.add_argument("--lobby-stress", action="store_true")
+    ap.add_argument("--pika-hub", action="store_true")
     ap.add_argument("--hold-slot", type=int, default=-1)
     ap.add_argument("--once", action="store_true")
     args = ap.parse_args()
 
-    if args.lobby_stress:
-        build_map_chunk_bulk_payload(args.chunks, args.demo_blocks, True)
+    if args.pika_hub or args.lobby_stress:
+        build_map_chunk_bulk_payload(args.chunks, args.demo_blocks, args.lobby_stress, args.pika_hub)
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((args.host, args.port))
     srv.listen(8)
-    print(f"[mock] Listening on {args.host}:{args.port} (chunks={args.chunks}, demo={args.demo_blocks}, lobby={args.lobby_stress}, slot={args.hold_slot})", flush=True)
+    print(f"[mock] Listening on {args.host}:{args.port} (chunks={args.chunks}, demo={args.demo_blocks}, lobby={args.lobby_stress}, pika={args.pika_hub}, slot={args.hold_slot})", flush=True)
 
     while True:
         conn, _ = srv.accept()
-        sess = ClientSession(conn, args.chunks, args.demo_blocks, args.lobby_stress, args.hold_slot)
+        sess = ClientSession(conn, args.chunks, args.demo_blocks, args.lobby_stress, args.hold_slot, args.pika_hub)
         if args.once:
             sess.run()
             break
