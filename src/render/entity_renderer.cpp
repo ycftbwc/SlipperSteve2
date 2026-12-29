@@ -1830,12 +1830,14 @@ void EntityRenderer::render_first_person_hand(
     const float use_sw = st.anim_17 ? sp : 0.0f;
     switch (st.use_kind) {
         case ItemUseKind::SWORD_BLOCK:
+            M = mat4_mul(M, mat4_translate(0.0f, 0.22f, 0.0f));
             transform_fp_item(M, equip, use_sw, st.hand_scale);
             do_block_transforms(M);
             break;
         case ItemUseKind::FOOD:
         case ItemUseKind::GOLDEN_APPLE:
         case ItemUseKind::DRINK:
+            M = mat4_mul(M, mat4_translate(0.18f, 0.16f, 0.0f));
             perform_drinking_transforms(M, std::max(0.0f, st.use_max_ticks - st.use_ticks), st.use_max_ticks);
             transform_fp_item(M, equip, use_sw, st.hand_scale);
             break;
