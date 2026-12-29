@@ -572,18 +572,34 @@ def compute_real_lighting(blocks: bytearray):
     return blk_light, sky_light
 
 
-_BULK_CACHE: dict[tuple[int, bool, bool, bool, bool], bytes] = {}
+_BULK_CACHE: dict[tuple[int, bool, bool, bool, bool], list[bytes]] = {}
 
 
-def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_stress: bool = False, pika_hub: bool = False, big_map: bool = False) -> bytes:
+def build_map_chunk_bulk_batches(radius: int, demo_blocks: bool = False, lobby_stress: bool = False, pika_hub: bool = False, big_map: bool = False) -> list[bytes]:
     cache_key = (radius, demo_blocks, lobby_stress, pika_hub, big_map)
     cached = _BULK_CACHE.get(cache_key)
     if cached is not None:
         return cached
-    cols = []
-    data_buf = bytearray()
     sec_ys = (2, 3, 4, 5, 6) if big_map else ((2, 3, 4, 5) if pika_hub else (3, 4))
     real_lit = (lobby_stress or pika_hub or big_map)
+    max_raw = 1_500_000  # stay safely under MC 1.8.9's 2 MiB per-packet compressed data_len cap
+    batches: list[bytes] = []
+    cols = []
+    data_buf = bytearray()
+
+    def flush():
+        if not cols:
+            return
+        out = bytearray()
+        out.append(1)  # skyLightSent = true
+        out.extend(pack_varint(len(cols)))
+        for cx_i, cz_i, bm_i in cols:
+            out.extend(struct.pack(">iiH", cx_i, cz_i, bm_i))
+        out.extend(data_buf)
+        batches.append(bytes(out))
+        cols.clear()
+        data_buf.clear()
+
     for cz in range(-radius, radius + 1):
         for cx in range(-radius, radius + 1):
             bitmask = 0
@@ -603,21 +619,22 @@ def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_s
                     else:
                         col_blk_l.extend(b"\x00" * 2048 if real_lit else b"\xFF" * 2048)
                         col_sky_l.extend(b"\xFF" * 2048)
+            col_len = len(col_blocks) + len(col_blk_l) + len(col_sky_l) + 256
+            if cols and len(data_buf) + col_len + (len(cols) + 1) * 10 > max_raw:
+                flush()
             cols.append((cx, cz, bitmask))
             data_buf.extend(col_blocks)
             data_buf.extend(col_blk_l)
             data_buf.extend(col_sky_l)
             data_buf.extend(b"\x01" * 256)              # biomes
 
-    out = bytearray()
-    out.append(1)  # skyLightSent = true
-    out.extend(pack_varint(len(cols)))
-    for cx, cz, bm in cols:
-        out.extend(struct.pack(">iiH", cx, cz, bm))
-    out.extend(data_buf)
-    result = bytes(out)
-    _BULK_CACHE[cache_key] = result
-    return result
+    flush()
+    _BULK_CACHE[cache_key] = batches
+    return batches
+
+
+def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_stress: bool = False, pika_hub: bool = False, big_map: bool = False) -> bytes:
+    return build_map_chunk_bulk_batches(radius, demo_blocks, lobby_stress, pika_hub, big_map)[0]
 
 
 class ClientSession:
@@ -701,8 +718,9 @@ class ClientSession:
 
             # JoinGame
             self.send_packet(0x01, struct.pack(">iBbBB", 1, 0, 0, 1, 20) + pack_str("default") + b"\x00")
-            # Stream PvP arena chunks (S26 MapChunkBulk)
-            self.send_packet(0x26, build_map_chunk_bulk_payload(self.radius, self.demo_blocks, self.lobby_stress, self.pika_hub, self.big_map))
+            # Stream PvP arena chunks (S26 MapChunkBulk, split under MC 1.8.9 2 MiB packet limit)
+            for batch in build_map_chunk_bulk_batches(self.radius, self.demo_blocks, self.lobby_stress, self.pika_hub, self.big_map):
+                self.send_packet(0x26, batch)
             # PosLook (spawn overlooking mid, demo garden, lobby plaza, or big-map cathedral avenue)
             if self.big_map:
                 self.send_packet(0x08, struct.pack(">dddffB", 0.5, 67.5, -52.5, 0.0, 6.0, 0))
@@ -961,7 +979,8 @@ def main():
 
     chunks = 11 if (args.big_map and args.chunks == 8) else args.chunks
     if args.pika_hub or args.lobby_stress or args.big_map:
-        build_map_chunk_bulk_payload(chunks, args.demo_blocks, args.lobby_stress, args.pika_hub, args.big_map)
+        bs = build_map_chunk_bulk_batches(chunks, args.demo_blocks, args.lobby_stress, args.pika_hub, args.big_map)
+        print(f"[mock] Built {len(bs)} S26 batches (max={max(len(b) for b in bs)} B)", flush=True)
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((args.host, args.port))

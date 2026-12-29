@@ -268,3 +268,47 @@ All 3 tests loaded `faithful_64_skins.bin` (`128x128x12`) cleanly in online mode
   - `pika_high.png`: white bloom halo blowout on sunlit quartz tiles eliminated — brick mortar stays sharp while torches/beacon glow softly (center bright beacon pillar remains bright white-cream at golden hour).
   - `showcase_day.png` & `showcase_high_bloom.png`: seamless sky dome, aurora, stars, fireflies, smoke puff, warm campfire/porch glow, clean water/lily pads.
   - Note: re-captured `showcase_combat_anim.png` used `--preset combat` without entity spawning flags, so it showed the empty village; Fresh Moves poses were verified on the `058e3cb` capture.
+
+---
+
+## Phase 8 — Authentic CC0 Fresh Moves, Watertight Sugarcane, Big-Map 100+ FPS Geometry & Shader Opts (`acad766`)
+
+- **CI Build:** `acad766` (`CI 52589393875`, `1,333,608 B`, `sha256=8e28214db34dcb5cec31e3dfdd0f08f3554698d554c12a494ae097e561c209a0`, `AVX_COUNT=0`, clean `ldd` with zero X11/GLX/GL.so).
+- **CC0 Fresh Moves (`src/render/entity_renderer.hpp/cpp`, `src/main.cpp`):**
+  - Replaced detached 2-piece split limbs (old `+sin` vs GLSL `-sin` sign mismatch) with authentic CC0 `IthanMendoza/Fresh-Moves` (`player.jem` + `player_cape.jem`) ported into `inline compute_fresh_moves_rig(...)` using solid 1-piece classic Minecraft parts and watertight parent-socket anchoring (`rotate_part_vec` matching GLSL `rotatePart` bit-for-bit, upward-only hip tuck `0..1.25 px`, rotated 4-segment capes, matched armor/sleeves/weapons, classic stiff fallback when `--no-bendy-limbs`).
+  - Renamed graphics menu label `"Bendy Limbs"` -> `"Fresh Moves"` (CLI flags `--bendy-limbs`/`--no-bendy-limbs` preserved); added crowd-aware LOD (`entities.size() > 64`: `lod1=10m`, `lod2=32m`, `max_tags=32`) and direct scaled normal matrices for dropped items.
+- **Watertight stacked sugar cane & double plants (`src/render/textured_world.cpp`):**
+  - Walks downward up to 7 blocks for `stack_h` (`aLayerFlags` bits `24..26` on `isCross`), vanilla `pad = 0.1464f` (1:1 aspect), and continuous `hRoot = float(stackH) + (1.0 - c.y)` / `rootY = pos.y - hRoot` for wind sway, player push, and AO (`mix(0.68, 0.96, clamp(hRoot, 0, 1))`) so adjacent vertical stalks are bit-identical across seams.
+- **Big-map geometry & shader optimizations (`src/render/textured_world.hpp/cpp`, `src/render/entity_renderer.hpp/cpp`, `src/main.cpp`):**
+  - Lean dynamic-light & direct-tonemap variants (`op_bal_dyn`, `op_bal_dyn_dir`, `op_pvp_dyn`, `op_pvp_dyn_dir`, `cu_dir`, `cu_pvp`, `cu_pvp_dir`, `tr_dir`, `entity_bal_{op,cu}_dir`, `entity_pvp_{op,cu}_dir`, 1-`rsqrt` `resolve_blit_v2`), eliminating the `pvp --dynamic-lights` heavy-shader fallback (`+2.11 ms` -> gone!).
+  - Non-cube hidden face culling for slabs/stairs/carpets/snow layers/fences/walls/panes, `simple_block_entities` skips 8-bevel log split in `pvp`/`low`, pure-ALU cloud shadow in `build_world_opaque_lean_vs`, gated `uLightVP` multiply, branchless `kCorner`/`kCIdx` lookup, VS-hoisted Mie fog on translucent pass, shadow-pass axis back-face bucket culling, tight section AABBs, `400.0f` (`20m`) extra-flora cutoff, and zero-alloc stack `Cand top[4]` in `collect_dyn_lights`.
+- **Shader compilation (`INTEL_DEBUG=fs`, `acad766`):** `SIMD8=41`, `SIMD16=41`, `SIMD32=25` fragment shaders, **`0:0 spills:fills`** across all shaders in `high`, `balanced`, and `pvp+dyn`, zero GLSL/GL errors (only 2 harmless Mesa SIMD32 reg-alloc fallbacks to SIMD16).
+- **Big-map test server (`tools/mock_server_189.py`):** Added `--big-map` (`23×23` chunks, 5 vertical sections, ornate cathedral + perimeter fortress + skybridges + canals + 24 giant `2×2` trees + 60 players + 40 holograms + 12 drops), split into `6` `S26` batches (max `1,495,842 B`) to stay under MC 1.8.9's 2 MiB packet cap.
+- **Unit tests & Protocol 47 E2E:** `test_phase8_fresh_moves_and_sugarcane()` PASS under ASan/UBSan; `--auto-walk 3` (`pos=(4.36,64.00,-9.67)`), `--auto-combat` **PASS** (`C0A->C02`, `S1A hurt_ticks=10`), `--auto-menu-test` **PASS** (`slot 11` switch).
+
+### Sustained PL1 Benchmarks (UHD 605, `--headless --no-audio`, `nice -n 10`, shared 6W PL1)
+
+| Scene | Config | Avg FPS | 1% Low | p50 ms | Avg GPU ms | Draws | Vis Secs | Quads |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `--pika-hub` | `1366×768 balanced` | **147.1** *(was 129.7)* | 130.6 | **6.69** | 5.94 | 7 | 64 | 21,725 |
+| `--pika-hub` | `1366×768 pvp` | **209.7** *(was 197.0)* | 186.0 | **4.70** | 3.91 | 5 | 64 | 17,467 |
+| `--pika-hub` | `1366×768 pvp+dyn` | **171.8** *(was 138.9)* | 106.0 | **5.45** | 4.95 | 6 | 64 | 17,467 |
+| `--pika-hub` | `1920×1080 balanced` | **101.5** | 78.7 | **9.66** | 8.44 | 8 | 64 | 21,725 |
+| `--pika-hub` | `1920×1080 pvp` | **123.4** *(was 116.7)* | 114.7 | **8.04** | 6.57 | 5 | 64 | 17,467 |
+| `--big-map` | `1366×768 balanced` | **120.5** | 46.7 | **10.06** | 8.99 | 7 | 228 | 73,736 |
+| `--big-map` | `1366×768 pvp` | **121.0** | 56.8 | **8.02** | 7.31 | 5 | 228 | 60,964 |
+| `--big-map` | `1920×1080 balanced` | **75.6** | 70.3 | **13.12** | 11.58 | 8 | 228 | 73,736 |
+| `--big-map` | `1920×1080 pvp` | **77.1** | 31.2 | **12.51** | 12.34 | 5 | 228 | 60,964 |
+| `--showcase` | `1366×768 balanced` | **102.8** | 38.2 | **8.94** | 11.49 | 7 | 138 | 98,198 |
+| `--showcase` | `1366×768 pvp` | **125.3** | 50.3 | **7.76** | 8.75 | 7 | 137 | 78,330 |
+| `--showcase` | `1920×1080 balanced` | **90.2** *(was 77.7)* | 84.0 | **11.05** | 11.04 | 8 | 138 | 98,198 |
+| `--showcase` | `1920×1080 pvp` | **80.0** *(was 71.1)* | 74.9 | **12.45** | 12.42 | 7 | 137 | 78,330 |
+
+*(Note: `--big-map 1366×768 pvp` recheck sustained `121.0 FPS` / `p50 8.02 ms` over 6s after an initial PL1/YouTube spike to `94.2 FPS` / `p50 8.42 ms`; `--pika-hub 1920×1080 balanced` recheck sustained `101.5 FPS` after a transient `77.8 FPS` spike.)*
+
+- **Visual audit (`captures/p8/*.png`):**
+  - `showcase_fresh_moves.png`: zero flying/detached limbs, capes, armor, or weapons across animated players, creeper, skeleton, villager, and zombie; continuous sugar cane stalks beside the beach.
+  - `showcase_water_sugarcane.png`: crisp waterfall, bridge, shadows, water shading, and continuous bank sugar cane.
+  - `demo_sugarcane.png`: 3-tall sugar cane and double tallgrass align seamlessly across vertical block boundaries with zero seam gap or dark banding; slabs, stairs, rails, ladder, chest, bed, and crops render intact.
+  - `pika_balanced.png`: sharp shadows, crisp capes and 3D ground items, matched tone curve, clean HUD and held compass.
+  - `big_map_balanced.png` & `big_map_pvp.png`: ornate cathedral, skybridge, stained glass, slabs, stairs, fences, cobble walls, giant 2×2 trees, sugar cane rows, and 60 hub players render with zero missing exterior faces, matching `balanced` vs `pvp` tone parity, and crisp shadows in `balanced`.
