@@ -274,7 +274,6 @@ uniform float uDirectExp;
 uniform float uWetness;
 uniform float uUnderwater;
 uniform float uInLava;
-uniform float uDirectExp;
 uniform int uDynLightCount;
 uniform vec4 uDynLightPosR[4];
 uniform vec4 uDynLightCol[4];
