@@ -1164,7 +1164,7 @@ void test_entities_and_combat() {
     ss::get_block_collision_boxes_fast(0, 65, 2, 30 << 4, &pillar_w, phys_empty);
     SS_CHECK(phys_empty.empty());
     ss::get_block_collision_boxes_fast(0, 66, 2, (65 << 4) | 2, &pillar_w, phys_empty);
-    SS_CHECK(phys_empty.size() == 1u && std::fabs((phys_empty[0].max_z - phys_empty[0].min_z) - 0.125) < 1e-6);
+    SS_CHECK(phys_empty.count == 1u && std::fabs((phys_empty.data[0].max_z - phys_empty.data[0].min_z) - 0.125) < 1e-6);
     ss::RaycastResult web_hit{}, lad_hit{};
     SS_CHECK(ss::raycast_world_block(ss::Vec3{0.5f, 65.5f, 0.0f}, ss::Vec3{0.0f, 0.0f, 1.0f}, 4.5, pillar_w, web_hit));
     SS_CHECK(web_hit.kind == ss::RaycastResult::Kind::BLOCK && web_hit.bx == 0 && web_hit.by == 65 && web_hit.bz == 2);
@@ -2472,16 +2472,16 @@ void test_phase6_ladder_and_hud_fixes() {
         ss::ChunkWorld w;
         ss::SmallBoxList boxes;
         ss::get_block_collision_boxes_fast(0, 64, 0, (65u << 4) | 2u, &w, boxes);
-        SS_CHECK(boxes.size() == 1u && std::fabs(boxes[0].min_z - 0.875) < 1e-6 && std::fabs(boxes[0].max_z - 1.0) < 1e-6);
+        SS_CHECK(boxes.count == 1u && std::fabs(boxes.data[0].min_z - 0.875) < 1e-6 && std::fabs(boxes.data[0].max_z - 1.0) < 1e-6);
         boxes.clear();
         ss::get_block_collision_boxes_fast(0, 64, 0, (65u << 4) | 3u, &w, boxes);
-        SS_CHECK(boxes.size() == 1u && std::fabs(boxes[0].min_z - 0.0) < 1e-6 && std::fabs(boxes[0].max_z - 0.125) < 1e-6);
+        SS_CHECK(boxes.count == 1u && std::fabs(boxes.data[0].min_z - 0.0) < 1e-6 && std::fabs(boxes.data[0].max_z - 0.125) < 1e-6);
         boxes.clear();
         ss::get_block_collision_boxes_fast(0, 64, 0, (65u << 4) | 4u, &w, boxes);
-        SS_CHECK(boxes.size() == 1u && std::fabs(boxes[0].min_x - 0.875) < 1e-6 && std::fabs(boxes[0].max_x - 1.0) < 1e-6);
+        SS_CHECK(boxes.count == 1u && std::fabs(boxes.data[0].min_x - 0.875) < 1e-6 && std::fabs(boxes.data[0].max_x - 1.0) < 1e-6);
         boxes.clear();
         ss::get_block_collision_boxes_fast(0, 64, 0, (65u << 4) | 5u, &w, boxes);
-        SS_CHECK(boxes.size() == 1u && std::fabs(boxes[0].min_x - 0.0) < 1e-6 && std::fabs(boxes[0].max_x - 0.125) < 1e-6);
+        SS_CHECK(boxes.count == 1u && std::fabs(boxes.data[0].min_x - 0.0) < 1e-6 && std::fabs(boxes.data[0].max_x - 0.125) < 1e-6);
     }
 
     // 2. Ladder climbing physics: walking into a vertical ladder column (meta=2 on +Z face) climbs upward
@@ -2512,7 +2512,7 @@ void test_phase6_ladder_and_hud_fixes() {
         SS_CHECK(w.apply_map_chunk_bulk(bulk.buf.data(), bulk.buf.size()));
 
         ss::PlayerPhysics phys;
-        phys.set_position_and_rotation(5.5, 65.0, 5.2, 0.0f, 0.0f);  // facing +Z toward ladder
+        phys.reset_spawn(5.5, 65.0, 5.2, 0.0f, 0.0f);  // facing +Z toward ladder
         phys.on_ground = true;
         ss::PlayerInput in{};
         in.forward = true;
