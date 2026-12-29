@@ -173,6 +173,7 @@ private:
     ChunkColumn16& get_or_create(int32_t cx, int32_t cz);
     void mark_dirty_with_neighbors(int32_t cx, int32_t sy, int32_t cz);
     void mark_block_dirty(int wx, int wy, int wz);
+    void refresh_light_after_edit(int wx, int wy, int wz, uint16_t state);
     void unload_chunk(int32_t cx, int32_t cz);
     bool parse_chunk_column_payload(
         ChunkColumn16& col, uint16_t bitmask, bool continuous, bool has_skylight,
