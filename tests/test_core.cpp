@@ -2602,6 +2602,100 @@ void test_phase7_audio_and_smooth_anim() {
     std::printf("[PASS] test_phase7_audio_and_smooth_anim\n");
 }
 
+void test_phase8_fresh_moves_and_sugarcane() {
+    constexpr float kPx = 1.0f / 16.0f;
+    auto dist = [](const ss::Vec3& a, const ss::Vec3& b) {
+        const float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    };
+
+    // 1. Fresh Moves & classic rig watertight joint invariants across 7 poses
+    struct PoseCase {
+        const char* name;
+        float swing, amt, swing_p, sneak, sprint, air, land, hurt;
+        int16_t held;
+        bool using_item, ladder;
+        float dy_vel;
+    };
+    const PoseCase cases[] = {
+        {"idle",   0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1,  false, false,  0.0f},
+        {"walk",   1.7f, 0.6f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1,  false, false,  0.0f},
+        {"sprint", 3.1f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 276, false, false,  0.0f},
+        {"sneak",  2.2f, 0.4f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1,  false, false,  0.0f},
+        {"jump",   1.2f, 0.8f, 0.0f, 0.0f, 0.5f, 1.0f, 0.0f, 0.0f, -1,  false, false,  0.2f},
+        {"swing",  0.8f, 0.5f, 0.5f, 0.0f, 0.4f, 0.0f, 0.0f, 0.2f, 276, false, false,  0.0f},
+        {"block",  0.5f, 0.3f, 0.2f, 0.0f, 0.0f, 0.0f, 0.3f, 0.0f, 276, true,  false,  0.0f},
+    };
+    const float sh_len = std::sqrt(25.0f + 4.0f) * kPx;
+    const float cape_off_len = std::sqrt(0.8f * 0.8f + 2.05f * 2.05f) * kPx;
+    for (int mode = 0; mode < 2; ++mode) {
+        const bool fm = (mode == 1);
+        for (const PoseCase& pc : cases) {
+            const ss::FreshMovesRig rig = ss::compute_fresh_moves_rig(
+                42, 2.35f, -12.0f, pc.swing, pc.amt, pc.swing_p, pc.sneak, pc.sprint,
+                pc.air, pc.land, pc.hurt, pc.hurt > 0.0f, pc.held, pc.using_item,
+                pc.ladder, 65.2f, pc.dy_vel, fm);
+            // Neck/head remains attached to torso top
+            SS_CHECK(dist(rig.head_piv, rig.body_top) <= 1.15f * kPx);
+            // Shoulders strictly rigid relative to body_top
+            SS_CHECK(std::fabs(dist(rig.body_top, rig.r_shoulder) - sh_len) < 1e-5f);
+            SS_CHECK(std::fabs(dist(rig.body_top, rig.l_shoulder) - sh_len) < 1e-5f);
+            // Waist strictly 12 px from body_top
+            SS_CHECK(std::fabs(dist(rig.body_top, rig.waist) - 12.0f * kPx) < 1e-5f);
+            // Hips stay anchored horizontally at 1.95 px and tuck upward-only (0..1.25 px)
+            const float rh_dx = rig.r_hip.x - rig.waist.x, rh_dz = rig.r_hip.z - rig.waist.z;
+            const float lh_dx = rig.l_hip.x - rig.waist.x, lh_dz = rig.l_hip.z - rig.waist.z;
+            SS_CHECK(std::fabs(std::sqrt(rh_dx * rh_dx + rh_dz * rh_dz) - 1.95f * kPx) < 1e-5f);
+            SS_CHECK(std::fabs(std::sqrt(lh_dx * lh_dx + lh_dz * lh_dz) - 1.95f * kPx) < 1e-5f);
+            const float r_lift = rig.r_hip.y - rig.waist.y;
+            const float l_lift = rig.l_hip.y - rig.waist.y;
+            SS_CHECK(r_lift >= -1e-6f && r_lift <= 1.25f * kPx + 1e-5f);
+            SS_CHECK(l_lift >= -1e-6f && l_lift <= 1.25f * kPx + 1e-5f);
+            // Cape top attached to upper back; all 4 cape segments strictly 4 px apart
+            SS_CHECK(std::fabs(dist(rig.body_top, rig.cape_top) - cape_off_len) < 1e-5f);
+            SS_CHECK(dist(rig.cape_top, rig.cape_seg_piv[0]) < 1e-6f);
+            for (int si = 0; si < 3; ++si) {
+                SS_CHECK(std::fabs(dist(rig.cape_seg_piv[si], rig.cape_seg_piv[si + 1]) - 4.0f * kPx) < 1e-5f);
+            }
+        }
+    }
+
+    // 2. Stacked sugar cane seam continuity (matches build_world_cutout_vs exactly)
+    const float base_y = 64.0f;
+    auto eval_cane = [](float pos_y, float c_y, uint32_t lf, float& h_root, float& root_y, float& sway_mask, float& ao) {
+        const uint32_t is_cross = (lf >> 28u) & 1u;
+        const uint32_t stack_h = (is_cross != 0u) ? ((lf >> 24u) & 7u) : 0u;
+        h_root = static_cast<float>(stack_h) + (1.0f - c_y);
+        root_y = pos_y - h_root;
+        sway_mask = h_root / (1.0f + 0.35f * h_root);
+        const float t = std::clamp(h_root, 0.0f, 1.0f);
+        ao = 0.68f + (0.96f - 0.68f) * t;
+    };
+    for (uint32_t k = 0; k < 2; ++k) {
+        const uint32_t lf_k  = (k << 24u) | (1u << 28u);
+        const uint32_t lf_k1 = ((k + 1u) << 24u) | (1u << 28u);
+        const float seam_y = base_y + static_cast<float>(k + 1u);
+        float h0, r0, s0, a0, h1, r1, s1, a1;
+        eval_cane(seam_y, 0.0f, lf_k,  h0, r0, s0, a0);  // top edge of block k
+        eval_cane(seam_y, 1.0f, lf_k1, h1, r1, s1, a1);  // bottom edge of block k+1
+        SS_CHECK(h0 == h1 && r0 == r1 && s0 == s1 && a0 == a1);
+        SS_CHECK(std::fabs(r0 - base_y) < 1e-6f);
+    }
+
+    // 3. Non-cube block shapes stay non-occluding so neighboring full cubes keep exterior faces
+    ss::BlockPalette pal;
+    pal.init_defaults(false);
+    pal.enable_full_visuals();
+    for (uint16_t st : {uint16_t{44 << 4}, uint16_t{(44 << 4) | 8}, uint16_t{53 << 4},
+                        uint16_t{67 << 4}, uint16_t{78 << 4}, uint16_t{85 << 4},
+                        uint16_t{139 << 4}, uint16_t{102 << 4}}) {
+        SS_CHECK(!pal.occludes_for_state(st));
+        SS_CHECK(pal.shape_for_state(st) != ss::SHAPE_CUBE);
+    }
+
+    std::printf("[PASS] test_phase8_fresh_moves_and_sugarcane\n");
+}
+
 }  // namespace
 
 int main() {
@@ -2624,6 +2718,7 @@ int main() {
     test_phase5c_complete();
     test_phase6_ladder_and_hud_fixes();
     test_phase7_audio_and_smooth_anim();
+    test_phase8_fresh_moves_and_sugarcane();
     std::printf("All SlipperSteve2 tests passed.\n");
     return 0;
 }

@@ -341,10 +341,17 @@ private:
     uint32_t op_bal_prog_ = 0;
     uint32_t op_bal_direct_prog_ = 0;
     uint32_t op_bal_dyn_prog_ = 0;
+    uint32_t op_bal_dyn_direct_prog_ = 0;
     uint32_t op_pvp_prog_ = 0;
     uint32_t op_pvp_direct_prog_ = 0;
+    uint32_t op_pvp_dyn_prog_ = 0;
+    uint32_t op_pvp_dyn_direct_prog_ = 0;
     uint32_t cu_prog_ = 0;
+    uint32_t cu_direct_prog_ = 0;
+    uint32_t cu_pvp_prog_ = 0;
+    uint32_t cu_pvp_direct_prog_ = 0;
     uint32_t tr_prog_ = 0;
+    uint32_t tr_direct_prog_ = 0;
     uint32_t sky_prog_ = 0;
     uint32_t sky_day_prog_ = 0;
     uint32_t sky_bake_prog_ = 0;
@@ -393,6 +400,8 @@ private:
     bool direct_pvp_active_ = false;
     float direct_exposure_ = 0.72f;
     uint32_t last_target_fbo_ = 0;
+    int32_t anim_remap_[32]{};
+    int n_anim_ = 0;
 
     uint32_t albedo_arr_ = 0;
     float albedo_aniso_ = 2.0f;
@@ -470,8 +479,10 @@ private:
         int32_t pbr_strength = -1, mood_id = -1, direct_exp = -1;
         int32_t clouds_en = -1, day_factor = -1;
     };
-    WorldUniforms op_u_{}, op_fx_u_{}, op_bal_u_{}, op_bal_dir_u_{}, op_bal_dyn_u_{}, op_pvp_u_{}, op_pvp_dir_u_{}, cu_u_{}, tr_u_{};
-    int32_t tr_u_wave_cs_ = -1;
+    WorldUniforms op_u_{}, op_fx_u_{}, op_bal_u_{}, op_bal_dir_u_{}, op_bal_dyn_u_{}, op_bal_dyn_dir_u_{};
+    WorldUniforms op_pvp_u_{}, op_pvp_dir_u_{}, op_pvp_dyn_u_{}, op_pvp_dyn_dir_u_{};
+    WorldUniforms cu_u_{}, cu_dir_u_{}, cu_pvp_u_{}, cu_pvp_dir_u_{}, tr_u_{}, tr_dir_u_{};
+    int32_t tr_u_wave_cs_ = -1, tr_dir_u_wave_cs_ = -1;
     int32_t sh_op_vp_ = -1, sh_cu_vp_ = -1, sh_cu_time_ = -1;
     int32_t s_u_inv_vp_ = -1, s_u_eye_ = -1, s_u_sun_dir_ = -1, s_u_time_ = -1;
     int32_t s_u_tod_ = -1, s_u_zen_ = -1, s_u_hor_ = -1, s_u_day_ = -1;

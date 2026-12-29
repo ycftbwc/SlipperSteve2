@@ -100,7 +100,7 @@ def read_str_buf(buf: bytes, pos: int):
     return buf[pos:pos + ln].decode("utf-8", "replace"), pos + ln
 
 
-def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False, lobby_stress: bool = False, pika_hub: bool = False) -> bytearray:
+def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False, lobby_stress: bool = False, pika_hub: bool = False, big_map: bool = False) -> bytearray:
     """Builds 16x16x16 uint16 LE block-state array (id<<4 | meta) for a test BedWars arena."""
     blocks = bytearray(4096 * 2)
     base_x = cx * 16
@@ -255,6 +255,195 @@ def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False
                             continue
                         if not (lx == tx and lz == tz and ly < 69):
                             set_w(lx, ly, lz, 18, 0)
+    if big_map:
+        # Massive 23x23-chunk ornate cathedral & perimeter fortress hub (120k-250k+ quads, 250+ visible sections)
+        # Heavy real-world mix of slabs, stairs, fences, cobble walls, stained glass, water canals, giant leaf trees
+        if -96 <= base_x <= 80 and -96 <= base_z <= 80:
+            for lz in range(16):
+                wz = base_z + lz
+                az = abs(wz)
+                for lx in range(16):
+                    wx = base_x + lx
+                    ax = abs(wx)
+                    if ax > 88 or az > 88:
+                        continue
+                    # Deep stone foundation + landscaped plaza/meadow ground (y=60..63)
+                    if base_y <= 60 < base_y + 16:
+                        set_b(lx, 60 - base_y, lz, 1, 0)
+                    if base_y <= 61 < base_y + 16:
+                        set_b(lx, 61 - base_y, lz, 1 if (ax <= 66 and az <= 66) else 3, 0)
+                    if base_y <= 62 < base_y + 16:
+                        in_canal = ((ax in (8, 9, 10) and 28 <= az <= 60) or (az in (8, 9, 10) and 28 <= ax <= 60))
+                        set_b(lx, 62 - base_y, lz, 12 if in_canal else (98 if (ax <= 34 and az <= 34) else 3), 0)
+                    if base_y <= 63 < base_y + 16:
+                        in_canal = ((ax in (8, 9, 10) and 28 <= az <= 60) or (az in (8, 9, 10) and 28 <= ax <= 60))
+                        if in_canal:
+                            set_b(lx, 63 - base_y, lz, 9, 0)
+                        elif ax <= 34 and az <= 34:
+                            pat = ((wx + wz) & 3) == 0
+                            set_b(lx, 63 - base_y, lz, 155 if pat else 98, 2 if ((wx ^ wz) & 3) == 1 else 0)
+                        elif ax <= 7 or az <= 7:
+                            set_b(lx, 63 - base_y, lz, 98, 0)
+                        elif ax in (11, 12) and 28 <= az <= 60 or az in (11, 12) and 28 <= ax <= 60:
+                            set_b(lx, 63 - base_y, lz, 44, 8)  # top stone slab canal bank
+                        else:
+                            set_b(lx, 63 - base_y, lz, 2, 0)
+                            if (wx * 7 + wz * 13) % 17 == 0 and ax < 62 and az < 62:
+                                set_w(wx, 64, wz, 31, 1)
+                    # Canal bank walls, fences & slab footbridges
+                    if (ax == 11 and 28 <= az <= 60 and (az % 4 != 0)) or (az == 11 and 28 <= ax <= 60 and (ax % 4 != 0)):
+                        if az in (40, 41, 42) or ax in (40, 41, 42):
+                            pass
+                        else:
+                            set_w(wx, 64, wz, 139 if ((wx + wz) & 1) == 0 else 85, 0)
+                    if (ax in (8, 9, 10, 11) and az in (40, 41, 42)) or (az in (8, 9, 10, 11) and ax in (40, 41, 42)):
+                        set_w(wx, 64, wz, 44, 0)
+                    # Central multi-story ornate cathedral (|wx|<=26, |wz|<=26, y=64..102)
+                    if ax <= 26 and az <= 26:
+                        on_wall = (ax == 26 or az == 26)
+                        on_inner = (ax == 16 and az <= 16) or (az == 16 and ax <= 16)
+                        on_rib = (ax % 6 == 0) or (az % 6 == 0)
+                        gate = (ax <= 5 or az <= 5)
+                        if on_wall:
+                            for wy in range(64, 84):
+                                if gate and wy <= 73:
+                                    continue
+                                if wy in (68, 69, 70, 71, 76, 77, 78, 79) and ((wx + wz) % 6 in (2, 3)):
+                                    set_w(wx, wy, wz, 95, (wx + wz + wy) & 15)
+                                elif wy == 83:
+                                    set_w(wx, wy, wz, 44, 0)
+                                else:
+                                    set_w(wx, wy, wz, 155 if on_rib else 98, 0)
+                        if on_inner:
+                            for wy in range(64, 92):
+                                if gate and wy <= 75:
+                                    continue
+                                if wy in (78, 79, 80, 81, 84, 85, 86) and ((wx + wz) % 4 in (1, 2)):
+                                    set_w(wx, wy, wz, 160, (wx + wz) & 15)
+                                else:
+                                    set_w(wx, wy, wz, 155 if on_rib else 98, 0)
+                        # Upper slab balconies + fence railings at y=74 and y=82
+                        if (17 <= ax <= 25 and 17 <= az <= 25) or (17 <= ax <= 25 and az in (17, 25)) or (17 <= az <= 25 and ax in (17, 25)):
+                            if not (ax <= 5 or az <= 5):
+                                if 21 <= ax <= 25 or 21 <= az <= 25:
+                                    set_w(wx, 74, wz, 44, 8)
+                                    if ax == 21 or az == 21:
+                                        set_w(wx, 75, wz, 85, 0)
+                        # Stepped stair cathedral roof (y=84..93 over outer nave, y=92..100 over inner choir)
+                        outer_d = max(ax, az)
+                        if 17 <= outer_d <= 27:
+                            ry = 83 + (27 - outer_d)
+                            if 64 <= ry <= 102:
+                                set_w(wx, ry, wz, 67 if (outer_d & 1) else 53, 2 if wz < 0 else 3)
+                        if outer_d <= 16:
+                            ry = 92 + (16 - outer_d) // 2
+                            set_w(wx, ry, wz, 98 if (outer_d & 1) else 44, 0)
+                            if outer_d == 0:
+                                set_w(wx, ry + 1, wz, 89, 0)
+                                set_w(wx, ry + 2, wz, 139, 0)
+                        # Twin cathedral bell towers at (-16,-16) & (16,-16) + apse spires at (±16,16)
+                        for tx, tz in ((-18, -18), (18, -18), (-18, 18), (18, 18)):
+                            dx_t, dz_t = abs(wx - tx), abs(wz - tz)
+                            if dx_t <= 3 and dz_t <= 3:
+                                shell = (dx_t == 3 or dz_t == 3)
+                                for wy in range(64, 102):
+                                    if shell:
+                                        if wy in (86, 87, 94, 95) and (dx_t == 0 or dz_t == 0):
+                                            set_w(wx, wy, wz, 160, 11)
+                                        elif wy == 101 and ((dx_t + dz_t) & 1):
+                                            set_w(wx, wy, wz, 139, 0)
+                                        else:
+                                            set_w(wx, wy, wz, 155 if (dx_t == 3 and dz_t == 3) else 98, 0)
+                                if dx_t <= 1 and dz_t <= 1:
+                                    set_w(wx, 100, wz, 44, 8)
+                                    if dx_t == 0 and dz_t == 0:
+                                        set_w(wx, 101, wz, 89, 0)
+                                        set_w(wx, 102, wz, 139, 0)
+                        # Interior cathedral stair pews & glowstone chandeliers
+                        if 6 <= az <= 14 and 3 <= ax <= 13 and (az % 2 == 0):
+                            set_w(wx, 64, wz, 53, 2)
+                        if ax in (0, 8) and az in (0, 8):
+                            set_w(wx, 82, wz, 85, 0)
+                            set_w(wx, 81, wz, 89, 0)
+                    # Grand entrance staircases along the 4 avenues (|wx|<=5, 27<=|wz|<=31)
+                    if ax <= 4 and 27 <= az <= 30:
+                        set_w(wx, 64 + (30 - az), wz, 67, 2 if wz < 0 else 3)
+                    # Perimeter fortress curtain wall at |wx|==64 or |wz|==64 with crenellations & arches
+                    if (ax == 64 and az <= 64) or (az == 64 and ax <= 64):
+                        gate = (ax <= 5 or az <= 5)
+                        for wy in range(64, 79):
+                            if gate and wy <= 72:
+                                continue
+                            if wy == 78:
+                                set_w(wx, wy, wz, 44 if ((wx + wz) & 1) == 0 else 139, 0)
+                            elif wy in (70, 71, 72) and ((wx + wz) % 6 in (2, 3)):
+                                set_w(wx, wy, wz, 95, 11)
+                            else:
+                                set_w(wx, wy, wz, 98, 0)
+                    if (ax == 63 and az <= 63) or (az == 63 and ax <= 63):
+                        if not (ax <= 5 or az <= 5):
+                            set_w(wx, 75, wz, 44, 8)
+                            if ((wx + wz) % 8) == 0:
+                                set_w(wx, 76, wz, 50, 5)
+                    # 4 fortress corner bastions + elevated skybridges connecting to cathedral
+                    for bx, bz in ((-64, -64), (64, -64), (-64, 64), (64, 64)):
+                        dx_b, dz_b = abs(wx - bx), abs(wz - bz)
+                        if dx_b <= 5 and dz_b <= 5:
+                            shell = (dx_b == 5 or dz_b == 5)
+                            for wy in range(64, 86):
+                                if shell:
+                                    if wy in (72, 73, 80, 81) and (dx_b == 0 or dz_b == 0):
+                                        set_w(wx, wy, wz, 160, 4)
+                                    elif wy == 85:
+                                        set_w(wx, wy, wz, 139 if ((dx_b + dz_b) & 1) else 44, 0)
+                                    else:
+                                        set_w(wx, wy, wz, 155 if (dx_b == 5 and dz_b == 5) else 98, 0)
+                            if dx_b <= 2 and dz_b <= 2:
+                                set_w(wx, 85, wz, 89 if (dx_b == 0 and dz_b == 0) else 44, 0)
+                    # Elevated stone-slab & fence skybridges linking outer wall (64) to cathedral (26)
+                    if (ax <= 2 and 27 <= az <= 62) or (az <= 2 and 27 <= ax <= 62):
+                        set_w(wx, 75, wz, 44, 8)
+                        if ax == 2 or az == 2:
+                            set_w(wx, 76, wz, 139 if ((wx + wz) & 1) == 0 else 85, 0)
+                            if ((wx + wz) % 6) == 0:
+                                set_w(wx, 77, wz, 50, 5)
+            # 24 giant custom 2x2-trunk trees with dense layered leaf canopies!
+            tree_coords = [
+                (-48, -48), (-36, -48), (36, -48), (48, -48),
+                (-48, -32), (48, -32), (-48, 32), (48, 32),
+                (-48, 48), (-36, 48), (36, 48), (48, 48),
+                (-36, -24), (36, -24), (-36, 24), (36, 24),
+                (-24, -42), (24, -42), (-24, 42), (24, 42),
+                (-54, -18), (54, -18), (-54, 18), (54, 18),
+            ]
+            for tx, tz in tree_coords:
+                if abs(tx - (base_x + 8)) > 14 or abs(tz - (base_z + 8)) > 14:
+                    continue
+                for ty in range(64, 76):
+                    for ox in (0, 1):
+                        for oz in (0, 1):
+                            set_w(tx + ox, ty, tz + oz, 17, 0)
+                for ly in range(72, 81):
+                    rad = 4 if ly in (73, 74, 75, 76) else (3 if ly in (72, 77, 78) else 2)
+                    for lx in range(tx - rad, tx + rad + 2):
+                        for lz in range(tz - rad, tz + rad + 2):
+                            d2 = (lx - (tx + 0.5)) ** 2 + (lz - (tz + 0.5)) ** 2
+                            if d2 <= (rad + 0.35) ** 2 and not (ly < 76 and lx in (tx, tx + 1) and lz in (tz, tz + 1)):
+                                set_w(lx, ly, lz, 18, 0)
+            # Sugar cane rows along the north canal banks (y=64..66)
+            for scz in range(-50, -30, 3):
+                for scx in (-11, 11):
+                    for sy_off in (0, 1, 2):
+                        set_w(scx, 64 + sy_off, scz, 83, 0)
+            # Market stalls near spawn plaza (wool + fences + chests + lanterns)
+            for mx in (-16, 16):
+                for mz in (-46, -38):
+                    set_w(mx, 64, mz, 54, 2)
+                    set_w(mx - 2, 64, mz, 85, 0); set_w(mx - 2, 65, mz, 85, 0)
+                    set_w(mx + 2, 64, mz, 85, 0); set_w(mx + 2, 65, mz, 85, 0)
+                    for rx in range(mx - 2, mx + 3):
+                        set_w(rx, 66, mz, 35, 14 if (rx & 1) else 0)
+                    set_w(mx, 67, mz, 50, 5)
     if pika_hub:
         # Dense 17x17 Pika-Network-style multi-level hub:
         # - Solid ground + ornate castle walls/arches/towers/stained-glass skylights/banners/chests/trees
@@ -383,17 +572,18 @@ def compute_real_lighting(blocks: bytearray):
     return blk_light, sky_light
 
 
-_BULK_CACHE: dict[tuple[int, bool, bool, bool], bytes] = {}
+_BULK_CACHE: dict[tuple[int, bool, bool, bool, bool], bytes] = {}
 
 
-def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_stress: bool = False, pika_hub: bool = False) -> bytes:
-    cache_key = (radius, demo_blocks, lobby_stress, pika_hub)
+def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_stress: bool = False, pika_hub: bool = False, big_map: bool = False) -> bytes:
+    cache_key = (radius, demo_blocks, lobby_stress, pika_hub, big_map)
     cached = _BULK_CACHE.get(cache_key)
     if cached is not None:
         return cached
     cols = []
     data_buf = bytearray()
-    sec_ys = (2, 3, 4, 5) if pika_hub else (3, 4)
+    sec_ys = (2, 3, 4, 5, 6) if big_map else ((2, 3, 4, 5) if pika_hub else (3, 4))
+    real_lit = (lobby_stress or pika_hub or big_map)
     for cz in range(-radius, radius + 1):
         for cx in range(-radius, radius + 1):
             bitmask = 0
@@ -401,17 +591,17 @@ def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_s
             col_blk_l = bytearray()
             col_sky_l = bytearray()
             for bit in sec_ys:
-                sec = build_pvp_chunk_section(cx, cz, bit, demo_blocks, lobby_stress, pika_hub)
+                sec = build_pvp_chunk_section(cx, cz, bit, demo_blocks, lobby_stress, pika_hub, big_map)
                 non_empty = any(sec)
                 if non_empty or (bit == 3 and bitmask == 0):
                     bitmask |= (1 << bit)
                     col_blocks.extend(sec)
-                    if (lobby_stress or pika_hub) and non_empty:
+                    if real_lit and non_empty:
                         bl, sl = compute_real_lighting(sec)
                         col_blk_l.extend(bl)
                         col_sky_l.extend(sl)
                     else:
-                        col_blk_l.extend(b"\x00" * 2048 if (lobby_stress or pika_hub) else b"\xFF" * 2048)
+                        col_blk_l.extend(b"\x00" * 2048 if real_lit else b"\xFF" * 2048)
                         col_sky_l.extend(b"\xFF" * 2048)
             cols.append((cx, cz, bitmask))
             data_buf.extend(col_blocks)
@@ -432,12 +622,14 @@ def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_s
 
 class ClientSession:
     def __init__(self, conn: socket.socket, radius: int, demo_blocks: bool = False,
-                 lobby_stress: bool = False, hold_slot: int = -1, pika_hub: bool = False):
+                 lobby_stress: bool = False, hold_slot: int = -1, pika_hub: bool = False,
+                 big_map: bool = False):
         self.conn = conn
         self.radius = radius
         self.demo_blocks = demo_blocks
         self.lobby_stress = lobby_stress
         self.pika_hub = pika_hub
+        self.big_map = big_map
         self.hold_slot = hold_slot
         self.thr = -1
         self.tx_lock = threading.Lock()
@@ -510,9 +702,11 @@ class ClientSession:
             # JoinGame
             self.send_packet(0x01, struct.pack(">iBbBB", 1, 0, 0, 1, 20) + pack_str("default") + b"\x00")
             # Stream PvP arena chunks (S26 MapChunkBulk)
-            self.send_packet(0x26, build_map_chunk_bulk_payload(self.radius, self.demo_blocks, self.lobby_stress, self.pika_hub))
-            # PosLook (spawn overlooking mid, demo garden, or lobby plaza)
-            if self.pika_hub:
+            self.send_packet(0x26, build_map_chunk_bulk_payload(self.radius, self.demo_blocks, self.lobby_stress, self.pika_hub, self.big_map))
+            # PosLook (spawn overlooking mid, demo garden, lobby plaza, or big-map cathedral avenue)
+            if self.big_map:
+                self.send_packet(0x08, struct.pack(">dddffB", 0.5, 67.5, -52.5, 0.0, 6.0, 0))
+            elif self.pika_hub:
                 self.send_packet(0x08, struct.pack(">dddffB", 0.5, 65.8, -20.5, 0.0, 10.0, 0))
             elif self.lobby_stress:
                 self.send_packet(0x08, struct.pack(">dddffB", 0.5, 65.8, -22.5, 0.0, 12.0, 0))
@@ -555,9 +749,9 @@ class ClientSession:
             self.send_packet(0x3C, pack_str("Kills: 3") + pack_varint(0) + pack_str("pvp") + pack_varint(1))
             self.send_packet(0x02, pack_str(json.dumps({"text": "Combat Ready"})) + b"\x02")
             # Spawn opponent BotPvP (eid=200) + Zombie (eid=201)
-            if self.pika_hub:
-                bx, by, bz = int(round(-2.5 * 32)), int(round(64.0 * 32)), int(round(-19.5 * 32))
-                zx, zy, zz = int(round(4.0 * 32)), int(round(64.0 * 32)), int(round(-20.0 * 32))
+            if self.pika_hub or self.big_map:
+                bx, by, bz = int(round(-2.5 * 32)), int(round(64.0 * 32)), int(round((-48.0 if self.big_map else -19.5) * 32))
+                zx, zy, zz = int(round(4.0 * 32)), int(round(64.0 * 32)), int(round((-48.0 if self.big_map else -20.0) * 32))
             elif self.demo_blocks:
                 bx, by, bz = int(round(-6.0 * 32)), int(round(64.0 * 32)), int(round(-19.5 * 32))
                 zx, zy, zz = int(round(6.0 * 32)), int(round(64.0 * 32)), int(round(-19.5 * 32))
@@ -602,15 +796,16 @@ class ClientSession:
                     # Armor stand (type=30) with index 10 byte bit 0x10 = marker flag
                     meta = bytes([10, 0x10, 0x7F])
                     self.send_packet(0x0F, pack_varint(eid) + struct.pack(">Biiibbbhhh", 30, hx, int(66.5 * 32), hz, 0, 0, 0, 0, 0, 0) + meta)
-            if self.pika_hub:
+            if self.pika_hub or self.big_map:
                 import math
                 armor_sets = [(310, 311, 312, 313), (306, 307, 308, 309), (314, 315, 316, 317), (298, 299, 300, 301)]
+                cz_off = -34.0 if self.big_map else -4.0
                 for i in range(60):
                     eid = 500 + i
                     ring = 7.0 + (i % 4) * 5.0
                     ang = i * 2.0 * math.pi / 60.0
                     px = int(round(math.cos(ang) * ring * 32.0))
-                    pz = int(round((-4.0 + math.sin(ang) * ring) * 32.0))
+                    pz = int(round((cz_off + math.sin(ang) * ring) * 32.0))
                     yaw_b = int(round(((math.degrees(math.atan2(-math.cos(ang), -math.sin(ang)))) % 360.0) * 256.0 / 360.0)) & 0xFF
                     if yaw_b >= 128:
                         yaw_b -= 256
@@ -759,21 +954,23 @@ def main():
     ap.add_argument("--demo-blocks", action="store_true")
     ap.add_argument("--lobby-stress", action="store_true")
     ap.add_argument("--pika-hub", action="store_true")
+    ap.add_argument("--big-map", action="store_true")
     ap.add_argument("--hold-slot", type=int, default=-1)
     ap.add_argument("--once", action="store_true")
     args = ap.parse_args()
 
-    if args.pika_hub or args.lobby_stress:
-        build_map_chunk_bulk_payload(args.chunks, args.demo_blocks, args.lobby_stress, args.pika_hub)
+    chunks = 11 if (args.big_map and args.chunks == 8) else args.chunks
+    if args.pika_hub or args.lobby_stress or args.big_map:
+        build_map_chunk_bulk_payload(chunks, args.demo_blocks, args.lobby_stress, args.pika_hub, args.big_map)
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((args.host, args.port))
     srv.listen(8)
-    print(f"[mock] Listening on {args.host}:{args.port} (chunks={args.chunks}, demo={args.demo_blocks}, lobby={args.lobby_stress}, pika={args.pika_hub}, slot={args.hold_slot})", flush=True)
+    print(f"[mock] Listening on {args.host}:{args.port} (chunks={chunks}, demo={args.demo_blocks}, lobby={args.lobby_stress}, pika={args.pika_hub}, big={args.big_map}, slot={args.hold_slot})", flush=True)
 
     while True:
         conn, _ = srv.accept()
-        sess = ClientSession(conn, args.chunks, args.demo_blocks, args.lobby_stress, args.hold_slot, args.pika_hub)
+        sess = ClientSession(conn, chunks, args.demo_blocks, args.lobby_stress, args.hold_slot, args.pika_hub, args.big_map)
         if args.once:
             sess.run()
             break

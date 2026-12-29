@@ -274,7 +274,10 @@ void collect_dyn_lights(
     }
     if (!em) return;
     struct Cand { ss::Vec3 p; float r; ss::Vec3 c; float i; float d2; };
-    std::vector<Cand> cands;
+    const int cap = 4 - out_count;
+    if (cap <= 0) return;
+    Cand top[4]{};
+    int n_top = 0;
     for (const auto& [eid, e] : em->entities) {
         if (eid == self_eid || e.dead) continue;
         ss::Vec3 lc{};
@@ -290,16 +293,19 @@ void collect_dyn_lights(
             const float dx = ep.x - eye.x, dy = (ep.y + hy) - eye.y, dz = ep.z - eye.z;
             const float d2 = dx * dx + dy * dy + dz * dz;
             if (d2 <= 324.0f) {
-                cands.push_back({{ep.x, ep.y + hy, ep.z}, lr, lc, li, d2});
+                int ins = n_top;
+                while (ins > 0 && d2 < top[ins - 1].d2) --ins;
+                if (ins < cap) {
+                    const int end = std::min(n_top, cap - 1);
+                    for (int k = end; k > ins; --k) top[k] = top[k - 1];
+                    top[ins] = {{ep.x, ep.y + hy, ep.z}, lr, lc, li, d2};
+                    if (n_top < cap) ++n_top;
+                }
             }
         }
     }
-    if (cands.size() > 1u) {
-        std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d2 < b.d2; });
-    }
-    for (const Cand& cd : cands) {
-        if (out_count >= 4) break;
-        push_l(cd.p, cd.r, cd.c, cd.i);
+    for (int k = 0; k < n_top; ++k) {
+        push_l(top[k].p, top[k].r, top[k].c, top[k].i);
     }
 }
 
@@ -495,7 +501,7 @@ void draw_graphics_menu(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
             case 14: std::snprintf(val, n, "%s", cfg.effective_bloom() ? "ON" : "OFF"); return "Bloom";
             case 15: std::snprintf(val, n, "%s", cfg.low_fire ? "ON" : "OFF"); return "Low Fire";
             case 16: std::snprintf(val, n, "%s", cfg.anim_17 ? "ON" : "OFF"); return "1.7 Anims";
-            case 17: std::snprintf(val, n, "%s", cfg.bendy_limbs ? "ON" : "OFF"); return "Bendy Limbs";
+            case 17: std::snprintf(val, n, "%s", cfg.bendy_limbs ? "ON" : "OFF"); return "Fresh Moves";
             case 18: std::snprintf(val, n, "%s", cfg.first_person_body ? "ON" : "OFF"); return "FP Body";
             case 19: std::snprintf(val, n, "%s", cfg.show_keystrokes ? "ON" : "OFF"); return "Keystrokes";
             case 20: std::snprintf(val, n, "%s", cfg.show_armor_hud ? "ON" : "OFF"); return "Armor HUD";
