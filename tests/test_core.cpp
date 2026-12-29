@@ -2295,7 +2295,7 @@ void test_phase4_blocks_lighting_sounds_and_atlas() {
     SS_CHECK(ss::map_mc189_sound_name("portal.travel", sc) && sc == ss::SoundCue::Portal);
     SS_CHECK(ss::map_mc189_sound_name("random.anvil_land", sc) && sc == ss::SoundCue::Anvil);
     SS_CHECK(ss::map_mc189_sound_name("ui.button.click", sc) && sc == ss::SoundCue::MenuClick);
-    SS_CHECK(ss::map_mc189_sound_name("note.pling", sc) && sc == ss::SoundCue::Orb);
+    SS_CHECK(ss::map_mc189_sound_name("note.pling", sc) && sc == ss::SoundCue::NotePling);
 
     // 4. ItemTextureAtlas 32x32 fallback sanity (1024x512)
     ss::ItemTextureAtlas atlas;
