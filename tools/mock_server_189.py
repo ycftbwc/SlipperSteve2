@@ -555,7 +555,10 @@ class ClientSession:
             self.send_packet(0x3C, pack_str("Kills: 3") + pack_varint(0) + pack_str("pvp") + pack_varint(1))
             self.send_packet(0x02, pack_str(json.dumps({"text": "Combat Ready"})) + b"\x02")
             # Spawn opponent BotPvP (eid=200) + Zombie (eid=201)
-            if self.demo_blocks:
+            if self.pika_hub:
+                bx, by, bz = int(round(-2.5 * 32)), int(round(64.0 * 32)), int(round(-19.5 * 32))
+                zx, zy, zz = int(round(4.0 * 32)), int(round(64.0 * 32)), int(round(-20.0 * 32))
+            elif self.demo_blocks:
                 bx, by, bz = int(round(-6.0 * 32)), int(round(64.0 * 32)), int(round(-19.5 * 32))
                 zx, zy, zz = int(round(6.0 * 32)), int(round(64.0 * 32)), int(round(-19.5 * 32))
             else:

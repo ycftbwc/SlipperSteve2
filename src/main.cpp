@@ -2373,7 +2373,7 @@ int main(int argc, char** argv) {
                 if (!cfg.debug_hand_pose.empty()) {
                     hst.equip_progress = 0.0f;
                     if (cfg.debug_hand_pose == "idle")          { hst.item_id = 276; hst.damage = 0; hst.use_kind = ss::ItemUseKind::NONE; hst.swing_progress = 0.0f; }
-                    else if (cfg.debug_hand_pose == "blockhit") { hst.item_id = 276; hst.damage = 0; hst.use_kind = ss::ItemUseKind::SWORD_BLOCK; hst.swing_progress = 0.38f; }
+                    else if (cfg.debug_hand_pose == "blockhit") { hst.item_id = 276; hst.damage = 0; hst.use_kind = ss::ItemUseKind::SWORD_BLOCK; hst.swing_progress = 0.08f; }
                     else if (cfg.debug_hand_pose == "eat")      { hst.item_id = 322; hst.damage = 0; hst.use_kind = ss::ItemUseKind::GOLDEN_APPLE; hst.use_ticks = 14.0f; hst.use_max_ticks = 32.0f; }
                     else if (cfg.debug_hand_pose == "bow")      { hst.item_id = 261; hst.damage = 0; hst.use_kind = ss::ItemUseKind::BOW; hst.use_ticks = 16.0f; hst.use_max_ticks = 20.0f; }
                     else if (cfg.debug_hand_pose == "rod")      { hst.item_id = 346; hst.damage = 0; hst.use_kind = ss::ItemUseKind::NONE; }

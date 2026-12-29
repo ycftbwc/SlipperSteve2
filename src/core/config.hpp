@@ -195,7 +195,11 @@ struct Config {
     bool bendy_limbs = false;
     std::string debug_hand_pose;
 
-    float effective_render_scale(uint32_t /*win_w*/, uint32_t /*win_h*/) const {
+    float effective_render_scale(uint32_t win_w, uint32_t win_h) const {
+        if (!render_scale_explicit && quality == "balanced" &&
+            static_cast<uint64_t>(win_w) * static_cast<uint64_t>(win_h) >= 1920ULL * 1080ULL) {
+            return 0.78f;
+        }
         return render_scale;
     }
 

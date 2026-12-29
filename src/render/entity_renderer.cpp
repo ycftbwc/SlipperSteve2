@@ -34,15 +34,16 @@ constexpr uint32_t kLayerArmorIron    = 9;
 constexpr uint32_t kLayerArmorGold    = 10;
 constexpr uint32_t kLayerWhite        = 11;
 constexpr uint32_t kLayerCapeCrimson  = 12;
-constexpr uint32_t kLayerCapeCobalt   = 13;
-constexpr uint32_t kLayerCapeCreeper  = 14;
+[[maybe_unused]] constexpr uint32_t kLayerCapeCobalt   = 13;
+[[maybe_unused]] constexpr uint32_t kLayerCapeCreeper  = 14;
 constexpr uint32_t kLayerEmissive     = 15;
 
 const char* kHandItemVS = R"GLSL(#version 460 core
 uniform mat4 uMVP;
 uniform mat4 uModel;
 uniform mat3 uNormalMat;
-uniform int uMode;       // 0 = 7-slice extruded 2D pack item sprite (42 verts), 1 = 3D textured block cube (36 verts)
+uniform int uMode;       // 0 = extruded 2D pack item sprite, 1 = 3D textured block cube (36 verts)
+uniform int uSlices;     // 7 (hand, 42v), 3 (near drop, 18v), 1 (far drop, 6v)
 uniform vec4 uUVRect;    // u0, v0, u1, v1 (for mode 0)
 
 layout(location = 0) out vec2 vUV;
@@ -66,16 +67,18 @@ const vec2 kQuadUV[6] = vec2[6](
 void main() {
     vec3 local;
     if (uMode == 0) {
-        // 7-slice extruded sprite (42 verts -> exact 1/16 voxel thickness + bevel edge shading)
+        // Variable-slice extruded sprite (exact 1/16 voxel thickness + bevel edge shading)
+        int ns = max(uSlices, 1);
         int slice = gl_VertexID / 6;
         int v = gl_VertexID % 6;
-        float zOff = (float(slice) - 3.0) * 0.0105;
+        float halfS = 0.5 * float(ns - 1);
+        float zOff = (ns <= 1) ? 0.0 : (float(slice) - halfS) * (0.063 / float(ns - 1));
         vec2 q = kQuadUV[v];
         local = vec3(q.x - 0.5, 0.5 - q.y, zOff);
         vUV = mix(uUVRect.xy, uUVRect.zw, q);
         vNorm = normalize(uNormalMat * vec3(0.0, 0.0, 1.0));
         vFace = 0;
-        vSliceShade = (slice == 0 || slice == 6) ? 1.0 : 0.78;
+        vSliceShade = (ns <= 1 || slice == 0 || slice == ns - 1) ? 1.0 : 0.78;
     } else {
         int f = gl_VertexID / 6;
         int v = gl_VertexID % 6;
@@ -1255,12 +1258,13 @@ bool EntityRenderer::init(const std::string& skin_pack_path) {
     pvp_direct_exp_ = gl::glGetUniformLocation(pvp_program_, "uDirectExp");
     shadow_program_ = gl::build_or_load_cached_program("entity_shadow_v1", kEntityShadowVS, kEntityShadowFS);
     if (!shadow_program_) return false;
-    hand_item_prog_ = gl::build_or_load_cached_program("entity_hand_item_v4", kHandItemVS, kHandItemFS);
+    hand_item_prog_ = gl::build_or_load_cached_program("entity_hand_item_v5", kHandItemVS, kHandItemFS);
     if (!hand_item_prog_) return false;
     hi_mvp_ = gl::glGetUniformLocation(hand_item_prog_, "uMVP");
     hi_model_ = gl::glGetUniformLocation(hand_item_prog_, "uModel");
     hi_nmat_ = gl::glGetUniformLocation(hand_item_prog_, "uNormalMat");
     hi_mode_ = gl::glGetUniformLocation(hand_item_prog_, "uMode");
+    hi_slices_ = gl::glGetUniformLocation(hand_item_prog_, "uSlices");
     hi_uv_ = gl::glGetUniformLocation(hand_item_prog_, "uUVRect");
     hi_layers_ = gl::glGetUniformLocation(hand_item_prog_, "uLayers");
     hi_tint_ = gl::glGetUniformLocation(hand_item_prog_, "uTint");
@@ -1677,6 +1681,7 @@ void EntityRenderer::draw_dropped_items(
     if (block_albedo_arr) gl::glBindTextureUnit(1, block_albedo_arr);
 
     for (const DroppedItemDraw& d : dropped_items_) {
+        if (d.dist2 > 400.0f) continue;  // 20m ground-item cutoff
         const int16_t iid = (d.id > 0) ? d.id : 266;  // graceful gold ingot fallback if metadata pending
         const bool is_block = is_3d_block_item(iid) && block_albedo_arr != 0u && pal != nullptr;
         const float bob = std::sin(d.age / 10.0f + d.hover_start) * 0.1f + 0.1f;
@@ -1727,6 +1732,9 @@ void EntityRenderer::draw_dropped_items(
             }
             gl::glDisable(GL_CULL_FACE);
             gl::glUniform1i(hi_mode_, 0);
+            const int ns = (d.dist2 > 100.0f) ? 1 : 3;
+            const int nverts = ns * 6;
+            if (hi_slices_ >= 0) gl::glUniform1i(hi_slices_, ns);
             gl::glUniform4f(hi_uv_, uv.u0, uv.v0 * kVScale, uv.u1, uv.v1 * kVScale);
             for (int k = 0; k < passes; ++k) {
                 const float oz = static_cast<float>(k) * 0.045f;
@@ -1739,7 +1747,7 @@ void EntityRenderer::draw_dropped_items(
                 gl::glUniformMatrix4fv(hi_mvp_, 1, GL_FALSE, mvp.m);
                 gl::glUniformMatrix4fv(hi_model_, 1, GL_FALSE, M.m);
                 gl::glUniformMatrix3fv(hi_nmat_, 1, GL_FALSE, nm);
-                gl::glDrawArrays(GL_TRIANGLES, 0, 42);
+                gl::glDrawArrays(GL_TRIANGLES, 0, nverts);
             }
         }
     }
@@ -1781,12 +1789,12 @@ void EntityRenderer::render_first_person_hand(
     if (st.item_id <= 0) {
         if (st.invisible) return;
         hand_staging_.clear();
-        const float arm_x = 0.44f - sw_sq * 0.30f + bob_x;
-        const float arm_y = -0.34f - equip * 0.45f + std::sin(std::sqrt(sp) * kPi * 2.0f) * 0.16f - bob_y;
-        const float arm_z = -0.68f - sw_sin * 0.22f;
-        const float arm_pitch = 0.88f + sw_sq * 0.55f;
-        const float arm_yaw = 0.28f - sw_sq * 0.48f;
-        const float arm_roll = -0.14f + sw_sin * 0.26f;
+        const float arm_x = 0.56f - sw_sq * 0.28f + bob_x;
+        const float arm_y = -0.46f - equip * 0.45f + std::sin(std::sqrt(sp) * kPi * 2.0f) * 0.16f - bob_y;
+        const float arm_z = -0.66f - sw_sin * 0.20f;
+        const float arm_yaw = 0.45f - sw_sq * 0.42f;
+        const float arm_pitch = -2.15f - sw_sq * 0.48f;
+        const float arm_roll = -0.35f + sw_sin * 0.22f;
         push_part(hand_staging_, arm_x, arm_y, arm_z, 0.0f, 0.0f, 0.0f, 0.0f,
                   0.0f, -0.04f, 0.0f, 0.19f, 0.56f, 0.19f,
                   40, 16, 4, 12, 4, kLayerSteve, arm_yaw, arm_pitch, arm_roll, 1, 1, 1, 0.0f, 0u);
@@ -1855,7 +1863,7 @@ void EntityRenderer::render_first_person_hand(
             M = mat4_mul(M, mat4_rotate_axis_deg(-135.0f, 0.0f, 1.0f, 0.0f));
         }
         M = mat4_mul(M, mat4_rotate_axis_deg(25.0f, 0.0f, 0.0f, 1.0f));
-        M = mat4_mul(M, mat4_scale(1.7f, 1.7f, 1.7f));
+        M = mat4_mul(M, mat4_scale(0.95f, 0.95f, 0.95f));
     }
 
     float tr = 1.0f, tg = 1.0f, tb = 1.0f, ta = 1.0f;
@@ -1903,6 +1911,7 @@ void EntityRenderer::render_first_person_hand(
     } else {
         constexpr float kVScale = 512.0f / 640.0f;
         gl::glUniform1i(hi_mode_, 0);
+        if (hi_slices_ >= 0) gl::glUniform1i(hi_slices_, 7);
         gl::glUniform4f(hi_uv_, held_uv->u0, held_uv->v0 * kVScale, held_uv->u1, held_uv->v1 * kVScale);
         gl::glDisable(GL_CULL_FACE);
         gl::glBindTextureUnit(0, item_atlas_tex);
