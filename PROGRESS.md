@@ -1,9 +1,9 @@
 # SlipperSteve2 - Progress & Benchmark Log
 
-Last updated: 2026-12-28
+Last updated: 2026-12-29
 Repository: https://github.com/ycftbwc/SlipperSteve2
 Forked from: https://github.com/ycftbwc/SlipperSteve (`cf60503`)
-Latest CI-verified binary commit: `14a5436` (`CI run 52307250327` **GREEN**, `827,192 B`, sha256 `4fb0c56221d961080e2ede10b45a6452ceba7b9faf5f35f4ec903279b6b67023`, `AVX_COUNT=0`, zero `libX11`/`libGLX`/`libGL.so` linkage)
+Latest CI-verified binary commit: `8d41492` (`CI run 52515057433` **GREEN**, `1,033,432 B`, sha256 `58b5dd32ed29fe981c776362c1c1bf37bbc37f3f4eeca712cf798c35ef1977d8`, `AVX_COUNT=0`, zero `libX11`/`libGLX`/`libGL.so` linkage)
 
 ## Goal
 Most realistic, beautiful, immersive, and alive Minecraft 1.8.9 client possible on **Intel Pentium Silver N5000 / UHD 605 (Linux/Wayland, 3.6 GiB RAM)** at a **sustained 75+ FPS** (matching 76.94 Hz display, including 24-entity combat). Zero 1x1 textures, blobs, or placeholders. Default texture pack: **Faithful 64x** (`faithful-64x` Release 16).
@@ -110,3 +110,34 @@ All 3 tests loaded `faithful_64_skins.bin` (`128x128x12`) cleanly in online mode
   - `demo_blocks`: `rc=0`, **`94.4 avg FPS`** (`107.6` peak, `quads=3,812`, verified visually in `captures/p32_demo_blocks.png`)
   - `showcase`: `overview=74.9 FPS` (`105.3` prior run), `village=75.6 FPS`, `combat=65.8 FPS` (`24` animated fighters + shadows + capes + dynamic lights; `109,860 quads`)
 - **Catalog:** `IDEAS.md` tracks **150** verified Modrinth-backed ideas (**74 DONE**, **16 PARTIAL**, **52 PLANNED**, **6 OPTIONAL**, **2 DOCUMENTED**).
+
+
+## Phase 4 / 4b / 4c Complete — 168.3 FPS Busy Lobby, Upright Textured Hand, PipeWire Mixer, Flipbook Anims, 100% Non-Full Blocks (`a971a7c` → `e9263fd` → `8d41492`)
+- **Latest CI binary:** `8d41492` (`CI run 52515057433` green, `1,033,432 B`, `AVX_COUNT=0`, zero `libX11`/`libGLX`/`libGL.so` linkage, all 15 unit tests passing under ASan/UBSan).
+- **10 deliverables verified:**
+  1. **Zero system packages installed** (newest `/usr/bin` entry is Dec 19, `pi` symlink, 7+ days pre-session).
+  2. **100% non-full MC 1.8.9 block coverage**: Added all 11 missing IDs (`34, 52, 88, 117, 118, 119, 120, 122, 127, 138, 144`) + upgraded signs (`63/68`), banners (`176/177`), fire (`51`), flower pot (`140` terracotta wall crop + poppy when `meta > 0`), lever (`69`), tripwire hook (`131`), and Faithful 64x chests (`54/130/146` with outer lid `(28,0,14,14)` + 3D iron latches) and skull (`144`).
+  3. **100+ FPS busy lobby (`168.3 FPS avg`!)**: Dedicated `op_pvp_prog_`, `entity_pvp_prog_`, `sky_day_prog_` (fixing missing `uEyePos` to restore blue Rayleigh sky + fluffy clouds), 9m LabPBR cutoff, simplified 5-tap FXAA resolve, skipped redundant Overworld HDR color clear, 3-slice hand items, 14m outer-layer / 22m cape / 48m armor LOD + `<=12` shadow-caster cap, 18m entity torch filter, throttled section-based particle scan.
+  4. **Upright first-person 3D hand**: Flipped `arm_pitch` to `+0.88f + sw_sq * 0.55f`, anchored right arm at `(0.42, -0.36, -0.68)` so blue sleeve goes back into bottom-right shoulder and brown skin fist visibly grips the held item.
+  5. **Real texture-pack items in hand**: Upgraded `ItemTextureAtlas` to `1024×512` (32×32 tiles, `item_atlas_v3.bin`) loading `faithful_64.zip` with 1.8.9->1.13+ aliases; added `entity_hand_item_v2` rendering 3-slice extruded Faithful 64x item sprites (sword, compass) and 6-face textured 3D block cubes (grass block tilted showing 2 warm dirt sides + green top).
+  6. **PipeWire 48 kHz stereo 16-voice polyphonic mixer**: Rewrote `src/audio/sound_cues.cpp` (`48000 Hz 2ch S16LE`, `prebuf=0`, `pa_simple_drain`, 20 ms wake lead-in, 300 ms tail, 6-dir enclosure + sky-light Schroeder comb cave reverb, 500 Hz underwater low-pass, `PendingServerSound` volume/pitch + global lobby bypass); rebuilt `vanilla_sounds.bin` (**38 cues, 100 `.ogg` clips**, `4,890.2 KiB`). Silent zero-buffer PipeWire probe: `PROBE OK: 48000Hz 2ch S16LE prebuf=0 write_rc=0 drain_rc=0 err=0`.
+  7. **Vanilla flipbook animations (`SS2P v2`)**: Rebuilt `faithful_64.ss2pack` (`SS2P v2`, `64×64`, **434 layers**, **6 anims**: `lava_still` 20f ping-pong, `fire_0` 32f, `fire_1` 32f, `nether_portal` 32f, `prismarine` 4f ping-pong, `sea_lantern` 5f; `20.44 MB`, `unmapped_faces: 0`). Verified visibly animated fire between `f1` and `f2`.
+  8. **Dark block tops fixed**: Vanilla 1.8.9 `useNeighborBrightness` (`sample_effective_light`) + `ChunkWorld::refresh_light_after_edit` helper called in `set_block_state`, `apply_multi_block_change`, `apply_block_change` + shadow normal offset `0.115`. Verified bright tops in real-light lobby (`sky=0/blk=0` inside slabs/stairs/farmland/chests).
+  9. **1-pixel top wind-bleed fixed**: Clamped UV on single-tile cutouts (`vFlags & 256u`) in cutout VS/FS & shadow cutout FS, torch bottom V inset `0.615f`. Verified zero 1px top stripe above fire or tall grass.
+  10. **Original-code audit & `IDEAS.md` sync**: `player_physics.cpp`/`collision.cpp` unchanged; minimal targeted deltas in `entities.cpp` (+9), `session.cpp` (+54+24), `chunk_world.cpp` (+119 via clean `refresh_light_after_edit`), `world_renderer.cpp` (+12), `wayland_window.cpp` (+134), `config.hpp` (+217). Also fixed online `--benchmark` / `--screenshot` ready sync (`t_online_ready_ns`, `online_ready_frames`) and added `mock_server_189.py --lobby-stress` (cached `13 us`).
+- **Final Benchmarks (`1024×768 --fxaa --headless --no-audio`, `nice -n 10`, `8d41492`):**
+
+| Scenario | Preset / Mode | Avg FPS | 1% Low | p50 ms | GPU ms | RSS MiB | Quads |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Busy Lobby (52 ents, real light) | `--quality pvp` | **168.3** | 151.3 | 5.86 | 5.85 | 69.1 | 3,986 |
+| Busy Lobby (52 ents, real light) | `--quality balanced --render-scale 0.85` | **76.1** | 65.2 | 13.05 | 12.69 | 59.8 | 3,986 |
+| Busy Lobby (52 ents, real light) | `--quality balanced` | **61.7** | 29.1 | 16.68 | 16.29 | 60.0 | 3,986 |
+| Showcase `cave` | `--quality balanced` | **84.5** | 78.2 | 11.62 | 11.81 | 74.1 | 106,932 |
+| Showcase `village` | `--quality balanced` | **83.5** | 77.9 | 11.79 | 12.02 | 74.2 | 106,932 |
+| Showcase `water` | `--quality balanced` | **75.1** | 61.0 | 13.04 | 13.40 | 74.3 | 106,932 |
+| Showcase `overview` | `--quality balanced` | **74.6** | 70.1 | 13.22 | 13.39 | 74.1 | 106,932 |
+| Showcase `gallery` (non-full+fire) | `--quality balanced` | **70.9** | 66.4 | 13.89 | 14.06 | 74.2 | 106,932 |
+| Showcase `combat` (24 fighters) | `--quality balanced` | **67.9** | 63.6 | 14.54 | 14.46 | 74.4 | 106,932 |
+
+- **E2E (`640×480`, `e9263fd`):** `auto-walk` **467.3 FPS avg** (`313.0` 1% low, `setbacks=0`), `auto-combat` **PASS**, `auto-menu` **PASS**.
+- **Captures verified via `read_file`:** `captures/p4_lobby_hand_{sword,compass,block}.png`, `captures/p4_nonfull_fire_{f1,f2}.png`, `captures/p4_showcase_{overview,village}.png`.
