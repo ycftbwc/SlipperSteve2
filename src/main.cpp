@@ -332,7 +332,25 @@ void draw_dynamic_crosshair(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h
     hud.push_rect(cx - 1.0f, cy - 1.0f, 2.0f, 2.0f, rgba);
 }
 
-constexpr int kGfxMenuRows = 14;
+constexpr int kGfxMenuRows = 8;   // max visible rows per tab
+constexpr int kGfxTabs = 4;
+constexpr float kGfxTabBarH = 26.0f;
+int g_gfx_tab = 0;
+// Global option ids (stable): 0 Quality 1 Mood 2 Weather 3 Particles 4 Shadows 5 DynLights 6 Capes 7 Clouds 8 Fog
+// 9 FXAA 10 Time 11 FPS pill 12 Season 13 PBR 14 Bloom 15 LowFire 16 Anim1.7 17 Bendy 18 FPBody 19 Keystrokes 20 ArmorHUD 21 Coords
+const char* const kGfxTabNames[kGfxTabs] = {"Performance", "Lighting", "Animations", "Audio/UI"};
+const int kGfxTabRows[kGfxTabs][kGfxMenuRows] = {
+    {0, 4, 9, 3, 14, 11, -1, -1},
+    {1, 10, 5, 13, 8, 7, -1, -1},
+    {2, 12, 6, 15, 16, 17, 18, -1},
+    {19, 20, 21, -1, -1, -1, -1, -1},
+};
+int gfx_tab_count() {
+    int n = 0;
+    while (n < kGfxMenuRows && kGfxTabRows[g_gfx_tab][n] >= 0) ++n;
+    return n;
+}
+int gfx_row_id(int idx) { return kGfxTabRows[g_gfx_tab][std::clamp(idx, 0, kGfxMenuRows - 1)]; }
 
 ss::Vec3 season_tint_for(const std::string& season) {
     if (season == "spring") return {1.05f, 1.08f, 0.95f};
@@ -343,7 +361,7 @@ ss::Vec3 season_tint_for(const std::string& season) {
 
 void cycle_gfx_option(ss::Config& cfg, int row, int dir, bool& combat_toggle) {
     static const char* kQuals[] = {"low", "balanced", "high", "ultra", "pvp"};
-    static const char* kMoods[] = {"natural", "vibrant", "cinematic", "nostalgia", "horror"};
+    static const char* kMoods[] = {"natural", "vibrant", "cinematic", "nostalgia", "horror", "trailer", "winter", "cozy"};
     static const char* kWeath[] = {"clear", "rain", "snow"};
     static const char* kParts[] = {"off", "minimal", "decreased", "all"};
     static const char* kSeasons[] = {"default", "spring", "summer", "autumn", "winter"};
@@ -358,7 +376,7 @@ void cycle_gfx_option(ss::Config& cfg, int row, int dir, bool& combat_toggle) {
     (void)combat_toggle;
     switch (row) {
         case 0: cycle_str(cfg.quality, kQuals, 5); cfg.shadow_res = -1; break;
-        case 1: cycle_str(cfg.mood, kMoods, 5); break;
+        case 1: cycle_str(cfg.mood, kMoods, 8); break;
         case 2: cycle_str(cfg.weather, kWeath, 3); break;
         case 3: cycle_str(cfg.particles, kParts, 4); break;
         case 4: cfg.shadows = !cfg.shadows; break;
@@ -389,6 +407,14 @@ void cycle_gfx_option(ss::Config& cfg, int row, int dir, bool& combat_toggle) {
             cfg.pbr_strength = kPbrSteps[(cur + dir + 3) % 3];
             break;
         }
+        case 14: cfg.bloom = !cfg.effective_bloom(); cfg.bloom_explicit = true; break;
+        case 15: cfg.low_fire = !cfg.low_fire; break;
+        case 16: cfg.anim_17 = !cfg.anim_17; break;
+        case 17: cfg.bendy_limbs = !cfg.bendy_limbs; break;
+        case 18: cfg.first_person_body = !cfg.first_person_body; break;
+        case 19: cfg.show_keystrokes = !cfg.show_keystrokes; break;
+        case 20: cfg.show_armor_hud = !cfg.show_armor_hud; break;
+        case 21: cfg.show_coords = !cfg.show_coords; break;
         default: break;
     }
 }
@@ -396,42 +422,59 @@ void cycle_gfx_option(ss::Config& cfg, int row, int dir, bool& combat_toggle) {
 void draw_graphics_menu(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
                         const ss::Config& cfg, int sel) {
     const float mw = 400.0f;
-    const float mh = 46.0f + static_cast<float>(kGfxMenuRows) * 24.0f;
+    const float mh = 46.0f + kGfxTabBarH + static_cast<float>(kGfxMenuRows) * 24.0f;
     const float mx = std::floor((static_cast<float>(win_w) - mw) * 0.5f);
     const float my = std::floor((static_cast<float>(win_h) - mh) * 0.5f);
     hud.push_rect(mx - 2.0f, my - 2.0f, mw + 4.0f, mh + 4.0f, 0xFF88CCFFu);
     hud.push_rect(mx, my, mw, mh, 0xEB101620u);
-    hud.push_text(mx + 14.0f, my + 12.0f, 1.0f, 0xFF88DDFFu, "Graphics & Shaders (O/F9)");
+    hud.push_text(mx + 14.0f, my + 12.0f, 1.0f, 0xFF88DDFFu, "Graphics & Shaders (O/F9, PgUp/PgDn = tab)");
 
-    const char* labels[kGfxMenuRows] = {
-        "Quality", "Mood", "Weather", "Particles", "Shadows",
-        "Dyn Lights", "3D Capes", "Clouds", "Fog", "FXAA", "Time", "FPS Pill",
-        "Season", "PBR Str"
+    const float tw = (mw - 20.0f) / static_cast<float>(kGfxTabs);
+    for (int t = 0; t < kGfxTabs; ++t) {
+        const bool act = (t == g_gfx_tab);
+        const float tx = mx + 10.0f + static_cast<float>(t) * tw;
+        hud.push_rect(tx + 1.0f, my + 32.0f, tw - 2.0f, 22.0f, act ? 0xEE3A6AA0u : 0xAA1B2230u);
+        const float lw = static_cast<float>(std::strlen(kGfxTabNames[t])) * 8.0f;
+        hud.push_text(tx + (tw - lw) * 0.5f, my + 39.0f, 1.0f, act ? 0xFFFFFFFFu : 0xFFAAAAAAu, kGfxTabNames[t]);
+    }
+
+    auto label_value = [&](int id, char* val, size_t n) -> const char* {
+        switch (id) {
+            case 0: std::snprintf(val, n, "%s", cfg.quality.c_str()); return "Quality";
+            case 1: std::snprintf(val, n, "%s", cfg.mood.c_str()); return "Mood";
+            case 2: std::snprintf(val, n, "%s", cfg.weather.c_str()); return "Weather";
+            case 3: std::snprintf(val, n, "%s", cfg.particles.c_str()); return "Particles";
+            case 4: std::snprintf(val, n, "%s (%d)", cfg.shadows ? "ON" : "OFF", cfg.effective_shadow_res()); return "Shadows";
+            case 5: std::snprintf(val, n, "%s", cfg.dynamic_lights ? "ON" : "OFF"); return "Dyn Lights";
+            case 6: std::snprintf(val, n, "%s", cfg.capes ? "ON" : "OFF"); return "3D Capes";
+            case 7: std::snprintf(val, n, "%s", cfg.clouds ? "ON" : "OFF"); return "Clouds";
+            case 8: std::snprintf(val, n, "%s", cfg.fog ? "ON" : "OFF"); return "Fog";
+            case 9: std::snprintf(val, n, "%s", cfg.fxaa ? "ON" : "OFF"); return "FXAA";
+            case 10: std::snprintf(val, n, "%.0f", cfg.time_of_day); return "Time";
+            case 11: std::snprintf(val, n, "%s", cfg.show_fps_corner ? "ON" : "OFF"); return "FPS Pill";
+            case 12: std::snprintf(val, n, "%s", cfg.season.c_str()); return "Season";
+            case 13: std::snprintf(val, n, "%.2f", cfg.pbr_strength); return "PBR Str";
+            case 14: std::snprintf(val, n, "%s", cfg.effective_bloom() ? "ON" : "OFF"); return "Bloom";
+            case 15: std::snprintf(val, n, "%s", cfg.low_fire ? "ON" : "OFF"); return "Low Fire";
+            case 16: std::snprintf(val, n, "%s", cfg.anim_17 ? "ON" : "OFF"); return "1.7 Anims";
+            case 17: std::snprintf(val, n, "%s", cfg.bendy_limbs ? "ON" : "OFF"); return "Bendy Limbs";
+            case 18: std::snprintf(val, n, "%s", cfg.first_person_body ? "ON" : "OFF"); return "FP Body";
+            case 19: std::snprintf(val, n, "%s", cfg.show_keystrokes ? "ON" : "OFF"); return "Keystrokes";
+            case 20: std::snprintf(val, n, "%s", cfg.show_armor_hud ? "ON" : "OFF"); return "Armor HUD";
+            case 21: std::snprintf(val, n, "%s", cfg.show_coords ? "ON" : "OFF"); return "Coords";
+            default: val[0] = 0; return "";
+        }
     };
-    char vals[kGfxMenuRows][32]{};
-    std::snprintf(vals[0], 32, "%s", cfg.quality.c_str());
-    std::snprintf(vals[1], 32, "%s", cfg.mood.c_str());
-    std::snprintf(vals[2], 32, "%s", cfg.weather.c_str());
-    std::snprintf(vals[3], 32, "%s", cfg.particles.c_str());
-    std::snprintf(vals[4], 32, "%s (%d)", cfg.shadows ? "ON" : "OFF", cfg.effective_shadow_res());
-    std::snprintf(vals[5], 32, "%s", cfg.dynamic_lights ? "ON" : "OFF");
-    std::snprintf(vals[6], 32, "%s", cfg.capes ? "ON" : "OFF");
-    std::snprintf(vals[7], 32, "%s", cfg.clouds ? "ON" : "OFF");
-    std::snprintf(vals[8], 32, "%s", cfg.fog ? "ON" : "OFF");
-    std::snprintf(vals[9], 32, "%s", cfg.fxaa ? "ON" : "OFF");
-    std::snprintf(vals[10], 32, "%.0f", cfg.time_of_day);
-    std::snprintf(vals[11], 32, "%s", cfg.show_fps_corner ? "ON" : "OFF");
-    std::snprintf(vals[12], 32, "%s", cfg.season.c_str());
-    std::snprintf(vals[13], 32, "%.2f", cfg.pbr_strength);
-
-    for (int i = 0; i < kGfxMenuRows; ++i) {
-        const float ry = my + 36.0f + static_cast<float>(i) * 24.0f;
+    const int n_rows = gfx_tab_count();
+    for (int i = 0; i < n_rows; ++i) {
+        const float ry = my + 36.0f + kGfxTabBarH + static_cast<float>(i) * 24.0f;
         const bool is_sel = (i == sel);
+        char val[32]{};
+        const char* lab = label_value(gfx_row_id(i), val, sizeof(val));
         hud.push_rect(mx + 10.0f, ry, mw - 20.0f, 20.0f, is_sel ? 0xEE2B4870u : 0xAA1B2230u);
-        hud.push_text(mx + 18.0f, ry + 6.0f, 1.0f, is_sel ? 0xFFFFFFFFu : 0xFFCCCCCCu, labels[i]);
-        const float vw = static_cast<float>(std::strlen(vals[i])) * 8.0f;
-        hud.push_text(mx + mw - 18.0f - vw, ry + 6.0f, 1.0f,
-                      is_sel ? 0xFF88FF88u : 0xFFEEEEAAu, vals[i]);
+        hud.push_text(mx + 18.0f, ry + 6.0f, 1.0f, is_sel ? 0xFFFFFFFFu : 0xFFCCCCCCu, lab);
+        const float vw = static_cast<float>(std::strlen(val)) * 8.0f;
+        hud.push_text(mx + mw - 18.0f - vw, ry + 6.0f, 1.0f, is_sel ? 0xFF88FF88u : 0xFFEEEEAAu, val);
     }
 }
 
@@ -770,23 +813,30 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
                     if (combat_active) ss::populate_combat_stress_entities(combat_em, 0.0f);
                     else combat_em.clear();
                 } else if (gfx_menu_open) {
-                    if (ev.evdev_code == KEY_UP) { gfx_menu_sel = (gfx_menu_sel + kGfxMenuRows - 1) % kGfxMenuRows; audio.play(ss::SoundCue::MenuClick); }
-                    else if (ev.evdev_code == KEY_DOWN) { gfx_menu_sel = (gfx_menu_sel + 1) % kGfxMenuRows; audio.play(ss::SoundCue::MenuClick); }
-                    else if (ev.evdev_code == KEY_LEFT) { cycle_gfx_option(cfg, gfx_menu_sel, -1, combat_active); audio.play(ss::SoundCue::MenuClick); }
-                    else if (ev.evdev_code == KEY_RIGHT || ev.evdev_code == KEY_ENTER) { cycle_gfx_option(cfg, gfx_menu_sel, 1, combat_active); audio.play(ss::SoundCue::MenuClick); }
+                    if (ev.evdev_code == KEY_PAGEDOWN || ev.evdev_code == KEY_PAGEUP) { g_gfx_tab = (g_gfx_tab + (ev.evdev_code == KEY_PAGEDOWN ? 1 : kGfxTabs - 1)) % kGfxTabs; gfx_menu_sel = 0; audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_UP) { gfx_menu_sel = (gfx_menu_sel + gfx_tab_count() - 1) % gfx_tab_count(); audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_DOWN) { gfx_menu_sel = (gfx_menu_sel + 1) % gfx_tab_count(); audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_LEFT) { cycle_gfx_option(cfg, gfx_row_id(gfx_menu_sel), -1, combat_active); audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_RIGHT || ev.evdev_code == KEY_ENTER) { cycle_gfx_option(cfg, gfx_row_id(gfx_menu_sel), 1, combat_active); audio.play(ss::SoundCue::MenuClick); }
                 }
             }
             if (gfx_menu_open) {
-                const float mw = 400.0f, mh = 46.0f + static_cast<float>(kGfxMenuRows) * 24.0f;
+                const float mw = 400.0f, mh = 46.0f + kGfxTabBarH + static_cast<float>(kGfxMenuRows) * 24.0f;
                 const float mx = std::floor((static_cast<float>(window.width()) - mw) * 0.5f);
                 const float my = std::floor((static_cast<float>(window.height()) - mh) * 0.5f);
                 for (const auto& me : mevs) {
                     if (me.pressed && (me.button == BTN_LEFT || me.button == BTN_RIGHT) &&
                         me.x >= mx + 10.0f && me.x <= mx + mw - 10.0f) {
-                        const int row = static_cast<int>((me.y - (my + 36.0f)) / 24.0f);
-                        if (row >= 0 && row < kGfxMenuRows) {
+                        if (me.y >= my + 32.0f && me.y < my + 54.0f) {
+                            g_gfx_tab = std::clamp(static_cast<int>((me.x - (mx + 10.0f)) / ((mw - 20.0f) / kGfxTabs)), 0, kGfxTabs - 1);
+                            gfx_menu_sel = 0;
+                            audio.play(ss::SoundCue::MenuClick);
+                            continue;
+                        }
+                        const int row = static_cast<int>((me.y - (my + 36.0f + kGfxTabBarH)) / 24.0f);
+                        if (row >= 0 && row < gfx_tab_count()) {
                             gfx_menu_sel = row;
-                            cycle_gfx_option(cfg, row, me.button == BTN_RIGHT ? -1 : 1, combat_active);
+                            cycle_gfx_option(cfg, gfx_row_id(row), me.button == BTN_RIGHT ? -1 : 1, combat_active);
                             audio.play(ss::SoundCue::MenuClick);
                         }
                     }
@@ -1619,10 +1669,11 @@ int main(int argc, char** argv) {
                 if (gfx_menu_open) {
                     bool dummy_c = false;
                     if (ev.evdev_code == KEY_ESC) { gfx_menu_open = false; }
-                    else if (ev.evdev_code == KEY_UP) { gfx_menu_sel = (gfx_menu_sel + kGfxMenuRows - 1) % kGfxMenuRows; audio.play(ss::SoundCue::MenuClick); }
-                    else if (ev.evdev_code == KEY_DOWN) { gfx_menu_sel = (gfx_menu_sel + 1) % kGfxMenuRows; audio.play(ss::SoundCue::MenuClick); }
-                    else if (ev.evdev_code == KEY_LEFT) { cycle_gfx_option(cfg, gfx_menu_sel, -1, dummy_c); audio.play(ss::SoundCue::MenuClick); }
-                    else if (ev.evdev_code == KEY_RIGHT || ev.evdev_code == KEY_ENTER) { cycle_gfx_option(cfg, gfx_menu_sel, 1, dummy_c); audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_PAGEDOWN || ev.evdev_code == KEY_PAGEUP) { g_gfx_tab = (g_gfx_tab + (ev.evdev_code == KEY_PAGEDOWN ? 1 : kGfxTabs - 1)) % kGfxTabs; gfx_menu_sel = 0; audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_UP) { gfx_menu_sel = (gfx_menu_sel + gfx_tab_count() - 1) % gfx_tab_count(); audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_DOWN) { gfx_menu_sel = (gfx_menu_sel + 1) % gfx_tab_count(); audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_LEFT) { cycle_gfx_option(cfg, gfx_row_id(gfx_menu_sel), -1, dummy_c); audio.play(ss::SoundCue::MenuClick); }
+                    else if (ev.evdev_code == KEY_RIGHT || ev.evdev_code == KEY_ENTER) { cycle_gfx_option(cfg, gfx_row_id(gfx_menu_sel), 1, dummy_c); audio.play(ss::SoundCue::MenuClick); }
                     continue;
                 }
 
@@ -1701,17 +1752,23 @@ int main(int argc, char** argv) {
                     session.inv.reset_item_scroller_drag();
                 }
             } else if (gfx_menu_open) {
-                const float mw = 400.0f, mh = 46.0f + static_cast<float>(kGfxMenuRows) * 24.0f;
+                const float mw = 400.0f, mh = 46.0f + kGfxTabBarH + static_cast<float>(kGfxMenuRows) * 24.0f;
                 const float mx0 = std::floor((static_cast<float>(window.width()) - mw) * 0.5f);
                 const float my0 = std::floor((static_cast<float>(window.height()) - mh) * 0.5f);
                 for (const ss::MouseEvent& me : mouse_events) {
                     if (me.pressed && (me.button == BTN_LEFT || me.button == BTN_RIGHT) &&
                         me.x >= mx0 + 10.0f && me.x <= mx0 + mw - 10.0f) {
-                        const int row = static_cast<int>((me.y - (my0 + 36.0f)) / 24.0f);
-                        if (row >= 0 && row < kGfxMenuRows) {
+                        if (me.y >= my0 + 32.0f && me.y < my0 + 54.0f) {
+                            g_gfx_tab = std::clamp(static_cast<int>((me.x - (mx0 + 10.0f)) / ((mw - 20.0f) / kGfxTabs)), 0, kGfxTabs - 1);
+                            gfx_menu_sel = 0;
+                            audio.play(ss::SoundCue::MenuClick);
+                            continue;
+                        }
+                        const int row = static_cast<int>((me.y - (my0 + 36.0f + kGfxTabBarH)) / 24.0f);
+                        if (row >= 0 && row < gfx_tab_count()) {
                             bool dummy_c = false;
                             gfx_menu_sel = row;
-                            cycle_gfx_option(cfg, row, me.button == BTN_RIGHT ? -1 : 1, dummy_c);
+                            cycle_gfx_option(cfg, gfx_row_id(row), me.button == BTN_RIGHT ? -1 : 1, dummy_c);
                             audio.play(ss::SoundCue::MenuClick);
                         }
                     }
