@@ -225,3 +225,46 @@ All 3 tests loaded `faithful_64_skins.bin` (`128x128x12`) cleanly in online mode
 
 - **Unit tests & E2E (`b1a3977`):** `test_phase6_ladder_and_hud_fixes` PASS under ASan/UBSan; Protocol 47 `auto_walk` (`setbacks=0`, `pos=(5.98,64.00,-6.24)`, `2,638` quads), `auto_combat` **PASS**, `auto_menu` **PASS**.
 - **Visual audit (`captures/p6/*.png`):** Confirmed crisp dark drop-shadow HUD text (`pika_balanced_hud.png`), authentic diagonal Steve bare arm (`hand_empty.png`), shadow-receiving/matched cross grass (`grass_lighting.png`), cool sharper shadows + 4-segment curved capes (`pika_balanced_hud.png`), subtle depth-occluded anamorphic sun flare (`sun_flare.png`), aurora/night lighting (`night_moon_rays.png`), and clean rain (`rain_droplets.png`). Pre-existing showcase scene note: shallow lake sand stairsteps and dark midnight hill sides match Phase 3 captures identically.
+
+---
+
+## Phase 7 & 7b — 30% Audio + Damped Reverb, Fresh Moves Anims, Full GPU/CPU Opt Stack, Curve & Bloom Fix (`18845f3`..`8c5d21a`)
+
+- **CI Builds:** `058e3cb` (`CI 52579865814`, `1,253,352 B`, `AVX_COUNT=0`), `8c5d21a` (`CI 52581826162`, `1,253,560 B`, `sha256=343b32256b273c4deabaacd80e0d448e774265f07085accf186fee92db08bac7`, `AVX_COUNT=0`, clean `ldd` with zero X11/GLX/GL.so).
+- **Audio 30% & echo fix (`src/core/config.hpp`, `src/audio/sound_cues.hpp/cpp`, `src/main.cpp`):**
+  - Default `volume = 30` (`--volume <0-100>`, live `"Volume"` menu row `id=25`), applied before soft limiter via `set_master_volume()`.
+  - Replaced unfiltered 65 ms comb filter with warm low-pass-damped 2-tap prime diffuse cave tail (`1381` + `2063` samples, `fb <= 0.22`, `wet <= 0.14`); UI/pickup cues bypass reverb via `is_ui_cue()`; cave reverb gated to truly enclosed caves (`sl <= 4u && open_fraction < 0.20f`).
+- **Fresh Moves smooth animations (`src/core/config.hpp`, `src/game/entities.hpp/cpp`, `src/render/entity_renderer.hpp/cpp`, `src/main.cpp`):**
+  - `bendy_limbs = true` default (`--no-bendy-limbs` override); smooth per-entity `body_yaw`, `anim_sneak`, `anim_sprint`, `anim_air`, `land_squash`, `swing_progress`, and sub-tick interpolation.
+  - Upgraded humanoid poses (idle breathing/sway, walk bounce + counter-rotating torso twist + knee/elbow bend, sprint lean + pumping arms, sneak blend, jump tuck & fall balance, landing squash, swing arc, hidden inner hat/jacket culling) plus subtle mob motion and persistent F5 self entity.
+- **Full GPU/CPU optimization stack (`src/world/block_palette.hpp`, `src/render/textured_world.hpp/cpp`, `src/render/entity_renderer.hpp/cpp`, `src/main.cpp`):**
+  - `TEX_FLAG_ANIMATED` gates `uAnimRemap` loops; load-time green-saturation check clears unnecessary `TEX_FLAG_BIOME_TINT`; non-cube hidden face culling; `biome_blend = 0` in `pvp`/`low`.
+  - Dedicated `kWorldOpaquePvpVS` (4 varyings, zero shadow/cloud/dyn uniforms), compile-time `DIRECT_TONEMAP` shaders (`op_pvp_dir`, `op_bal_dir`, `sky_sample_dir`), octahedral `256×256` `R11F_G11B10F` baked sky dome (refreshed on state change or every 6th frame), quarter-res 2-pass Kawase bloom (removed HDR mipmaps + `glGenerateTextureMipmap`).
+  - Octant-coalesced `op_plane[6]`, `O(N)` 64-bucket front-to-back counting sort, `glInvalidateNamedFramebufferData` on dead HDR/bloom attachments, `GL_TIME_ELAPSED` throttled every 64th frame, dynamic anisotropy (`1.0×` PvP/Balanced, `2.0×` High/Ultra), near-only `<= 24 m` LabPBR split.
+  - `EntityRenderer` partitioned `[shadow opaque | other opaque | cutout]` with `early_fragment_tests` and zero `discard` on opaque passes; dropped-item state-flip elimination + `16 m` PvP cutoff; native-res first-person hand moved after `resolve_hdr`.
+- **Phase 7b visual fixes (`8c5d21a`):**
+  - Re-fitted direct-tonemap 1-`rsqrt` polynomial (`a=0.039`, deg 4) to exact HDR resolve curve `mix(sqrt(ACES(x)), sqrt(sqrt(ACES(x))), 0.182)` — error dropped from `-0.0454` in dark shadows to `<= 0.0042` for `x >= 0.005` (`0.0118` at `x=0`), removing crushed blue shadows in `pika_balanced.png`.
+  - Raised `kBloomExtractFS` threshold `0.95 -> 1.65`, switched resolve bloom composite to clamped linear `clamp(bloom * uExposure, 0.0, 2.5) * uBloomStrength` (eliminating `sqrt` blowup & saving 1 ACES+sqrt per pixel), and lowered `bloom_k` `0.24f -> 0.14f`.
+  - Bumped cache keys across all modified world, sky, bloom, resolve, and entity shaders.
+- **Shader compilation (`INTEL_DEBUG=fs`, `8c5d21a`):** **`0:0 spills:fills`** and zero GLSL errors across all 24 SIMD16 shaders in both `high` and `pvp` (`058e3cb` highlights: `op_pvp` `39 inst / 1026 cyc`, `op_pvp_dir` `61 inst / 1140 cyc`, `bloom_ext` `30 inst / 954 cyc`, `bloom_blur` `25 inst / 938 cyc`, `sky_sample` `272 inst / 1492 cyc`, `sky_sample_dir` `233 inst / 1596 cyc`).
+
+### `--pika-hub` Benchmarks (UHD 605, `--headless --no-audio`, `nice -n 10`, shared 6W PL1)
+
+| Scenario | Phase 6 Avg FPS | Phase 7 (`058e3cb`, 10s PL1) | Phase 7b (`8c5d21a`, 6s sanity) | p50 ms | Draw Calls | Quads |
+|---|---:|---:|---:|---:|---:|---:|
+| `1366×768 pvp` | 151.9* | **200.4 FPS** (+32%) | **195.3 FPS** (`133.9` 1% low; `347.6` capture) | **4.99** | 5 | 21,375 |
+| `1366×768 balanced` | 107.5* | **128.4 FPS** (+19.4%) | **130.3 FPS** (`114.1` 1% low) | **7.55** | 7 | 24,961 |
+| `1920×1080 pvp` | 64.1 | **113.5 FPS** | — | **8.18** | 5 | 21,375 |
+| `1920×1080 balanced` (auto `0.78×`) | 65.9 | **87.9 FPS** (`80.4` 1% low) | — | **11.25** | 8 | 24,961 |
+| `1366×768 high` (Bloom + LabPBR + FXAA) | 39.0* | **41.9 FPS** | **43.0** live / 36.3 avg (61.5ms PL1 spike) | **23.53** | 10 | 24,961 |
+| `1366×768 --legacy-flat` (ref) | 489.8 | 496.2 FPS | — | 1.96 | 2 | 4,911 |
+
+*(\*Phase 6 baseline noted in Phase 7 comparison: `151.9 / 107.5 / 39.0 FPS`; Phase 7 `high` isolation: `--no-bloom` `49.2 FPS (20.33 ms)`, `--no-pbr --no-bloom` `69.8 FPS (13.95 ms)`, `--no-pbr --no-bloom --no-fxaa` `125.3 FPS (8.15 ms, GPU 6.60 ms)`.)*
+
+- **Unit tests & Protocol 47 E2E (`058e3cb`):** `test_phase7_audio_and_smooth_anim()` PASS under ASan/UBSan; `auto-walk 3` (`pos=(4.36,64.00,-9.67)`, `1,273.3 FPS`, `gpu=0.548 ms`), `auto-combat` **PASS** (`580.9 FPS`, `gpu=1.24 ms`), `auto-menu-test` **PASS** (`748.8 FPS`, `gpu=1.04 ms`).
+- **Visual audit (`captures/p7/*.png`, `8c5d21a`):**
+  - `pika_balanced.png`: crushed dark-blue shadows fixed — matches `pika_1080p_bal.png` tones cleanly with sharp overhangs, crisp 3D items/capes, and clear sky/clouds.
+  - `pika_pvp.png`: crisp, balanced contrast with clean HUD and 3D held compass.
+  - `pika_high.png`: white bloom halo blowout on sunlit quartz tiles eliminated — brick mortar stays sharp while torches/beacon glow softly (center bright beacon pillar remains bright white-cream at golden hour).
+  - `showcase_day.png` & `showcase_high_bloom.png`: seamless sky dome, aurora, stars, fireflies, smoke puff, warm campfire/porch glow, clean water/lily pads.
+  - Note: re-captured `showcase_combat_anim.png` used `--preset combat` without entity spawning flags, so it showed the empty village; Fresh Moves poses were verified on the `058e3cb` capture.
