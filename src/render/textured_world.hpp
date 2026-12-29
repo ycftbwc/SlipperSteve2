@@ -208,7 +208,7 @@ struct TexturedFrameParams {
     bool fog_enabled = true;
     int shadow_res = 512;
     int dimension = 0;         // 0=Overworld, -1=Nether, 1=End
-    bool bloom_enabled = false;
+    int skybox_mode = 0;       // 0=procedural 1=sunset 2=aurora 3=nebula
     int mood_id = 0;           // 0=Natural, 1=Vibrant, 2=Cinematic, 3=Nostalgia, 4=Horror
     float wetness = 0.0f;      // 0..1 rain puddle gloss
     float snow_amount = 0.0f;  // 0..1 cool winter sky/haze
@@ -292,6 +292,12 @@ public:
     void resolve_hdr(const TexturedFrameParams& p, TexturedRenderStats& stats,
                      uint32_t target_fbo = 0);
     // Draws translucent pass and resolves HDR -> target_fbo.
+    /// ANM-05: procedural 10-stage block-crack overlay on the block being mined (progress 0..1; <=0 disables).
+    void set_block_crack(int32_t bx, int32_t by, int32_t bz, float progress) {
+        crack_active_ = progress > 0.01f;
+        crack_bx_ = bx; crack_by_ = by; crack_bz_ = bz;
+        crack_progress_ = progress;
+    }
     void end_hdr_and_resolve(const TexturedFrameParams& p, TexturedRenderStats& stats,
                              uint32_t target_fbo = 0);
 
@@ -340,6 +346,11 @@ private:
     uint32_t resolve_fxaa_mood_prog_ = 0;
     uint32_t resolve_fast_prog_ = 0;
     uint32_t resolve_blit_prog_ = 0;
+    uint32_t crack_prog_ = 0;
+    int32_t crack_u_vp_ = -1, crack_u_origin_ = -1, crack_u_progress_ = -1;
+    bool crack_active_ = false;
+    int32_t crack_bx_ = 0, crack_by_ = 0, crack_bz_ = 0;
+    float crack_progress_ = 0.0f;
     uint32_t dummy_vao_ = 0;
     uint32_t quad_vao_ = 0;
     uint32_t op_vbo_ = 0, cuc_vbo_ = 0, cu_vbo_ = 0, fl_vbo_ = 0, tr_vbo_ = 0;

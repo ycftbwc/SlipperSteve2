@@ -191,6 +191,7 @@ struct Config {
     bool anim_17 = true;
     float hand_scale = 1.0f;
     bool low_fire = true;
+    std::string skybox = "procedural";  // procedural|sunset|aurora|nebula
     bool bloom = false;
     bool bloom_explicit = false;
     bool first_person_body = false;
@@ -210,6 +211,13 @@ struct Config {
         if (shadow_res >= 0) return shadow_res;
         if (quality == "high" || quality == "ultra") return 1024;
         return 512;
+    }
+
+    int effective_skybox_mode() const {
+        if (skybox == "sunset") return 1;
+        if (skybox == "aurora") return 2;
+        if (skybox == "nebula") return 3;
+        return 0;
     }
 
     bool effective_bloom() const {
@@ -731,6 +739,10 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
         } else if (key == "--bloom" || key == "--no-bloom") {
             cfg.bloom = (key == "--bloom");
             cfg.bloom_explicit = true;
+        } else if (key == "--skybox") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.skybox = v;
         } else if (key == "--mood") {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;

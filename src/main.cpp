@@ -663,6 +663,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         fp.shadow_res = cfg.effective_shadow_res();
         fp.mood_id = cfg.effective_mood_id();
         fp.bloom_enabled = cfg.effective_bloom();
+        fp.skybox_mode = cfg.effective_skybox_mode();
         fp.wetness = (cfg.weather == "rain") ? 0.85f : 0.0f;
         fp.snow_amount = (cfg.weather == "snow") ? 0.85f : 0.0f;
         fp.render_scale = cfg.effective_render_scale(window.width(), window.height());
@@ -1336,7 +1337,7 @@ int main(int argc, char** argv) {
         wfp.shadow_res = cfg.effective_shadow_res();
         wfp.mood_id = cfg.effective_mood_id();
         wfp.bloom_enabled = cfg.effective_bloom();
-        fp.bloom_enabled = cfg.effective_bloom();
+        wfp.skybox_mode = cfg.effective_skybox_mode();
         wfp.win_w = window.width();
         wfp.win_h = window.height();
         ss::TexturedRenderStats wst = tworld.begin_hdr_pass(wfp);
@@ -2290,6 +2291,7 @@ int main(int argc, char** argv) {
             fp.dimension = online_mode ? session.dimension : 0;
             fp.mood_id = cfg.effective_mood_id();
         fp.bloom_enabled = cfg.effective_bloom();
+        fp.skybox_mode = cfg.effective_skybox_mode();
             std::string active_weather = cfg.weather;
             if (online_mode && session.rain_strength > 0.1f && active_weather == "clear") active_weather = "rain";
             fp.wetness = (active_weather == "rain") ? (online_mode && session.rain_strength > 0.05f ? session.rain_strength : 0.85f) : 0.0f;
@@ -2411,6 +2413,11 @@ int main(int argc, char** argv) {
             if (tworld.prepare_shadows(fp, want_ent_shadow, lvp)) {
                 entity_renderer.draw_shadow(lvp, online_slot);
                 tworld.end_entity_shadow_pass();
+            }
+            if (online_mode && session.is_digging && session.dig_progress > 0.02f) {
+                tworld.set_block_crack(session.dig_x, session.dig_y, session.dig_z, session.dig_progress);
+            } else {
+                tworld.set_block_crack(0, 0, 0, 0.0f);
             }
             ss::TexturedRenderStats trs = tworld.begin_hdr_pass(fp);
             const auto& wl = tworld.last_lighting();

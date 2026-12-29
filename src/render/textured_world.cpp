@@ -1390,6 +1390,59 @@ vec3 gradeMood(vec3 s, int mood, vec2 uv, float hurtVig, float uw, vec2 extraVig
 }
 )GLSL";
 
+const char* kCrackVS = R"GLSL(#version 460 core
+uniform mat4 uVP;
+uniform vec3 uOrigin;
+out vec3 vLocal;
+const vec3 C[8] = vec3[8](vec3(0,0,0), vec3(1,0,0), vec3(1,1,0), vec3(0,1,0),
+                          vec3(0,0,1), vec3(1,0,1), vec3(1,1,1), vec3(0,1,1));
+const int I[36] = int[36](0,2,1, 0,3,2,  4,5,6, 4,6,7,  0,4,7, 0,7,3,
+                          1,2,6, 1,6,5,  0,1,5, 0,5,4,  3,7,6, 3,6,2);
+void main() {
+    vec3 c = C[I[gl_VertexID]];
+    vLocal = c;
+    vec3 pos = uOrigin + (c - 0.5) * 1.006 + 0.5;
+    gl_Position = uVP * vec4(pos, 1.0);
+}
+)GLSL";
+
+const char* kCrackFS = R"GLSL(#version 460 core
+uniform float uProgress;
+in vec3 vLocal;
+layout(location = 0) out vec4 outColor;
+vec2 h22(vec2 p) {
+    p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+    return fract(sin(p) * 43758.5453);
+}
+float h21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+void main() {
+    vec3 d = abs(vLocal - 0.5);
+    vec2 uv;
+    float faceSeed;
+    if (d.x > d.y && d.x > d.z) { uv = vLocal.yz; faceSeed = 1.0; }
+    else if (d.y > d.z)         { uv = vLocal.xz; faceSeed = 2.0; }
+    else                        { uv = vLocal.xy; faceSeed = 3.0; }
+    vec2 q = uv * 5.0 + faceSeed * 7.31;
+    vec2 ip = floor(q), fp = fract(q);
+    float f1 = 8.0, f2 = 8.0;
+    float cellKey = 0.0;
+    for (int j = -1; j <= 1; ++j) {
+        for (int i = -1; i <= 1; ++i) {
+            vec2 g = vec2(float(i), float(j));
+            vec2 o = h22(ip + g);
+            float dd = length(g + o - fp);
+            if (dd < f1) { f2 = f1; f1 = dd; cellKey = h21(ip + g); }
+            else if (dd < f2) { f2 = dd; }
+        }
+    }
+    float edge = 1.0 - smoothstep(0.02, 0.11, f2 - f1);
+    float reach = step(cellKey, uProgress * 1.15);
+    float a = edge * reach * 0.82 + reach * 0.10 * uProgress;
+    if (a < 0.02) discard;
+    outColor = vec4(0.0, 0.0, 0.0, a);
+}
+)GLSL";
+
 std::string build_resolve_fxaa_fast_fs() {
     return std::string(R"GLSL(#version 460 core
 layout(binding = 0) uniform sampler2D uHDR;
@@ -2072,6 +2125,28 @@ void compute_sun_and_sky(float time_ticks, int dim, float wetness, float snow_am
         sky_zen = sky_zen * (1.0f - s * 0.52f) + snow_zen * (s * 0.52f);
         sky_hor = sky_hor * (1.0f - s * 0.52f) + snow_hor * (s * 0.52f);
         sun_col = sun_col * (1.0f - s * 0.18f);
+    }
+}
+
+// SKY-02 / OF-24: selectable pack-style skyboxes applied as gradient re-tints of the procedural dome.
+void apply_skybox_mode(int mode, int dim, float day_factor, float time_sec, Vec3& zen, Vec3& hor) {
+    if (mode <= 0 || dim != 0) return;
+    const float night = 1.0f - day_factor;
+    auto mixv = [](const Vec3& a, const Vec3& b, float k) { return a * (1.0f - k) + b * k; };
+    if (mode == 1) {         // permanent golden-hour palette
+        const float k = 0.78f;
+        zen = mixv(zen, Vec3{0.12f, 0.15f, 0.40f} * (0.35f + 0.65f * day_factor), k);
+        hor = mixv(hor, Vec3{1.05f, 0.46f, 0.20f} * (0.30f + 0.70f * day_factor), k);
+    } else if (mode == 2) {  // aurora: green/teal ribbons breathing over the night zenith
+        const float pulse = 0.65f + 0.35f * std::sin(time_sec * 0.35f);
+        zen = zen + Vec3{0.010f, 0.085f, 0.050f} * (night * pulse);
+        hor = hor + Vec3{0.015f, 0.060f, 0.055f} * (night * pulse);
+        zen = mixv(zen, Vec3{0.03f, 0.22f, 0.50f}, 0.12f * day_factor);
+    } else if (mode == 3) {  // nebula: violet / magenta night, pinkish dusk
+        zen = zen + Vec3{0.085f, 0.020f, 0.130f} * night;
+        hor = hor + Vec3{0.140f, 0.030f, 0.105f} * night;
+        zen = mixv(zen, Vec3{0.28f, 0.14f, 0.55f}, 0.20f * day_factor);
+        hor = mixv(hor, Vec3{0.80f, 0.52f, 0.78f}, 0.16f * day_factor);
     }
 }
 
@@ -3376,6 +3451,13 @@ bool TexturedWorldRenderer::create_shaders() {
     resolve_blit_prog_ = gl::build_or_load_cached_program("tworld_resolve_blit_v1", kResolveVS, res_blit.c_str());
     if (!resolve_blit_prog_) return false;
     r_blit_exposure_ = gl::glGetUniformLocation(resolve_blit_prog_, "uExposure");
+
+    crack_prog_ = gl::build_or_load_cached_program("tworld_crack_v1", kCrackVS, kCrackFS);
+    if (crack_prog_) {
+        crack_u_vp_ = gl::glGetUniformLocation(crack_prog_, "uVP");
+        crack_u_origin_ = gl::glGetUniformLocation(crack_prog_, "uOrigin");
+        crack_u_progress_ = gl::glGetUniformLocation(crack_prog_, "uProgress");
+    }
     return true;
 }
 
@@ -4240,6 +4322,7 @@ bool TexturedWorldRenderer::prepare_shadows(const TexturedFrameParams& p,
     float day_factor = 1.0f;
     compute_sun_and_sky(p.time_of_day, p.dimension, p.wetness, p.snow_amount,
                         sun_dir, sun_col, sky_zen, sky_hor, ground_col, day_factor);
+    apply_skybox_mode(p.skybox_mode, p.dimension, day_factor, p.time_sec, sky_zen, sky_hor);
     const float fog_inv = p.fog_enabled ? (1.0f / std::max(1.0f, p.render_dist_blocks * 0.78f)) : 0.0f;
     const float fog_bias = p.fog_enabled ? (-0.62f / 0.78f) : 0.0f;
     const float torch_flicker = 0.95f + 0.05f * std::sin(p.time_sec * 6.8f);
@@ -4347,6 +4430,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         float day_factor = 1.0f;
         compute_sun_and_sky(p.time_of_day, p.dimension, p.wetness, p.snow_amount,
                             sun_dir, sun_col, sky_zen, sky_hor, ground_col, day_factor);
+    apply_skybox_mode(p.skybox_mode, p.dimension, day_factor, p.time_sec, sky_zen, sky_hor);
         const float fog_inv = p.fog_enabled ? (1.0f / std::max(1.0f, p.render_dist_blocks * 0.78f)) : 0.0f;
         const float fog_bias = p.fog_enabled ? (-0.62f / 0.78f) : 0.0f;
         const float torch_flicker = 0.95f + 0.05f * std::sin(p.time_sec * 6.8f);
@@ -4967,6 +5051,21 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
                                                 TexturedRenderStats& stats,
                                                 uint32_t target_fbo) {
     draw_translucent_pass(p, stats);
+    if (crack_active_ && crack_prog_ && !direct_pvp_active_) {
+        gl::glEnable(GL_BLEND);
+        gl::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        gl::glDepthMask(GL_FALSE);
+        gl::glDisable(GL_CULL_FACE);
+        gl::glUseProgram(crack_prog_);
+        gl::glUniformMatrix4fv(crack_u_vp_, 1, GL_FALSE, p.view_proj.m);
+        gl::glUniform3f(crack_u_origin_, static_cast<float>(crack_bx_) + 0.5f - 0.5f, static_cast<float>(crack_by_), static_cast<float>(crack_bz_));
+        gl::glUniform1f(crack_u_progress_, std::clamp(crack_progress_, 0.0f, 1.0f));
+        gl::glBindVertexArray(dummy_vao_);
+        gl::glDrawArrays(GL_TRIANGLES, 0, 36);
+        ++stats.draw_calls;
+        gl::glDepthMask(GL_TRUE);
+        gl::glDisable(GL_BLEND);
+    }
     resolve_hdr(p, stats, target_fbo);
 }
 
@@ -5009,6 +5108,7 @@ void TexturedWorldRenderer::destroy() {
     if (resolve_fxaa_mood_prog_) { gl::glDeleteProgram(resolve_fxaa_mood_prog_); resolve_fxaa_mood_prog_ = 0; }
     if (resolve_fast_prog_) { gl::glDeleteProgram(resolve_fast_prog_); resolve_fast_prog_ = 0; }
     if (resolve_blit_prog_) { gl::glDeleteProgram(resolve_blit_prog_); resolve_blit_prog_ = 0; }
+    if (crack_prog_) { gl::glDeleteProgram(crack_prog_); crack_prog_ = 0; }
 }
 
 }  // namespace ss
