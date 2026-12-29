@@ -2936,6 +2936,7 @@ bool TexturedWorldRenderer::create_shaders() {
     sky_day_prog_ = gl::build_or_load_cached_program("tworld_sky_day_v1", kSkyVS, kSkyDayFS);
     if (!sky_day_prog_) return false;
     s_d_inv_vp_ = gl::glGetUniformLocation(sky_day_prog_, "uInvVP");
+    s_d_eye_ = gl::glGetUniformLocation(sky_day_prog_, "uEyePos");
     s_d_sun_dir_ = gl::glGetUniformLocation(sky_day_prog_, "uSunDir");
     s_d_zen_ = gl::glGetUniformLocation(sky_day_prog_, "uSkyZenith");
     s_d_hor_ = gl::glGetUniformLocation(sky_day_prog_, "uSkyHorizon");
@@ -3824,10 +3825,12 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
 
     gl::glBindFramebuffer(GL_FRAMEBUFFER, hdr_fbo_);
     gl::glViewport(0, 0, static_cast<GLsizei>(hdr_w_), static_cast<GLsizei>(hdr_h_));
-    const float clear_col[4] = {sky_hor.x, sky_hor.y, sky_hor.z, 1.0f};
     const float clear_depth = 0.0f;
     gl::glDepthMask(GL_TRUE);
-    gl::glClearBufferfv(GL_COLOR, 0, clear_col);
+    if (p.dimension != 0) {
+        const float clear_col[4] = {sky_hor.x, sky_hor.y, sky_hor.z, 1.0f};
+        gl::glClearBufferfv(GL_COLOR, 0, clear_col);
+    }
     gl::glClearBufferfv(GL_DEPTH, 0, &clear_depth);
 
     gl::glEnable(GL_DEPTH_TEST);
@@ -3957,6 +3960,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         if (use_sky_day) {
             gl::glUseProgram(sky_day_prog_);
             gl::glUniformMatrix4fv(s_d_inv_vp_, 1, GL_FALSE, inv_vp.m);
+            if (s_d_eye_ >= 0) gl::glUniform3f(s_d_eye_, p.eye.x, p.eye.y, p.eye.z);
             gl::glUniform3f(s_d_sun_dir_, sun_dir.x, sun_dir.y, sun_dir.z);
             gl::glUniform3f(s_d_zen_, sky_zen.x, sky_zen.y, sky_zen.z);
             gl::glUniform3f(s_d_hor_, sky_hor.x, sky_hor.y, sky_hor.z);

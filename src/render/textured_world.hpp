@@ -323,7 +323,7 @@ private:
     int32_t s_u_inv_vp_ = -1, s_u_eye_ = -1, s_u_sun_dir_ = -1, s_u_time_ = -1;
     int32_t s_u_tod_ = -1, s_u_zen_ = -1, s_u_hor_ = -1, s_u_day_ = -1;
     int32_t s_u_clouds_ = -1, s_u_dim_ = -1, s_u_underwater_ = -1, s_u_in_lava_ = -1, s_u_wetness_ = -1, s_u_moon_right_ = -1;
-    int32_t s_d_inv_vp_ = -1, s_d_sun_dir_ = -1, s_d_zen_ = -1, s_d_hor_ = -1;
+    int32_t s_d_inv_vp_ = -1, s_d_eye_ = -1, s_d_sun_dir_ = -1, s_d_zen_ = -1, s_d_hor_ = -1;
     int32_t s_d_time_ = -1, s_d_day_ = -1, s_d_clouds_ = -1, s_d_wetness_ = -1;
     int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1;
     int32_t r_fxaa_m_inv_res_ = -1, r_fxaa_m_exposure_ = -1, r_fxaa_m_mood_ = -1, r_fxaa_m_vig_ = -1, r_fxaa_m_uw_ = -1, r_fxaa_m_extra_ = -1;

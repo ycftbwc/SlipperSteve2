@@ -74,10 +74,10 @@ const vec2 kQuadUV[6] = vec2[6](
 
 void main() {
     if (uMode == 0) {
-        // 5-slice extruded sprite (30 verts total -> crisp real 3D pixel edge thickness!)
+        // 3-slice extruded sprite (18 verts total -> crisp 3D edge thickness, 40% less overdraw)
         int slice = gl_VertexID / 6;
         int v = gl_VertexID % 6;
-        float zOff = (float(slice) - 2.0) * 0.012;
+        float zOff = (float(slice) - 1.0) * 0.018;
         vec2 q = kQuadUV[v];
         vec3 local = vec3((q.x - 0.5) * uScale.x, (0.5 - q.y) * uScale.y, zOff);
         vec3 wp = uPivot + rotYPR(local, uYpr);
@@ -965,7 +965,7 @@ bool EntityRenderer::init(const std::string& skin_pack_path) {
     pvp_fog_params_ = gl::glGetUniformLocation(pvp_program_, "uFogParams");
     shadow_program_ = gl::build_or_load_cached_program("entity_shadow_v1", kEntityShadowVS, kEntityShadowFS);
     if (!shadow_program_) return false;
-    hand_item_prog_ = gl::build_or_load_cached_program("entity_hand_item_v1", kHandItemVS, kHandItemFS);
+    hand_item_prog_ = gl::build_or_load_cached_program("entity_hand_item_v2", kHandItemVS, kHandItemFS);
     if (!hand_item_prog_) return false;
     hi_vp_ = gl::glGetUniformLocation(hand_item_prog_, "uViewProj");
     hi_piv_ = gl::glGetUniformLocation(hand_item_prog_, "uPivot");
@@ -1155,7 +1155,7 @@ void EntityRenderer::prepare_entities(
         const float limb_sw = e.limb_swing - e.limb_swing_amount * (1.0f - static_cast<float>(alpha));
 
         // Lobby 100+ FPS LOD & shadow-caster cap (<=12 entities within 24m)
-        const int lod = (d2 > 48.0f * 48.0f) ? 2 : ((d2 > 22.0f * 22.0f) ? 1 : 0);
+        const int lod = (d2 > 48.0f * 48.0f) ? 2 : ((d2 > 14.0f * 14.0f) ? 1 : 0);
         const bool casts_shadow = (d2 <= kShadowMaxD2 && shadow_ents < 12 && shadow_staging_.size() + 24u < 256u);
         auto& dst = casts_shadow ? shadow_staging_ : staging_;
         if (casts_shadow) ++shadow_ents;
@@ -1313,13 +1313,13 @@ void EntityRenderer::render_first_person_hand(
     const float bob_y = std::fabs(std::cos(walk_bob * 0.5f)) * 0.022f + std::cos(anim_time_sec * 1.1f) * 0.004f;
 
     // Upright right-hand view-space pose: +Y (blue sleeve) goes BACK into bottom-right shoulder,
-    // while -Y (bare skin fist) extends FORWARD toward the crosshair!
-    const float arm_x = 0.56f - sw_sq * 0.30f + bob_x;
-    const float arm_y = -0.46f + sw_sin * 0.14f - bob_y;
-    const float arm_z = -0.78f - sw_sin * 0.10f;
-    const float arm_pitch = 1.05f + sw_sq * 0.55f;
-    const float arm_yaw = 0.44f - sw_sq * 0.48f;
-    const float arm_roll = -0.20f + sw_sin * 0.26f;
+    // while -Y (bare skin fist) extends FORWARD gripping the held item like vanilla 1.8.9!
+    const float arm_x = 0.42f - sw_sq * 0.28f + bob_x;
+    const float arm_y = -0.36f + sw_sin * 0.14f - bob_y;
+    const float arm_z = -0.68f - sw_sin * 0.10f;
+    const float arm_pitch = 0.88f + sw_sq * 0.55f;
+    const float arm_yaw = 0.28f - sw_sq * 0.48f;
+    const float arm_roll = -0.14f + sw_sin * 0.26f;
 
     push_part(hand_staging_, arm_x, arm_y, arm_z, 0.0f, 0.0f, 0.0f, 0.0f,
               0.0f, -0.04f, 0.0f, 0.19f, 0.56f, 0.19f,
@@ -1435,9 +1435,9 @@ void EntityRenderer::render_first_person_hand(
             gl::glUniform1iv(hi_layers_, 6, layers);
             // Grass block only tints +Y top face softly here (keep side dirt warm, avoid green dirt)
             if (held_item_id == 2) gl::glUniform3f(hi_tint_, 0.72f, 0.90f, 0.60f);
-            gl::glUniform3f(hi_piv_, arm_x - 0.14f, arm_y + 0.25f, arm_z - 0.18f);
-            gl::glUniform3f(hi_ypr_, 0.70f - sw_sq * 0.45f, -0.18f - sw_sq * 0.40f, 0.08f);
-            gl::glUniform3f(hi_scale_, 0.28f, 0.28f, 0.28f);
+            gl::glUniform3f(hi_piv_, arm_x - 0.09f, arm_y + 0.13f, arm_z - 0.14f);
+            gl::glUniform3f(hi_ypr_, 0.78f - sw_sq * 0.45f, 0.30f - sw_sq * 0.40f, 0.06f);
+            gl::glUniform3f(hi_scale_, 0.23f, 0.23f, 0.23f);
             gl::glBindTextureUnit(1, block_albedo_arr);
             gl::glDrawArrays(GL_TRIANGLES, 0, 36);
         } else {
@@ -1446,17 +1446,17 @@ void EntityRenderer::render_first_person_hand(
             gl::glUniform1i(hi_mode_, 0);
             gl::glUniform4f(hi_uv_, held_uv->u0, held_uv->v0 * kVScale, held_uv->u1, held_uv->v1 * kVScale);
             if (is_tool) {
-                gl::glUniform3f(hi_piv_, arm_x - 0.16f, arm_y + 0.34f, arm_z - 0.16f);
-                gl::glUniform3f(hi_ypr_, 0.58f - sw_sq * 0.65f, -0.16f - sw_sq * 0.95f, -0.14f + sw_sin * 0.25f);
-                gl::glUniform3f(hi_scale_, 0.50f, 0.50f, 1.0f);
+                gl::glUniform3f(hi_piv_, arm_x - 0.08f, arm_y + 0.16f, arm_z - 0.12f);
+                gl::glUniform3f(hi_ypr_, 0.50f - sw_sq * 0.65f, -0.10f - sw_sq * 0.95f, -0.12f + sw_sin * 0.25f);
+                gl::glUniform3f(hi_scale_, 0.38f, 0.38f, 1.0f);
             } else {
-                gl::glUniform3f(hi_piv_, arm_x - 0.14f, arm_y + 0.24f, arm_z - 0.16f);
-                gl::glUniform3f(hi_ypr_, 0.28f - sw_sq * 0.40f, -0.12f - sw_sq * 0.40f, 0.04f);
-                gl::glUniform3f(hi_scale_, 0.34f, 0.34f, 1.0f);
+                gl::glUniform3f(hi_piv_, arm_x - 0.06f, arm_y + 0.12f, arm_z - 0.12f);
+                gl::glUniform3f(hi_ypr_, 0.24f - sw_sq * 0.40f, -0.08f - sw_sq * 0.40f, 0.04f);
+                gl::glUniform3f(hi_scale_, 0.26f, 0.26f, 1.0f);
             }
             gl::glDisable(GL_CULL_FACE);
             gl::glBindTextureUnit(0, item_atlas_tex);
-            gl::glDrawArrays(GL_TRIANGLES, 0, 30);
+            gl::glDrawArrays(GL_TRIANGLES, 0, 18);
             gl::glEnable(GL_CULL_FACE);
         }
     }
