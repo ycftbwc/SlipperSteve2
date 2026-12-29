@@ -151,6 +151,7 @@ public:
         uint32_t block_albedo_arr = 0, const BlockPalette* pal = nullptr);
 
     uint32_t last_box_count() const { return last_box_count_; }
+    uint32_t last_opaque_box_count() const { return last_opaque_box_count_; }
     uint32_t last_shadow_box_count() const { return last_shadow_box_count_; }
     uint32_t last_dropped_item_count() const { return static_cast<uint32_t>(dropped_items_.size()); }
     const std::vector<const Entity*>& visible_nametags() const { return visible_nametags_; }
@@ -164,7 +165,9 @@ private:
     static constexpr uint32_t kMaxHandBoxes = 16;
 
     uint32_t program_ = 0;
+    uint32_t program_cutout_ = 0;
     uint32_t pvp_program_ = 0;
+    uint32_t pvp_program_cutout_ = 0;
     uint32_t shadow_program_ = 0;
     uint32_t hand_item_prog_ = 0;
     uint32_t skin_tex_ = 0;
@@ -172,23 +175,18 @@ private:
     int32_t hi_mode_ = -1, hi_slices_ = -1, hi_uv_ = -1, hi_layers_ = -1, hi_tint_ = -1, hi_tint_top_only_ = -1;
     int32_t hi_sun_dir_ = -1, hi_sun_ = -1, hi_amb_ = -1, hi_enc_ = -1, hi_time_ = -1;
     int32_t hi_direct_exp_ = -1, hi_fog_params_ = -1, hi_sky_hor_ = -1, hi_eye_ = -1, hi_hurt_ = -1;
-    int32_t u_view_proj_loc_ = -1;
-    int32_t u_light_vp_loc_ = -1;
-    int32_t u_shadow_en_loc_ = -1;
-    int32_t u_eye_loc_ = -1;
-    int32_t u_sun_dir_loc_ = -1;
-    int32_t u_sun_col_loc_ = -1;
-    int32_t u_sky_zen_loc_ = -1;
-    int32_t u_sky_hor_loc_ = -1;
-    int32_t u_ground_col_loc_ = -1;
-    int32_t u_fog_params_loc_ = -1;
-    int32_t u_dyn_count_loc_ = -1;
-    int32_t u_dyn_pos_r_loc_ = -1;
-    int32_t u_dyn_col_loc_ = -1;
-    int32_t u_direct_exp_loc_ = -1;
+    struct EntLocs {
+        int32_t vp = -1, light_vp = -1, shadow_en = -1, eye = -1;
+        int32_t sun_dir = -1, sun_col = -1, sky_zen = -1, sky_hor = -1, ground_col = -1;
+        int32_t fog_params = -1, dyn_count = -1, dyn_pos_r = -1, dyn_col = -1, direct_exp = -1;
+    };
+    EntLocs ent_op_u_{}, ent_cu_u_{};
+    struct EntPvpLocs {
+        int32_t vp = -1, eye = -1, sun_dir = -1, sun_col = -1;
+        int32_t sky_zen = -1, sky_hor = -1, ground_col = -1, fog_params = -1, direct_exp = -1;
+    };
+    EntPvpLocs pvp_op_u_{}, pvp_cu_u_{};
     int32_t u_sh_light_vp_loc_ = -1;
-    int32_t pvp_vp_ = -1, pvp_eye_ = -1, pvp_sun_dir_ = -1, pvp_sun_col_ = -1;
-    int32_t pvp_sky_zen_ = -1, pvp_sky_hor_ = -1, pvp_ground_col_ = -1, pvp_fog_params_ = -1, pvp_direct_exp_ = -1;
 
     uint32_t vao_ = 0;
     uint32_t cube_vbo_ = 0;
@@ -198,10 +196,12 @@ private:
     EntityPartGPU* ring_ptr_ = nullptr;
     std::vector<EntityPartGPU> staging_;
     std::vector<EntityPartGPU> shadow_staging_;
+    std::vector<EntityPartGPU> cutout_staging_;
     std::vector<EntityPartGPU> hand_staging_;
     std::vector<DroppedItemDraw> dropped_items_;
     std::vector<const Entity*> visible_nametags_;
     uint32_t last_box_count_ = 0;
+    uint32_t last_opaque_box_count_ = 0;
     uint32_t last_shadow_box_count_ = 0;
 };
 

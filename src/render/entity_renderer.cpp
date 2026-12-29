@@ -172,10 +172,8 @@ void main() {
         lit = mix(lit, uSkyHorizon, ff * ff * (3.0 - 2.0 * ff));
     }
     if (uDirectExp > 0.0) {
-        vec3 x = max(lit * uDirectExp, vec3(0.0));
-        vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-        vec3 s = sqrt(m);
-        lit = s * (1.12 - 0.12 * s);
+        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.09);
+        lit = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
     }
     fragColor = vec4(lit, 1.0);
 }
@@ -287,8 +285,10 @@ void main() {
 }
 )GLSL";
 
-const char* kEntityFS = R"GLSL(
-#version 460 core
+std::string build_entity_fs(bool cutout) {
+    std::string s = "#version 460 core\n";
+    if (!cutout) s += "layout(early_fragment_tests) in;\n";
+    s += R"GLSL(
 layout(binding = 0) uniform sampler2DArray uSkinArray;
 layout(binding = 4) uniform sampler2DShadow uShadowMap;
 
@@ -327,13 +327,14 @@ void main() {
         col = vTintLin;
     } else {
         vec4 tex = texture(uSkinArray, vUVLayer);
-        if ((vFlags & 1u) != 0u && tex.a < 0.5) discard;
+)GLSL";
+    if (cutout) s += "        if (tex.a < 0.5) discard;\n";
+    s += R"GLSL(
         col = tex.rgb * vTintLin;
     }
 
     vec3 lit;
     if ((vFlags & 8u) != 0u) {
-        // Subtle emissive eyes / glowing torch tip
         lit = col * 2.2;
     } else {
         vec3 N = vNorm;
@@ -367,7 +368,6 @@ void main() {
             }
         }
         lit = col * (skyAmb * 0.82 + vec3(0.018, 0.022, 0.032) + dynGlow + uSunColor * wrapNdl * 1.05 * shadowVis);
-        // Fresnel hit rim flash on struck entities (CMB-07 + 1.7 armor red hurt tint)
         float rf = 1.0 - max(dot(N, V), 0.0);
         lit = mix(lit, vec3(1.15, 0.14, 0.12), vHurt * 0.68) + vec3(1.4, 0.25, 0.22) * (rf * rf * rf * vHurt);
 
@@ -383,15 +383,15 @@ void main() {
     }
 
     if (uDirectExp > 0.0) {
-        vec3 x = max(lit * uDirectExp, vec3(0.0));
-        vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-        vec3 s = sqrt(m);
-        lit = mix(s, sqrt(s), 0.182);
+        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.09);
+        lit = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
     }
 
     fragColor = vec4(lit, 1.0);
 }
 )GLSL";
+    return s;
+}
 
 const char* kEntityPvpVS = R"GLSL(
 #version 460 core
@@ -490,8 +490,10 @@ void main() {
 }
 )GLSL";
 
-const char* kEntityPvpFS = R"GLSL(
-#version 460 core
+std::string build_entity_pvp_fs(bool cutout) {
+    std::string s = "#version 460 core\n";
+    if (!cutout) s += "layout(early_fragment_tests) in;\n";
+    s += R"GLSL(
 layout(binding = 0) uniform sampler2DArray uSkinArray;
 
 uniform vec3 uSkyHorizon;
@@ -513,7 +515,9 @@ void main() {
         col = vTintLin;
     } else {
         vec4 tex = texture(uSkinArray, vUVLayer);
-        if ((vFlags & 1u) != 0u && tex.a < 0.5) discard;
+)GLSL";
+    if (cutout) s += "        if (tex.a < 0.5) discard;\n";
+    s += R"GLSL(
         col = tex.rgb * vTintLin;
     }
     if ((vFlags & 8u) != 0u) {
@@ -524,14 +528,14 @@ void main() {
     lit = mix(lit, vec3(1.15, 0.14, 0.12), vHurt * 0.68) + vec3(1.4, 0.25, 0.22) * vRim;
     lit = mix(lit, uSkyHorizon, vFogFactor);
     if (uDirectExp > 0.0) {
-        vec3 x = max(lit * uDirectExp, vec3(0.0));
-        vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-        vec3 s = sqrt(m);
-        lit = mix(s, sqrt(s), 0.182);
+        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.09);
+        lit = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
     }
     fragColor = vec4(lit, 1.0);
 }
 )GLSL";
+    return s;
+}
 
 struct SkinCubeVert {
     float px, py, pz;
@@ -828,26 +832,49 @@ void push_humanoid_player(std::vector<EntityPartGPU>& out, const Entity& e,
                           const Vec3& p, float body_yaw, float head_yaw,
                           float hurt, float anim_t, bool show_body, bool capes_enabled,
                           float limb_swing, float limb_amt, int lod,
-                          bool bendy_limbs = false, bool lower_only = false, float death_roll = 0.0f,
-                          const ChunkWorld* world = nullptr) {
+                          bool bendy_limbs = true, bool lower_only = false, float death_roll = 0.0f,
+                          const ChunkWorld* world = nullptr,
+                          float swing_p = 0.0f, float sneak_w = 0.0f, float sprint_w = 0.0f,
+                          float air_w = 0.0f, float land_sq = 0.0f) {
+    constexpr float kPi = 3.14159265358979323846f;
     const uint32_t skin_layer = static_cast<uint32_t>(std::abs(e.id)) & 3u;
-    const float sneak_drop = e.sneaking ? (-2.0f * kPx) : 0.0f;
-    const float injured_lean = (e.hurt_ticks > 0) ? (0.14f * hurt) : 0.0f;
-    const float body_pitch = (e.sneaking ? 0.42f : 0.0f) + injured_lean;
-    const float head_pitch = std::clamp(e.pitch * kDegToRad, -1.2f, 1.2f) + injured_lean * 0.5f;
+    const float idle_w = std::clamp(1.0f - limb_amt, 0.0f, 1.0f);
+    const float walk_w = limb_amt * (1.0f - sprint_w);
+    const float sw_phase = limb_swing * 0.6662f;
+    const float sw_sin = std::sin(sw_phase);
+    const float sw_cos = std::cos(sw_phase);
 
-    float stride = std::sin(limb_swing * 0.6662f) * 1.15f * limb_amt;
+    // Smooth Fresh Moves vertical bounce, breathing, landing squash, and torso counter-twist
+    const float idle_breath = std::sin(anim_t * 2.1f + static_cast<float>(e.id) * 0.7f);
+    const float idle_bob = idle_breath * 0.012f * idle_w;
+    const float walk_bounce = std::fabs(sw_sin) * (0.045f * walk_w + 0.072f * sprint_w);
+    const float squash_drop = land_sq * 1.4f * kPx;
+    const float sneak_drop = -2.2f * kPx * sneak_w;
+    const float body_y_off = idle_bob + walk_bounce - squash_drop;
+    const float injured_lean = (e.hurt_ticks > 0) ? (0.14f * hurt) : 0.0f;
+
+    const float swing_arc = (swing_p > 0.001f) ? std::sin(std::sqrt(std::clamp(swing_p, 0.0f, 1.0f)) * kPi) : 0.0f;
+    const float swing_sin = (swing_p > 0.001f) ? std::sin(std::clamp(swing_p, 0.0f, 1.0f) * kPi) : 0.0f;
+
+    const float torso_twist = -sw_cos * (0.14f * walk_w + 0.24f * sprint_w) + swing_sin * 0.28f;
+    const float torso_yaw = body_yaw + torso_twist;
+    const float body_roll = sw_sin * (0.038f * walk_w + 0.060f * sprint_w);
+    const float body_pitch = 0.42f * sneak_w + 0.24f * sprint_w + land_sq * 0.14f + injured_lean;
+    const float head_pitch = std::clamp(e.pitch * kDegToRad, -1.2f, 1.2f) - 0.12f * sprint_w + injured_lean * 0.5f;
+
+    float stride = sw_sin * (1.15f * walk_w + 1.28f * sprint_w);
     const float stride_mag = std::fabs(stride);
-    const float breathe = std::sin(anim_t * 1.8f + static_cast<float>(e.id) * 0.7f) * 0.018f;
-    const float swing = (e.swing_ticks > 0) ? (std::sin(static_cast<float>(e.swing_ticks) / 6.0f * 3.14159f) * 1.25f) : 0.0f;
+    const float arm_scale = 0.72f + 0.43f * sprint_w;
+    const float sway_idle = std::sin(anim_t * 1.7f + static_cast<float>(e.id) * 1.1f);
     const int16_t hid = e.equipment_id[0];
     const bool is_sword = (hid == 267 || hid == 268 || hid == 272 || hid == 276 || hid == 283);
 
-    float rarm_yaw = body_yaw, larm_yaw = body_yaw;
-    float rarm_pitch = -stride * 0.72f - swing - (hid == 261 ? 1.15f : (hid == 50 ? 0.58f : breathe));
-    float larm_pitch = stride * 0.72f + breathe;
-    float rarm_roll = 0.03f + breathe * 0.4f;
-    float larm_roll = -0.03f - breathe * 0.4f;
+    float rarm_yaw = torso_yaw, larm_yaw = torso_yaw;
+    float rarm_pitch = -stride * arm_scale - swing_arc * 1.35f - (hid == 261 ? 1.15f : (hid == 50 ? 0.58f : idle_breath * 0.03f));
+    float larm_pitch = stride * arm_scale + idle_breath * 0.03f;
+    float rarm_roll = 0.05f + 0.02f * sway_idle * idle_w + 0.04f * sprint_w;
+    float larm_roll = -0.05f - 0.02f * sway_idle * idle_w - 0.04f * sprint_w;
+    if (swing_sin > 0.001f) rarm_yaw -= swing_sin * 0.25f;
 
     // Lean mod-inspired motion poses (zero world lookups unless moving vertically!)
     const float dy_vel = static_cast<float>(e.pos_y - e.prev_y);
@@ -860,21 +887,31 @@ void push_humanoid_player(std::vector<EntityPartGPU>& out, const Entity& e,
         const int id1 = world->get_block_state(bx, by + 1, bz) >> 4;
         on_ladder = (id0 == 65 || id0 == 106 || id1 == 65 || id1 == 106);
     }
+    float rleg_pitch = stride;
+    float lleg_pitch = -stride;
     if (on_ladder && death_roll == 0.0f) {
         const float cl = std::sin(p.y * 5.2f);
         rarm_pitch = -1.55f + cl * 0.65f;
         larm_pitch = -1.55f - cl * 0.65f;
-        stride = -cl * 0.52f;
-    } else if (!on_ladder && dy_vel < -0.22f && death_roll == 0.0f) {
-        rarm_pitch = -2.35f + std::sin(anim_t * 11.0f) * 0.45f;
-        larm_pitch = -2.35f - std::sin(anim_t * 11.0f) * 0.45f;
-        rarm_roll = 0.55f;
-        larm_roll = -0.55f;
-        stride = std::sin(anim_t * 14.0f) * 0.65f;
+        rleg_pitch = -cl * 0.52f;
+        lleg_pitch = cl * 0.52f;
+    } else if (death_roll == 0.0f && air_w > 0.05f) {
+        // Subtle jump leg tuck + balance arms; blend into dramatic flail only on fast drop
+        const float fall_w = std::clamp((-dy_vel - 0.35f) / 0.30f, 0.0f, 1.0f);
+        const float j_w = air_w * (1.0f - fall_w);
+        rleg_pitch = rleg_pitch * (1.0f - j_w) + (0.38f * j_w);
+        lleg_pitch = lleg_pitch * (1.0f - j_w) - (0.28f * j_w);
+        rarm_roll += 0.24f * j_w + 0.55f * fall_w;
+        larm_roll -= 0.24f * j_w + 0.55f * fall_w;
+        if (fall_w > 0.01f) {
+            rarm_pitch = rarm_pitch * (1.0f - fall_w) + (-2.35f + std::sin(anim_t * 11.0f) * 0.45f) * fall_w;
+            larm_pitch = larm_pitch * (1.0f - fall_w) + (-2.35f - std::sin(anim_t * 11.0f) * 0.45f) * fall_w;
+            rleg_pitch = rleg_pitch * (1.0f - fall_w) + std::sin(anim_t * 14.0f) * 0.65f * fall_w;
+            lleg_pitch = lleg_pitch * (1.0f - fall_w) - std::sin(anim_t * 14.0f) * 0.65f * fall_w;
+        }
     }
     if (e.using_item) {
         if (hid == 261) {
-            // 2-handed bow pull (NotEnoughAnimations-inspired)
             rarm_pitch = -1.45f + head_pitch * 0.7f;
             rarm_yaw = head_yaw - 0.10f;
             rarm_roll = -0.06f;
@@ -882,71 +919,71 @@ void push_humanoid_player(std::vector<EntityPartGPU>& out, const Entity& e,
             larm_yaw = head_yaw + 0.45f;
             larm_roll = 0.25f;
         } else if (is_sword) {
-            // Exact 1.7 / MCP ModelBiped sword block pose
             rarm_pitch = rarm_pitch * 0.5f - 0.9424779f;
-            rarm_yaw = body_yaw - 0.5235988f;
+            rarm_yaw = torso_yaw - 0.5235988f;
             rarm_roll = -0.22f;
         } else {
-            // Eat / drink bobbing pose
             rarm_pitch = -1.35f + std::fabs(std::cos(anim_t * 15.7f) * 0.22f);
-            rarm_yaw = body_yaw - 0.30f;
+            rarm_yaw = torso_yaw - 0.30f;
             rarm_roll = 0.30f;
         }
     }
 
-    const float rleg_y = 12.0f * kPx;
-    const float hip_z = e.sneaking ? (-2.5f * kPx) : 0.0f;
-    const float torso_y = 24.0f * kPx + sneak_drop;
-    const float arm_y = 22.0f * kPx + sneak_drop;
+    const float rleg_y = 12.0f * kPx + body_y_off;
+    const float hip_z = -2.5f * kPx * sneak_w;
+    const float torso_y = 24.0f * kPx + sneak_drop + body_y_off;
+    const float arm_y = 22.0f * kPx + sneak_drop + body_y_off;
     const float arm_px = 6.0f * kPx;
 
     if (show_body) {
         if (bendy_limbs && lod == 0 && death_roll == 0.0f) {
-            const float knee_r = std::max(0.0f, stride) * 0.45f;
-            const float knee_l = std::max(0.0f, -stride) * 0.45f;
+            const float knee_r = std::max(0.0f, rleg_pitch) * (0.48f + 0.24f * sprint_w) + sneak_w * 0.35f + land_sq * 0.35f;
+            const float knee_l = std::max(0.0f, lleg_pitch) * (0.48f + 0.24f * sprint_w) + sneak_w * 0.35f + land_sq * 0.35f;
             push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, rleg_y, hip_z,
                       0.0f, -3.0f * kPx, 0.0f, 4.0f * kPx, 6.0f * kPx, 4.0f * kPx,
-                      0, 16, 4, 6, 4, skin_layer, body_yaw, stride, 0.0f, 1, 1, 1, hurt, 0u);
-            push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, rleg_y - 5.6f * kPx * std::cos(stride), hip_z + 5.6f * kPx * std::sin(stride),
+                      0, 16, 4, 6, 4, skin_layer, body_yaw, rleg_pitch, 0.0f, 1, 1, 1, hurt, 0u);
+            push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, rleg_y - 5.6f * kPx * std::cos(rleg_pitch), hip_z + 5.6f * kPx * std::sin(rleg_pitch),
                       0.0f, -3.0f * kPx, 0.0f, 3.9f * kPx, 6.0f * kPx, 3.9f * kPx,
-                      0, 22, 4, 6, 4, skin_layer, body_yaw, stride + knee_r, 0.0f, 1, 1, 1, hurt, 0u);
+                      0, 22, 4, 6, 4, skin_layer, body_yaw, rleg_pitch + knee_r, 0.0f, 1, 1, 1, hurt, 0u);
             push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, rleg_y, hip_z,
                       0.0f, -3.0f * kPx, 0.0f, 4.0f * kPx, 6.0f * kPx, 4.0f * kPx,
-                      16, 48, 4, 6, 4, skin_layer, body_yaw, -stride, 0.0f, 1, 1, 1, hurt, 0u);
-            push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, rleg_y - 5.6f * kPx * std::cos(-stride), hip_z + 5.6f * kPx * std::sin(-stride),
+                      16, 48, 4, 6, 4, skin_layer, body_yaw, lleg_pitch, 0.0f, 1, 1, 1, hurt, 0u);
+            push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, rleg_y - 5.6f * kPx * std::cos(lleg_pitch), hip_z + 5.6f * kPx * std::sin(lleg_pitch),
                       0.0f, -3.0f * kPx, 0.0f, 3.9f * kPx, 6.0f * kPx, 3.9f * kPx,
-                      16, 54, 4, 6, 4, skin_layer, body_yaw, -stride + knee_l, 0.0f, 1, 1, 1, hurt, 0u);
+                      16, 54, 4, 6, 4, skin_layer, body_yaw, lleg_pitch + knee_l, 0.0f, 1, 1, 1, hurt, 0u);
         } else {
             push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, rleg_y, hip_z,
                       0.0f, -6.0f * kPx, 0.0f, 4.0f * kPx, 12.0f * kPx, 4.0f * kPx,
-                      0, 16, 4, 12, 4, skin_layer, body_yaw, stride, death_roll, 1, 1, 1, hurt, 0u);
+                      0, 16, 4, 12, 4, skin_layer, body_yaw, rleg_pitch, death_roll, 1, 1, 1, hurt, 0u);
             push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, rleg_y, hip_z,
                       0.0f, -6.0f * kPx, 0.0f, 4.0f * kPx, 12.0f * kPx, 4.0f * kPx,
-                      16, 48, 4, 12, 4, skin_layer, body_yaw, -stride, death_roll, 1, 1, 1, hurt, 0u);
+                      16, 48, 4, 12, 4, skin_layer, body_yaw, lleg_pitch, death_roll, 1, 1, 1, hurt, 0u);
         }
 
-        push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, torso_y, 0.0f,
+        push_part(out, p.x, p.y, p.z, torso_yaw, 0.0f, torso_y, 0.0f,
                   0.0f, -6.0f * kPx, 0.0f, 8.0f * kPx, 12.0f * kPx, 4.0f * kPx,
-                  16, 16, 8, 12, 4, skin_layer, body_yaw, body_pitch, death_roll, 1, 1, 1, hurt, 0u);
+                  16, 16, 8, 12, 4, skin_layer, torso_yaw, body_pitch, body_roll + death_roll, 1, 1, 1, hurt, 0u);
         if (lod == 0 && !lower_only) {
-            push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, torso_y, 0.0f,
-                      0.0f, -6.0f * kPx, 0.0f, 8.5f * kPx, 12.5f * kPx, 4.5f * kPx,
-                      16, 32, 8, 12, 4, skin_layer, body_yaw, body_pitch, death_roll, 1, 1, 1, hurt, kFlagCutout);
+            // Skip hidden inner jacket cutout when covered by chestplate
+            if (e.equipment_id[3] <= 0) {
+                push_part(out, p.x, p.y, p.z, torso_yaw, 0.0f, torso_y, 0.0f,
+                          0.0f, -6.0f * kPx, 0.0f, 8.5f * kPx, 12.5f * kPx, 4.5f * kPx,
+                          16, 32, 8, 12, 4, skin_layer, torso_yaw, body_pitch, body_roll + death_roll, 1, 1, 1, hurt, kFlagCutout);
+            }
             if (capes_enabled && (e.id % 3 != 2)) {
-                // Lean 4-segment curved cape (WaveyCapes-inspired, 0 extra draw calls!)
                 const uint32_t cape_layer = kLayerCapeCrimson + (static_cast<uint32_t>(std::abs(e.id)) % 3u);
-                const float cape_base = 0.08f + stride_mag * 0.42f + (e.sneaking ? 0.30f : 0.0f);
+                const float cape_base = 0.08f + stride_mag * 0.42f + 0.30f * sneak_w + 0.22f * sprint_w;
                 const float seg_h = 4.0f * kPx;
-                float cy = 23.2f * kPx + sneak_drop;
+                float cy = 23.2f * kPx + sneak_drop + body_y_off;
                 float cz = -2.25f * kPx;
                 for (int si = 0; si < 4; ++si) {
                     const float seg_pitch = cape_base +
                         static_cast<float>(si) * (0.055f + stride_mag * 0.11f) +
                         std::sin(anim_t * 3.2f - static_cast<float>(si) * 0.75f + static_cast<float>(e.id)) *
                             (0.028f + 0.048f * limb_amt);
-                    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, cy, cz,
+                    push_part(out, p.x, p.y, p.z, torso_yaw, 0.0f, cy, cz,
                               0.0f, -seg_h * 0.5f, -0.55f * kPx, 10.0f * kPx, seg_h + 0.002f, 1.0f * kPx,
-                              0, static_cast<uint32_t>(si * 4), 10, 4, 1, cape_layer, body_yaw, seg_pitch, death_roll, 1, 1, 1, hurt, 0u);
+                              0, static_cast<uint32_t>(si * 4), 10, 4, 1, cape_layer, torso_yaw, seg_pitch, death_roll, 1, 1, 1, hurt, 0u);
                     cy -= seg_h * std::cos(seg_pitch);
                     cz -= seg_h * std::sin(seg_pitch);
                 }
@@ -954,16 +991,19 @@ void push_humanoid_player(std::vector<EntityPartGPU>& out, const Entity& e,
         }
 
         if (!lower_only) {
-            push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, torso_y, 0.0f,
+            push_part(out, p.x, p.y, p.z, torso_yaw, 0.0f, torso_y, 0.0f,
                       0.0f, 4.0f * kPx, 0.0f, 8.0f * kPx, 8.0f * kPx, 8.0f * kPx,
                       0, 0, 8, 8, 8, skin_layer, head_yaw, head_pitch, death_roll, 1, 1, 1, hurt, 0u);
             if (lod == 0) {
-                push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, torso_y, 0.0f,
-                          0.0f, 4.0f * kPx, 0.0f, 9.0f * kPx, 9.0f * kPx, 9.0f * kPx,
-                          32, 0, 8, 8, 8, skin_layer, head_yaw, head_pitch, death_roll, 1, 1, 1, hurt, kFlagCutout);
+                // Skip hidden inner hat cutout when covered by helmet
+                if (e.equipment_id[4] <= 0) {
+                    push_part(out, p.x, p.y, p.z, torso_yaw, 0.0f, torso_y, 0.0f,
+                              0.0f, 4.0f * kPx, 0.0f, 9.0f * kPx, 9.0f * kPx, 9.0f * kPx,
+                              32, 0, 8, 8, 8, skin_layer, head_yaw, head_pitch, death_roll, 1, 1, 1, hurt, kFlagCutout);
+                }
                 const float blink_ph = std::fmod(anim_t + static_cast<float>(e.id) * 1.37f, 4.2f);
                 if (blink_ph > 4.06f && e.equipment_id[4] <= 0 && death_roll == 0.0f) {
-                    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, torso_y, 0.0f,
+                    push_part(out, p.x, p.y, p.z, torso_yaw, 0.0f, torso_y, 0.0f,
                               0.0f, 3.55f * kPx, 4.05f * kPx, 6.2f * kPx, 1.0f * kPx, 0.12f * kPx,
                               0, 0, 1, 1, 1, kLayerWhite, head_yaw, head_pitch, 0.0f,
                               0.78f, 0.56f, 0.42f, hurt, kFlagSolidTint);
@@ -971,32 +1011,33 @@ void push_humanoid_player(std::vector<EntityPartGPU>& out, const Entity& e,
             }
 
             if (bendy_limbs && lod == 0 && death_roll == 0.0f) {
-                const float elb = -0.22f - std::fabs(swing) * 0.25f;
-                push_part(out, p.x, p.y, p.z, body_yaw, -arm_px, arm_y, 0.0f,
+                const float r_elb = -0.18f - 0.15f * walk_w - (0.55f + 0.32f * std::max(0.0f, -rarm_pitch)) * sprint_w - swing_arc * 0.25f;
+                const float l_elb = -0.18f - 0.15f * walk_w - (0.55f + 0.32f * std::max(0.0f, -larm_pitch)) * sprint_w;
+                push_part(out, p.x, p.y, p.z, torso_yaw, -arm_px, arm_y, 0.0f,
                           0.0f, -2.0f * kPx, 0.0f, 4.0f * kPx, 6.0f * kPx, 4.0f * kPx,
                           40, 16, 4, 6, 4, skin_layer, rarm_yaw, rarm_pitch, rarm_roll, 1, 1, 1, hurt, 0u);
-                push_part(out, p.x, p.y, p.z, body_yaw, -arm_px, arm_y - 5.2f * kPx * std::cos(rarm_pitch), 5.2f * kPx * std::sin(rarm_pitch),
+                push_part(out, p.x, p.y, p.z, torso_yaw, -arm_px, arm_y - 5.2f * kPx * std::cos(rarm_pitch), 5.2f * kPx * std::sin(rarm_pitch),
                           0.0f, -2.0f * kPx, 0.0f, 3.9f * kPx, 6.0f * kPx, 3.9f * kPx,
-                          40, 22, 4, 6, 4, skin_layer, rarm_yaw, rarm_pitch + elb, rarm_roll, 1, 1, 1, hurt, 0u);
-                push_part(out, p.x, p.y, p.z, body_yaw, arm_px, arm_y, 0.0f,
+                          40, 22, 4, 6, 4, skin_layer, rarm_yaw, rarm_pitch + r_elb, rarm_roll, 1, 1, 1, hurt, 0u);
+                push_part(out, p.x, p.y, p.z, torso_yaw, arm_px, arm_y, 0.0f,
                           0.0f, -2.0f * kPx, 0.0f, 4.0f * kPx, 6.0f * kPx, 4.0f * kPx,
                           32, 48, 4, 6, 4, skin_layer, larm_yaw, larm_pitch, larm_roll, 1, 1, 1, hurt, 0u);
-                push_part(out, p.x, p.y, p.z, body_yaw, arm_px, arm_y - 5.2f * kPx * std::cos(larm_pitch), 5.2f * kPx * std::sin(larm_pitch),
+                push_part(out, p.x, p.y, p.z, torso_yaw, arm_px, arm_y - 5.2f * kPx * std::cos(larm_pitch), 5.2f * kPx * std::sin(larm_pitch),
                           0.0f, -2.0f * kPx, 0.0f, 3.9f * kPx, 6.0f * kPx, 3.9f * kPx,
-                          32, 54, 4, 6, 4, skin_layer, larm_yaw, larm_pitch - 0.14f, larm_roll, 1, 1, 1, hurt, 0u);
+                          32, 54, 4, 6, 4, skin_layer, larm_yaw, larm_pitch + l_elb, larm_roll, 1, 1, 1, hurt, 0u);
             } else {
-                push_part(out, p.x, p.y, p.z, body_yaw, -arm_px, arm_y, 0.0f,
+                push_part(out, p.x, p.y, p.z, torso_yaw, -arm_px, arm_y, 0.0f,
                           0.0f, -4.0f * kPx, 0.0f, 4.0f * kPx, 12.0f * kPx, 4.0f * kPx,
                           40, 16, 4, 12, 4, skin_layer, rarm_yaw, rarm_pitch, rarm_roll + death_roll, 1, 1, 1, hurt, 0u);
-                push_part(out, p.x, p.y, p.z, body_yaw, arm_px, arm_y, 0.0f,
+                push_part(out, p.x, p.y, p.z, torso_yaw, arm_px, arm_y, 0.0f,
                           0.0f, -4.0f * kPx, 0.0f, 4.0f * kPx, 12.0f * kPx, 4.0f * kPx,
                           32, 48, 4, 12, 4, skin_layer, larm_yaw, larm_pitch, larm_roll + death_roll, 1, 1, 1, hurt, 0u);
             }
-            if (lod == 0 && !bendy_limbs) {
-                push_part(out, p.x, p.y, p.z, body_yaw, -arm_px, arm_y, 0.0f,
+            if (lod == 0 && !bendy_limbs && e.equipment_id[3] <= 0) {
+                push_part(out, p.x, p.y, p.z, torso_yaw, -arm_px, arm_y, 0.0f,
                           0.0f, -4.0f * kPx, 0.0f, 4.5f * kPx, 12.5f * kPx, 4.5f * kPx,
                           40, 32, 4, 12, 4, skin_layer, rarm_yaw, rarm_pitch, rarm_roll + death_roll, 1, 1, 1, hurt, kFlagCutout);
-                push_part(out, p.x, p.y, p.z, body_yaw, arm_px, arm_y, 0.0f,
+                push_part(out, p.x, p.y, p.z, torso_yaw, arm_px, arm_y, 0.0f,
                           0.0f, -4.0f * kPx, 0.0f, 4.5f * kPx, 12.5f * kPx, 4.5f * kPx,
                           48, 48, 4, 12, 4, skin_layer, larm_yaw, larm_pitch, larm_roll + death_roll, 1, 1, 1, hurt, kFlagCutout);
             }
@@ -1006,11 +1047,11 @@ void push_humanoid_player(std::vector<EntityPartGPU>& out, const Entity& e,
             if (!lower_only && e.equipment_id[4] > 0) {
                 uint32_t al = 0; float ar = 1, ag = 1, ab = 1;
                 armor_layer_and_tint(e.equipment_id[4], e.equipment_damage[4], e.equipment_rgba[4], e.equipment_enchant_mask, 4, al, ar, ag, ab);
-                push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, torso_y, 0.0f,
+                push_part(out, p.x, p.y, p.z, torso_yaw, 0.0f, torso_y, 0.0f,
                           0.0f, 4.0f * kPx, 0.0f, 9.4f * kPx, 9.4f * kPx, 9.4f * kPx,
                           0, 0, 8, 8, 8, al, head_yaw, head_pitch, death_roll, ar, ag, ab, hurt, kFlagCutout);
                 if (lod == 0) {
-                    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, torso_y, 0.0f,
+                    push_part(out, p.x, p.y, p.z, torso_yaw, 0.0f, torso_y, 0.0f,
                               0.0f, 7.2f * kPx, 4.82f * kPx, 9.5f * kPx, 1.0f * kPx, 0.35f * kPx,
                               0, 0, 1, 1, 1, kLayerWhite, head_yaw, head_pitch, death_roll,
                               std::min(1.0f, ar * 1.18f), std::min(1.0f, ag * 1.18f), std::min(1.0f, ab * 1.18f), hurt, kFlagSolidTint);
@@ -1019,44 +1060,44 @@ void push_humanoid_player(std::vector<EntityPartGPU>& out, const Entity& e,
             if (!lower_only && e.equipment_id[3] > 0) {
                 uint32_t al = 0; float ar = 1, ag = 1, ab = 1;
                 armor_layer_and_tint(e.equipment_id[3], e.equipment_damage[3], e.equipment_rgba[3], e.equipment_enchant_mask, 3, al, ar, ag, ab);
-                push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, torso_y, 0.0f,
+                push_part(out, p.x, p.y, p.z, torso_yaw, 0.0f, torso_y, 0.0f,
                           0.0f, -6.0f * kPx, 0.0f, 9.2f * kPx, 13.0f * kPx, 5.2f * kPx,
-                          16, 16, 8, 12, 4, al, body_yaw, body_pitch, death_roll, ar, ag, ab, hurt, kFlagCutout);
-                push_part(out, p.x, p.y, p.z, body_yaw, -arm_px, arm_y, 0.0f,
+                          16, 16, 8, 12, 4, al, torso_yaw, body_pitch, body_roll + death_roll, ar, ag, ab, hurt, kFlagCutout);
+                push_part(out, p.x, p.y, p.z, torso_yaw, -arm_px, arm_y, 0.0f,
                           0.0f, -4.0f * kPx, 0.0f, 4.9f * kPx, 12.8f * kPx, 4.9f * kPx,
                           40, 16, 4, 12, 4, al, rarm_yaw, rarm_pitch, rarm_roll + death_roll, ar, ag, ab, hurt, kFlagCutout);
-                push_part(out, p.x, p.y, p.z, body_yaw, arm_px, arm_y, 0.0f,
+                push_part(out, p.x, p.y, p.z, torso_yaw, arm_px, arm_y, 0.0f,
                           0.0f, -4.0f * kPx, 0.0f, 4.9f * kPx, 12.8f * kPx, 4.9f * kPx,
                           40, 16, 4, 12, 4, al, larm_yaw, larm_pitch, larm_roll + death_roll, ar, ag, ab, hurt, kFlagCutout | kFlagMirrorX);
             }
             if (e.equipment_id[2] > 0) {
                 uint32_t al = 0; float ar = 1, ag = 1, ab = 1;
                 armor_layer_and_tint(e.equipment_id[2], e.equipment_damage[2], e.equipment_rgba[2], e.equipment_enchant_mask, 2, al, ar, ag, ab);
-                push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, torso_y, 0.0f,
+                push_part(out, p.x, p.y, p.z, torso_yaw, 0.0f, torso_y, 0.0f,
                           0.0f, -6.0f * kPx, 0.0f, 8.7f * kPx, 12.4f * kPx, 4.7f * kPx,
-                          16, 48, 8, 12, 4, al, body_yaw, body_pitch, death_roll, ar, ag, ab, hurt, kFlagCutout);
+                          16, 48, 8, 12, 4, al, torso_yaw, body_pitch, body_roll + death_roll, ar, ag, ab, hurt, kFlagCutout);
                 push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, rleg_y, hip_z,
                           0.0f, -6.0f * kPx, 0.0f, 4.5f * kPx, 12.4f * kPx, 4.5f * kPx,
-                          0, 48, 4, 12, 4, al, body_yaw, stride, death_roll, ar, ag, ab, hurt, kFlagCutout);
+                          0, 48, 4, 12, 4, al, body_yaw, rleg_pitch, death_roll, ar, ag, ab, hurt, kFlagCutout);
                 push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, rleg_y, hip_z,
                           0.0f, -6.0f * kPx, 0.0f, 4.5f * kPx, 12.4f * kPx, 4.5f * kPx,
-                          0, 48, 4, 12, 4, al, body_yaw, -stride, death_roll, ar, ag, ab, hurt, kFlagCutout | kFlagMirrorX);
+                          0, 48, 4, 12, 4, al, body_yaw, lleg_pitch, death_roll, ar, ag, ab, hurt, kFlagCutout | kFlagMirrorX);
             }
             if (e.equipment_id[1] > 0) {
                 uint32_t al = 0; float ar = 1, ag = 1, ab = 1;
                 armor_layer_and_tint(e.equipment_id[1], e.equipment_damage[1], e.equipment_rgba[1], e.equipment_enchant_mask, 1, al, ar, ag, ab);
                 push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, rleg_y, hip_z,
                           0.0f, -6.0f * kPx, 0.0f, 4.9f * kPx, 12.5f * kPx, 4.9f * kPx,
-                          0, 16, 4, 12, 4, al, body_yaw, stride, death_roll, ar, ag, ab, hurt, kFlagCutout);
+                          0, 16, 4, 12, 4, al, body_yaw, rleg_pitch, death_roll, ar, ag, ab, hurt, kFlagCutout);
                 push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, rleg_y, hip_z,
                           0.0f, -6.0f * kPx, 0.0f, 4.9f * kPx, 12.5f * kPx, 4.9f * kPx,
-                          0, 16, 4, 12, 4, al, body_yaw, -stride, death_roll, ar, ag, ab, hurt, kFlagCutout | kFlagMirrorX);
+                          0, 16, 4, 12, 4, al, body_yaw, lleg_pitch, death_roll, ar, ag, ab, hurt, kFlagCutout | kFlagMirrorX);
             }
         }
     }
 
     if (lod <= 1 && !lower_only) {
-        push_held_weapon(out, p.x, p.y, p.z, body_yaw, -arm_px, arm_y, 0.0f,
+        push_held_weapon(out, p.x, p.y, p.z, torso_yaw, -arm_px, arm_y, 0.0f,
                          rarm_yaw, rarm_pitch, rarm_roll + death_roll, e.equipment_id[0], e.equipment_damage[0],
                          e.equipment_rgba[0], e.equipment_enchant_mask, hurt);
     }
@@ -1066,20 +1107,22 @@ void push_zombie(std::vector<EntityPartGPU>& out, const Entity& e,
                  const Vec3& p, float body_yaw, float head_yaw, float hurt, float anim_t, float day_factor,
                  float limb_swing, float limb_amt) {
     const float stride = std::sin(limb_swing * 0.6662f) * 1.05f * limb_amt;
+    const float bob = std::fabs(std::sin(limb_swing * 0.6662f)) * 0.032f * limb_amt + std::sin(anim_t * 2.0f + static_cast<float>(e.id)) * 0.01f;
     const float arm_bob = std::sin(anim_t * 1.9f + static_cast<float>(e.id)) * 0.05f;
     const float arm_pitch = -1.42f + arm_bob;
     const float lean = (e.hurt_ticks > 0) ? (0.18f * hurt) : 0.04f;
+    const float sway = std::sin(limb_swing * 0.6662f) * 0.04f * limb_amt;
     const float hp = e.pitch * kDegToRad + lean;
-    push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, 12.0f * kPx, 0.0f,
+    push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, 12.0f * kPx + bob, 0.0f,
               0.0f, -6.0f * kPx, 0.0f, 4.0f * kPx, 12.0f * kPx, 4.0f * kPx,
               0, 16, 4, 12, 4, kLayerZombie, body_yaw, stride, 0.0f, 1, 1, 1, hurt, 0u);
-    push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, 12.0f * kPx, 0.0f,
+    push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, 12.0f * kPx + bob, 0.0f,
               0.0f, -6.0f * kPx, 0.0f, 4.0f * kPx, 12.0f * kPx, 4.0f * kPx,
               0, 16, 4, 12, 4, kLayerZombie, body_yaw, -stride, 0.0f, 1, 1, 1, hurt, kFlagMirrorX);
-    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 24.0f * kPx, 0.0f,
+    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 24.0f * kPx + bob, 0.0f,
               0.0f, -6.0f * kPx, 0.0f, 8.0f * kPx, 12.0f * kPx, 4.0f * kPx,
-              16, 16, 8, 12, 4, kLayerZombie, body_yaw, lean, 0.0f, 1, 1, 1, hurt, 0u);
-    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 24.0f * kPx, 0.0f,
+              16, 16, 8, 12, 4, kLayerZombie, body_yaw, lean, sway, 1, 1, 1, hurt, 0u);
+    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 24.0f * kPx + bob, 0.0f,
               0.0f, 4.0f * kPx, 0.0f, 8.0f * kPx, 8.0f * kPx, 8.0f * kPx,
               0, 0, 8, 8, 8, kLayerZombie, head_yaw, hp, 0.0f, 1, 1, 1, hurt, 0u);
     // Subtle emissive hostile eyes in dim light / night
@@ -1103,20 +1146,20 @@ void push_zombie(std::vector<EntityPartGPU>& out, const Entity& e,
 void push_skeleton(std::vector<EntityPartGPU>& out, const Entity& e,
                    const Vec3& p, float body_yaw, float head_yaw, float hurt, float anim_t, float day_factor,
                    float limb_swing, float limb_amt) {
-    (void)anim_t;
     const float stride = std::sin(limb_swing * 0.6662f) * 1.05f * limb_amt;
+    const float bob = std::fabs(std::sin(limb_swing * 0.6662f)) * 0.028f * limb_amt + std::sin(anim_t * 2.3f + static_cast<float>(e.id)) * 0.008f;
     const float lean = (e.hurt_ticks > 0) ? (0.18f * hurt) : 0.0f;
     const float hp = e.pitch * kDegToRad + lean;
-    push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, 12.0f * kPx, 0.0f,
+    push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, 12.0f * kPx + bob, 0.0f,
               0.0f, -6.0f * kPx, 0.0f, 2.0f * kPx, 12.0f * kPx, 2.0f * kPx,
               0, 16, 2, 12, 2, kLayerSkeleton, body_yaw, stride, 0.0f, 1, 1, 1, hurt, 0u);
-    push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, 12.0f * kPx, 0.0f,
+    push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, 12.0f * kPx + bob, 0.0f,
               0.0f, -6.0f * kPx, 0.0f, 2.0f * kPx, 12.0f * kPx, 2.0f * kPx,
               0, 16, 2, 12, 2, kLayerSkeleton, body_yaw, -stride, 0.0f, 1, 1, 1, hurt, kFlagMirrorX);
-    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 24.0f * kPx, 0.0f,
+    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 24.0f * kPx + bob, 0.0f,
               0.0f, -6.0f * kPx, 0.0f, 8.0f * kPx, 12.0f * kPx, 4.0f * kPx,
               16, 16, 8, 12, 4, kLayerSkeleton, body_yaw, lean, 0.0f, 1, 1, 1, hurt, kFlagCutout);
-    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 24.0f * kPx, 0.0f,
+    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 24.0f * kPx + bob, 0.0f,
               0.0f, 4.0f * kPx, 0.0f, 8.0f * kPx, 8.0f * kPx, 8.0f * kPx,
               0, 0, 8, 8, 8, kLayerSkeleton, head_yaw, hp, 0.0f, 1, 1, 1, hurt, 0u);
     const float eg = 0.20f + 0.80f * std::clamp(1.0f - day_factor, 0.0f, 1.0f);
@@ -1141,8 +1184,9 @@ void push_skeleton(std::vector<EntityPartGPU>& out, const Entity& e,
 void push_creeper(std::vector<EntityPartGPU>& out, const Entity& e,
                   const Vec3& p, float body_yaw, float head_yaw, float hurt, float anim_t, float day_factor,
                   float limb_swing, float limb_amt) {
-    (void)anim_t;
     const float s = std::sin(limb_swing * 0.6662f) * 1.1f * limb_amt;
+    const float bob = std::fabs(std::sin(limb_swing * 0.6662f)) * 0.025f * limb_amt + std::sin(anim_t * 2.1f + static_cast<float>(e.id)) * 0.008f;
+    const float sway = std::sin(limb_swing * 0.6662f) * 0.045f * limb_amt;
     const float hp = e.pitch * kDegToRad;
     push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, 6.0f * kPx, 4.0f * kPx,
               0.0f, -3.0f * kPx, 0.0f, 4.0f * kPx, 6.0f * kPx, 4.0f * kPx,
@@ -1156,10 +1200,10 @@ void push_creeper(std::vector<EntityPartGPU>& out, const Entity& e,
     push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, 6.0f * kPx, -4.0f * kPx,
               0.0f, -3.0f * kPx, 0.0f, 4.0f * kPx, 6.0f * kPx, 4.0f * kPx,
               0, 16, 4, 6, 4, kLayerCreeper, body_yaw, s, 0.0f, 0.84f, 0.88f, 0.84f, hurt, 0u);
-    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 18.0f * kPx, 0.0f,
+    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 18.0f * kPx + bob, 0.0f,
               0.0f, -6.0f * kPx, 0.0f, 8.0f * kPx, 12.0f * kPx, 4.0f * kPx,
-              16, 16, 8, 12, 4, kLayerCreeper, body_yaw, 0.0f, 0.0f, 0.84f, 0.88f, 0.84f, hurt, 0u);
-    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 18.0f * kPx, 0.0f,
+              16, 16, 8, 12, 4, kLayerCreeper, body_yaw, 0.0f, sway, 0.84f, 0.88f, 0.84f, hurt, 0u);
+    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 18.0f * kPx + bob, 0.0f,
               0.0f, 4.0f * kPx, 0.0f, 8.0f * kPx, 8.0f * kPx, 8.0f * kPx,
               0, 0, 8, 8, 8, kLayerCreeper, head_yaw, hp, 0.0f, 0.84f, 0.88f, 0.84f, hurt, 0u);
     if (day_factor < 0.72f) {
@@ -1178,17 +1222,18 @@ void push_creeper(std::vector<EntityPartGPU>& out, const Entity& e,
 void push_villager(std::vector<EntityPartGPU>& out, const Entity& e,
                    const Vec3& p, float body_yaw, float head_yaw, float hurt, float anim_t,
                    float limb_swing, float limb_amt) {
-    (void)anim_t;
     const float stride = std::sin(limb_swing * 0.6662f) * 0.9f * limb_amt;
+    const float bob = std::fabs(std::sin(limb_swing * 0.6662f)) * 0.025f * limb_amt + std::sin(anim_t * 1.9f + static_cast<float>(e.id)) * 0.009f;
+    const float sway = std::sin(limb_swing * 0.6662f) * 0.035f * limb_amt;
     push_part(out, p.x, p.y, p.z, body_yaw, -2.0f * kPx, 12.0f * kPx, 0.0f,
               0.0f, -6.0f * kPx, 0.0f, 4.0f * kPx, 12.0f * kPx, 4.0f * kPx,
               0, 22, 4, 12, 4, kLayerVillager, body_yaw, stride, 0.0f, 1, 1, 1, hurt, 0u);
     push_part(out, p.x, p.y, p.z, body_yaw, 2.0f * kPx, 12.0f * kPx, 0.0f,
               0.0f, -6.0f * kPx, 0.0f, 4.0f * kPx, 12.0f * kPx, 4.0f * kPx,
               0, 22, 4, 12, 4, kLayerVillager, body_yaw, -stride, 0.0f, 1, 1, 1, hurt, kFlagMirrorX);
-    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 24.0f * kPx, 0.0f,
+    push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 24.0f * kPx + bob, 0.0f,
               0.0f, -6.0f * kPx, 0.0f, 8.0f * kPx, 12.0f * kPx, 6.0f * kPx,
-              16, 20, 8, 12, 6, kLayerVillager, body_yaw, 0.0f, 0.0f, 1, 1, 1, hurt, 0u);
+              16, 20, 8, 12, 6, kLayerVillager, body_yaw, 0.0f, sway, 1, 1, 1, hurt, 0u);
     push_part(out, p.x, p.y, p.z, body_yaw, 0.0f, 24.0f * kPx, 0.0f,
               0.0f, -9.0f * kPx, 0.0f, 9.0f * kPx, 18.0f * kPx, 7.0f * kPx,
               0, 38, 8, 18, 6, kLayerVillager, body_yaw, 0.0f, 0.0f, 1, 1, 1, hurt, kFlagCutout);
@@ -1227,8 +1272,9 @@ void push_quadruped(std::vector<EntityPartGPU>& out, const Entity& e,
     push_part(out, p.x, p.y, p.z, body_yaw,  lx, leg_h,  lz, 0, -leg_h*0.5f, 0, lw, leg_h, lw, 0,0,1,1,1, kLayerWhite, body_yaw, -s, 0, lr, lg, lb, hurt, kFlagSolidTint);
     push_part(out, p.x, p.y, p.z, body_yaw, -lx, leg_h, -lz, 0, -leg_h*0.5f, 0, lw, leg_h, lw, 0,0,1,1,1, kLayerWhite, body_yaw, -s, 0, lr, lg, lb, hurt, kFlagSolidTint);
     push_part(out, p.x, p.y, p.z, body_yaw,  lx, leg_h, -lz, 0, -leg_h*0.5f, 0, lw, leg_h, lw, 0,0,1,1,1, kLayerWhite, body_yaw,  s, 0, lr, lg, lb, hurt, kFlagSolidTint);
-    const float by = leg_h + body_h * 0.45f;
-    push_part(out, p.x, p.y, p.z, body_yaw, 0, by, 0, 0, 0, 0, body_w, body_h, body_l, 0,0,1,1,1, kLayerWhite, body_yaw, 0, 0, br, bg, bb, hurt, kFlagSolidTint);
+    const float by = leg_h + body_h * 0.45f + std::fabs(std::sin(limb_swing * 0.6662f)) * 0.022f * limb_amt;
+    const float bsway = std::sin(limb_swing * 0.6662f) * 0.03f * limb_amt;
+    push_part(out, p.x, p.y, p.z, body_yaw, 0, by, 0, 0, 0, 0, body_w, body_h, body_l, 0,0,1,1,1, kLayerWhite, body_yaw, 0, bsway, br, bg, bb, hurt, kFlagSolidTint);
     if (horse_neck) {
         const float ny = by + body_h * 0.35f, nz = body_l * 0.42f;
         push_part(out, p.x, p.y, p.z, body_yaw, 0, ny, nz, 0, 0.32f, 0.14f, 0.28f, 0.72f, 0.34f, 0,0,1,1,1, kLayerWhite, body_yaw, 0.45f, 0, br*0.9f, bg*0.9f, bb*0.9f, hurt, kFlagSolidTint);
@@ -1404,22 +1450,51 @@ bool EntityRenderer::load_skin_array(const std::string& path) {
 }
 
 bool EntityRenderer::init(const std::string& skin_pack_path) {
-    program_ = gl::build_or_load_cached_program("entity_skinned_v8", kEntityVS, kEntityFS);
-    if (!program_) return false;
-    pvp_program_ = gl::build_or_load_cached_program("entity_skinned_pvp_v3", kEntityPvpVS, kEntityPvpFS);
-    if (!pvp_program_) return false;
-    pvp_vp_ = gl::glGetUniformLocation(pvp_program_, "uViewProj");
-    pvp_eye_ = gl::glGetUniformLocation(pvp_program_, "uEyePos");
-    pvp_sun_dir_ = gl::glGetUniformLocation(pvp_program_, "uSunDir");
-    pvp_sun_col_ = gl::glGetUniformLocation(pvp_program_, "uSunColor");
-    pvp_sky_zen_ = gl::glGetUniformLocation(pvp_program_, "uSkyZenith");
-    pvp_sky_hor_ = gl::glGetUniformLocation(pvp_program_, "uSkyHorizon");
-    pvp_ground_col_ = gl::glGetUniformLocation(pvp_program_, "uGroundBounce");
-    pvp_fog_params_ = gl::glGetUniformLocation(pvp_program_, "uFogParams");
-    pvp_direct_exp_ = gl::glGetUniformLocation(pvp_program_, "uDirectExp");
+    const std::string ent_op_fs = build_entity_fs(false);
+    const std::string ent_cu_fs = build_entity_fs(true);
+    const std::string pvp_op_fs = build_entity_pvp_fs(false);
+    const std::string pvp_cu_fs = build_entity_pvp_fs(true);
+    program_ = gl::build_or_load_cached_program("entity_pbr_op_v1", kEntityVS, ent_op_fs.c_str());
+    program_cutout_ = gl::build_or_load_cached_program("entity_pbr_cu_v1", kEntityVS, ent_cu_fs.c_str());
+    if (!program_ || !program_cutout_) return false;
+    pvp_program_ = gl::build_or_load_cached_program("entity_pvp_op_v1", kEntityPvpVS, pvp_op_fs.c_str());
+    pvp_program_cutout_ = gl::build_or_load_cached_program("entity_pvp_cu_v1", kEntityPvpVS, pvp_cu_fs.c_str());
+    if (!pvp_program_ || !pvp_program_cutout_) return false;
+
+    auto load_ent_locs = [](uint32_t prog, EntLocs& u) {
+        u.vp = gl::glGetUniformLocation(prog, "uViewProj");
+        u.light_vp = gl::glGetUniformLocation(prog, "uLightVP");
+        u.shadow_en = gl::glGetUniformLocation(prog, "uShadowEnabled");
+        u.eye = gl::glGetUniformLocation(prog, "uEyePos");
+        u.sun_dir = gl::glGetUniformLocation(prog, "uSunDir");
+        u.sun_col = gl::glGetUniformLocation(prog, "uSunColor");
+        u.sky_zen = gl::glGetUniformLocation(prog, "uSkyZenith");
+        u.sky_hor = gl::glGetUniformLocation(prog, "uSkyHorizon");
+        u.ground_col = gl::glGetUniformLocation(prog, "uGroundBounce");
+        u.fog_params = gl::glGetUniformLocation(prog, "uFogParams");
+        u.dyn_count = gl::glGetUniformLocation(prog, "uDynLightCount");
+        u.dyn_pos_r = gl::glGetUniformLocation(prog, "uDynLightPosR");
+        u.dyn_col = gl::glGetUniformLocation(prog, "uDynLightCol");
+        u.direct_exp = gl::glGetUniformLocation(prog, "uDirectExp");
+    };
+    auto load_pvp_locs = [](uint32_t prog, EntPvpLocs& u) {
+        u.vp = gl::glGetUniformLocation(prog, "uViewProj");
+        u.eye = gl::glGetUniformLocation(prog, "uEyePos");
+        u.sun_dir = gl::glGetUniformLocation(prog, "uSunDir");
+        u.sun_col = gl::glGetUniformLocation(prog, "uSunColor");
+        u.sky_zen = gl::glGetUniformLocation(prog, "uSkyZenith");
+        u.sky_hor = gl::glGetUniformLocation(prog, "uSkyHorizon");
+        u.ground_col = gl::glGetUniformLocation(prog, "uGroundBounce");
+        u.fog_params = gl::glGetUniformLocation(prog, "uFogParams");
+        u.direct_exp = gl::glGetUniformLocation(prog, "uDirectExp");
+    };
+    load_ent_locs(program_, ent_op_u_);
+    load_ent_locs(program_cutout_, ent_cu_u_);
+    load_pvp_locs(pvp_program_, pvp_op_u_);
+    load_pvp_locs(pvp_program_cutout_, pvp_cu_u_);
     shadow_program_ = gl::build_or_load_cached_program("entity_shadow_v1", kEntityShadowVS, kEntityShadowFS);
     if (!shadow_program_) return false;
-    hand_item_prog_ = gl::build_or_load_cached_program("entity_hand_item_v6", kHandItemVS, kHandItemFS);
+    hand_item_prog_ = gl::build_or_load_cached_program("entity_hand_item_v7", kHandItemVS, kHandItemFS);
     if (!hand_item_prog_) return false;
     hi_mvp_ = gl::glGetUniformLocation(hand_item_prog_, "uMVP");
     hi_model_ = gl::glGetUniformLocation(hand_item_prog_, "uModel");
@@ -1441,21 +1516,6 @@ bool EntityRenderer::init(const std::string& skin_pack_path) {
     hi_eye_ = gl::glGetUniformLocation(hand_item_prog_, "uEyePos");
     hi_hurt_ = gl::glGetUniformLocation(hand_item_prog_, "uHurt");
     gl::glCreateVertexArrays(1, &hand_item_vao_);
-
-    u_view_proj_loc_ = gl::glGetUniformLocation(program_, "uViewProj");
-    u_light_vp_loc_ = gl::glGetUniformLocation(program_, "uLightVP");
-    u_shadow_en_loc_ = gl::glGetUniformLocation(program_, "uShadowEnabled");
-    u_eye_loc_ = gl::glGetUniformLocation(program_, "uEyePos");
-    u_sun_dir_loc_ = gl::glGetUniformLocation(program_, "uSunDir");
-    u_sun_col_loc_ = gl::glGetUniformLocation(program_, "uSunColor");
-    u_sky_zen_loc_ = gl::glGetUniformLocation(program_, "uSkyZenith");
-    u_sky_hor_loc_ = gl::glGetUniformLocation(program_, "uSkyHorizon");
-    u_ground_col_loc_ = gl::glGetUniformLocation(program_, "uGroundBounce");
-    u_fog_params_loc_ = gl::glGetUniformLocation(program_, "uFogParams");
-    u_dyn_count_loc_ = gl::glGetUniformLocation(program_, "uDynLightCount");
-    u_dyn_pos_r_loc_ = gl::glGetUniformLocation(program_, "uDynLightPosR");
-    u_dyn_col_loc_ = gl::glGetUniformLocation(program_, "uDynLightCol");
-    u_direct_exp_loc_ = gl::glGetUniformLocation(program_, "uDirectExp");
     u_sh_light_vp_loc_ = gl::glGetUniformLocation(shadow_program_, "uLightVP");
 
     if (!load_skin_array(skin_pack_path)) return false;
@@ -1514,6 +1574,7 @@ bool EntityRenderer::init(const std::string& skin_pack_path) {
     gl::glVertexArrayBindingDivisor(vao_, 1, 0);
 
     staging_.reserve(640u);
+    cutout_staging_.reserve(256u);
     hand_staging_.reserve(kMaxHandBoxes);
     visible_nametags_.reserve(48u);
     return true;
@@ -1521,6 +1582,8 @@ bool EntityRenderer::init(const std::string& skin_pack_path) {
 
 void EntityRenderer::destroy() {
     staging_.clear();
+    shadow_staging_.clear();
+    cutout_staging_.clear();
     hand_staging_.clear();
     visible_nametags_.clear();
     if (ring_vbo_) {
@@ -1536,7 +1599,9 @@ void EntityRenderer::destroy() {
     if (skin_tex_) { gl::glDeleteTextures(1, &skin_tex_); skin_tex_ = 0; }
     if (hand_item_prog_) { gl::glDeleteProgram(hand_item_prog_); hand_item_prog_ = 0; }
     if (shadow_program_) { gl::glDeleteProgram(shadow_program_); shadow_program_ = 0; }
+    if (pvp_program_cutout_) { gl::glDeleteProgram(pvp_program_cutout_); pvp_program_cutout_ = 0; }
     if (pvp_program_) { gl::glDeleteProgram(pvp_program_); pvp_program_ = 0; }
+    if (program_cutout_) { gl::glDeleteProgram(program_cutout_); program_cutout_ = 0; }
     if (program_) { gl::glDeleteProgram(program_); program_ = 0; }
 }
 
@@ -1549,9 +1614,11 @@ void EntityRenderer::prepare_entities(
     float anim_time_sec, bool capes_enabled, float day_factor,
     bool bendy_limbs, const Entity* self_override, bool self_lower_only) {
     last_box_count_ = 0;
+    last_opaque_box_count_ = 0;
     last_shadow_box_count_ = 0;
     staging_.clear();
     shadow_staging_.clear();
+    cutout_staging_.clear();
     dropped_items_.clear();
     visible_nametags_.clear();
     if (!ring_ptr_ || !skin_tex_) return;
@@ -1568,12 +1635,18 @@ void EntityRenderer::prepare_entities(
     if (self_override) {
         const Vec3 sp = self_override->interpolated_pos(alpha);
         const float hurt = std::clamp(static_cast<float>(self_override->hurt_ticks) / 10.0f, 0.0f, 1.0f);
-        const float by = self_override->interpolated_yaw(alpha) * kDegToRad;
+        const float by = self_override->interpolated_body_yaw(alpha) * kDegToRad;
         const float hy = self_override->interpolated_head_yaw(alpha) * kDegToRad;
         const float la = self_override->prev_limb_swing_amount + (self_override->limb_swing_amount - self_override->prev_limb_swing_amount) * static_cast<float>(alpha);
         const float ls = self_override->limb_swing - self_override->limb_swing_amount * (1.0f - static_cast<float>(alpha));
+        const float sw_p = self_override->interpolated_swing_progress(alpha);
+        const float sn_w = Entity::lerp_field(self_override->prev_anim_sneak, self_override->anim_sneak, alpha);
+        const float sp_w = Entity::lerp_field(self_override->prev_anim_sprint, self_override->anim_sprint, alpha);
+        const float ai_w = Entity::lerp_field(self_override->prev_anim_air, self_override->anim_air, alpha);
+        const float ld_s = Entity::lerp_field(self_override->prev_land_squash, self_override->land_squash, alpha);
         push_humanoid_player(shadow_staging_, *self_override, sp, by, hy, hurt, anim_time_sec,
-                             !self_override->invisible, capes_enabled, ls, la, 0, bendy_limbs, self_lower_only, 0.0f, world);
+                             !self_override->invisible, capes_enabled, ls, la, 0, bendy_limbs, self_lower_only, 0.0f, world,
+                             sw_p, sn_w, sp_w, ai_w, ld_s);
         ++shadow_ents;
     }
 
@@ -1642,7 +1715,7 @@ void EntityRenderer::prepare_entities(
 
         const float death_roll = e.dead ? std::min(1.0f, (static_cast<float>(e.death_ticks) + static_cast<float>(alpha)) / 10.0f) * 1.50f : 0.0f;
         const float hurt = e.dead ? 1.0f : std::clamp(static_cast<float>(e.hurt_ticks) / 10.0f, 0.0f, 1.0f);
-        const float body_yaw = e.interpolated_yaw(alpha) * kDegToRad;
+        const float body_yaw = e.interpolated_body_yaw(alpha) * kDegToRad;
         const float head_yaw = e.interpolated_head_yaw(alpha) * kDegToRad;
         const float limb_amt = e.prev_limb_swing_amount + (e.limb_swing_amount - e.prev_limb_swing_amount) * static_cast<float>(alpha);
         const float limb_sw = e.limb_swing - e.limb_swing_amount * (1.0f - static_cast<float>(alpha));
@@ -1654,7 +1727,14 @@ void EntityRenderer::prepare_entities(
         if (casts_shadow) ++shadow_ents;
 
         if (is_player) {
-            push_humanoid_player(dst, e, p, body_yaw, head_yaw, hurt, anim_time_sec, !e.invisible, capes_enabled, limb_sw, limb_amt, lod, bendy_limbs, false, death_roll, world);
+            const float sw_p = e.interpolated_swing_progress(alpha);
+            const float sn_w = Entity::lerp_field(e.prev_anim_sneak, e.anim_sneak, alpha);
+            const float sp_w = Entity::lerp_field(e.prev_anim_sprint, e.anim_sprint, alpha);
+            const float ai_w = Entity::lerp_field(e.prev_anim_air, e.anim_air, alpha);
+            const float ld_s = Entity::lerp_field(e.prev_land_squash, e.land_squash, alpha);
+            push_humanoid_player(dst, e, p, body_yaw, head_yaw, hurt, anim_time_sec, !e.invisible, capes_enabled,
+                                 limb_sw, limb_amt, lod, bendy_limbs, false, death_roll, world,
+                                 sw_p, sn_w, sp_w, ai_w, ld_s);
         } else if (is_mob) {
             uint8_t biome = 1;
             if (world) biome = world->get_biome(static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.z)));
@@ -1699,9 +1779,23 @@ void EntityRenderer::prepare_entities(
         dropped_items_.resize(64u);
     }
 
+    // Partition into [shadow opaque | other opaque | cutout] so Early-Z stays ON for all body/skin/cape/weapon boxes!
+    auto split_cutouts = [&](std::vector<EntityPartGPU>& vec) {
+        size_t w = 0;
+        for (size_t i = 0; i < vec.size(); ++i) {
+            if (((vec[i].color_flags >> 28u) & kFlagCutout) != 0u) cutout_staging_.push_back(vec[i]);
+            else vec[w++] = vec[i];
+        }
+        vec.resize(w);
+    };
+    split_cutouts(shadow_staging_);
+    split_cutouts(staging_);
+
     last_shadow_box_count_ = static_cast<uint32_t>(shadow_staging_.size());
-    const uint32_t far_count = static_cast<uint32_t>(staging_.size());
-    const uint32_t count = last_shadow_box_count_ + far_count;
+    const uint32_t far_op_count = static_cast<uint32_t>(staging_.size());
+    last_opaque_box_count_ = last_shadow_box_count_ + far_op_count;
+    const uint32_t cu_count = static_cast<uint32_t>(cutout_staging_.size());
+    const uint32_t count = last_opaque_box_count_ + cu_count;
     last_box_count_ = count;
     if (count == 0u) return;
 
@@ -1711,9 +1805,13 @@ void EntityRenderer::prepare_entities(
         std::memcpy(base, shadow_staging_.data(),
                     static_cast<size_t>(last_shadow_box_count_) * sizeof(EntityPartGPU));
     }
-    if (far_count > 0u) {
+    if (far_op_count > 0u) {
         std::memcpy(base + last_shadow_box_count_, staging_.data(),
-                    static_cast<size_t>(far_count) * sizeof(EntityPartGPU));
+                    static_cast<size_t>(far_op_count) * sizeof(EntityPartGPU));
+    }
+    if (cu_count > 0u) {
+        std::memcpy(base + last_opaque_box_count_, cutout_staging_.data(),
+                    static_cast<size_t>(cu_count) * sizeof(EntityPartGPU));
     }
 }
 
@@ -1746,33 +1844,10 @@ void EntityRenderer::draw_prepared(
     gl::glFrontFace(GL_CCW);
 
     const bool use_pvp_prog = (!lp.shadows_active || lp.shadow_tex == 0u) && lp.dyn_light_count == 0 && pvp_program_ != 0u;
-    if (use_pvp_prog) {
-        gl::glUseProgram(pvp_program_);
-        gl::glUniformMatrix4fv(pvp_vp_, 1, GL_FALSE, view_proj.m);
-        gl::glUniform3f(pvp_eye_, eye.x, eye.y, eye.z);
-        gl::glUniform3f(pvp_sun_dir_, lp.sun_dir.x, lp.sun_dir.y, lp.sun_dir.z);
-        gl::glUniform3f(pvp_sun_col_, lp.sun_col.x, lp.sun_col.y, lp.sun_col.z);
-        gl::glUniform3f(pvp_sky_zen_, lp.sky_zen.x, lp.sky_zen.y, lp.sky_zen.z);
-        gl::glUniform3f(pvp_sky_hor_, lp.sky_hor.x, lp.sky_hor.y, lp.sky_hor.z);
-        gl::glUniform3f(pvp_ground_col_, lp.ground_col.x, lp.ground_col.y, lp.ground_col.z);
-        gl::glUniform2f(pvp_fog_params_, lp.fog_inv, lp.fog_bias);
-        if (pvp_direct_exp_ >= 0) gl::glUniform1f(pvp_direct_exp_, lp.direct_exp);
-    } else {
-        gl::glUseProgram(program_);
-        gl::glUniformMatrix4fv(u_view_proj_loc_, 1, GL_FALSE, view_proj.m);
-        gl::glUniformMatrix4fv(u_light_vp_loc_, 1, GL_FALSE, lp.light_vp.m);
-        gl::glUniform1f(u_shadow_en_loc_, (lp.shadows_active && lp.shadow_tex != 0u) ? 1.0f : 0.0f);
-        gl::glUniform3f(u_eye_loc_, eye.x, eye.y, eye.z);
-        gl::glUniform3f(u_sun_dir_loc_, lp.sun_dir.x, lp.sun_dir.y, lp.sun_dir.z);
-        gl::glUniform3f(u_sun_col_loc_, lp.sun_col.x, lp.sun_col.y, lp.sun_col.z);
-        gl::glUniform3f(u_sky_zen_loc_, lp.sky_zen.x, lp.sky_zen.y, lp.sky_zen.z);
-        gl::glUniform3f(u_sky_hor_loc_, lp.sky_hor.x, lp.sky_hor.y, lp.sky_hor.z);
-        gl::glUniform3f(u_ground_col_loc_, lp.ground_col.x, lp.ground_col.y, lp.ground_col.z);
-        gl::glUniform2f(u_fog_params_loc_, lp.fog_inv, lp.fog_bias);
-
-        const int n_lights = std::clamp(lp.dyn_light_count, 0, 4);
-        float pos_r[16]{};
-        float cols[16]{};
+    const int n_lights = std::clamp(lp.dyn_light_count, 0, 4);
+    float pos_r[16]{};
+    float cols[16]{};
+    if (!use_pvp_prog && n_lights > 0) {
         for (int i = 0; i < n_lights; ++i) {
             pos_r[i * 4 + 0] = lp.dyn_lights[i].pos.x;
             pos_r[i * 4 + 1] = lp.dyn_lights[i].pos.y;
@@ -1783,21 +1858,59 @@ void EntityRenderer::draw_prepared(
             cols[i * 4 + 2] = lp.dyn_lights[i].color.z;
             cols[i * 4 + 3] = lp.dyn_lights[i].intensity;
         }
-        gl::glUniform1i(u_dyn_count_loc_, n_lights);
-        gl::glUniform4fv(u_dyn_pos_r_loc_, 4, pos_r);
-        gl::glUniform4fv(u_dyn_col_loc_, 4, cols);
-        if (u_direct_exp_loc_ >= 0) gl::glUniform1f(u_direct_exp_loc_, lp.direct_exp);
     }
+    auto bind_pvp_u = [&](const EntPvpLocs& u) {
+        gl::glUniformMatrix4fv(u.vp, 1, GL_FALSE, view_proj.m);
+        gl::glUniform3f(u.eye, eye.x, eye.y, eye.z);
+        gl::glUniform3f(u.sun_dir, lp.sun_dir.x, lp.sun_dir.y, lp.sun_dir.z);
+        gl::glUniform3f(u.sun_col, lp.sun_col.x, lp.sun_col.y, lp.sun_col.z);
+        gl::glUniform3f(u.sky_zen, lp.sky_zen.x, lp.sky_zen.y, lp.sky_zen.z);
+        gl::glUniform3f(u.sky_hor, lp.sky_hor.x, lp.sky_hor.y, lp.sky_hor.z);
+        gl::glUniform3f(u.ground_col, lp.ground_col.x, lp.ground_col.y, lp.ground_col.z);
+        gl::glUniform2f(u.fog_params, lp.fog_inv, lp.fog_bias);
+        if (u.direct_exp >= 0) gl::glUniform1f(u.direct_exp, lp.direct_exp);
+    };
+    auto bind_ent_u = [&](const EntLocs& u) {
+        gl::glUniformMatrix4fv(u.vp, 1, GL_FALSE, view_proj.m);
+        gl::glUniformMatrix4fv(u.light_vp, 1, GL_FALSE, lp.light_vp.m);
+        gl::glUniform1f(u.shadow_en, (lp.shadows_active && lp.shadow_tex != 0u) ? 1.0f : 0.0f);
+        gl::glUniform3f(u.eye, eye.x, eye.y, eye.z);
+        gl::glUniform3f(u.sun_dir, lp.sun_dir.x, lp.sun_dir.y, lp.sun_dir.z);
+        gl::glUniform3f(u.sun_col, lp.sun_col.x, lp.sun_col.y, lp.sun_col.z);
+        gl::glUniform3f(u.sky_zen, lp.sky_zen.x, lp.sky_zen.y, lp.sky_zen.z);
+        gl::glUniform3f(u.sky_hor, lp.sky_hor.x, lp.sky_hor.y, lp.sky_hor.z);
+        gl::glUniform3f(u.ground_col, lp.ground_col.x, lp.ground_col.y, lp.ground_col.z);
+        gl::glUniform2f(u.fog_params, lp.fog_inv, lp.fog_bias);
+        gl::glUniform1i(u.dyn_count, n_lights);
+        if (n_lights > 0) {
+            gl::glUniform4fv(u.dyn_pos_r, 4, pos_r);
+            gl::glUniform4fv(u.dyn_col, 4, cols);
+        }
+        if (u.direct_exp >= 0) gl::glUniform1f(u.direct_exp, lp.direct_exp);
+    };
 
     gl::glBindTextureUnit(0, skin_tex_);
     if (lp.shadows_active && lp.shadow_tex != 0u) {
         gl::glBindTextureUnit(4, lp.shadow_tex);
     }
     gl::glBindVertexArray(vao_);
-    gl::glDrawElementsInstancedBaseInstance(
-        GL_TRIANGLES, 36, GL_UNSIGNED_BYTE, nullptr,
-        static_cast<GLsizei>(last_box_count_),
-        slot * kMaxBoxes);
+
+    const uint32_t base_inst = slot * kMaxBoxes;
+    if (last_opaque_box_count_ > 0u) {
+        if (use_pvp_prog) { gl::glUseProgram(pvp_program_); bind_pvp_u(pvp_op_u_); }
+        else              { gl::glUseProgram(program_); bind_ent_u(ent_op_u_); }
+        gl::glDrawElementsInstancedBaseInstance(
+            GL_TRIANGLES, 36, GL_UNSIGNED_BYTE, nullptr,
+            static_cast<GLsizei>(last_opaque_box_count_), base_inst);
+    }
+    const uint32_t cu_count = last_box_count_ - last_opaque_box_count_;
+    if (cu_count > 0u) {
+        if (use_pvp_prog) { gl::glUseProgram(pvp_program_cutout_); bind_pvp_u(pvp_cu_u_); }
+        else              { gl::glUseProgram(program_cutout_); bind_ent_u(ent_cu_u_); }
+        gl::glDrawElementsInstancedBaseInstance(
+            GL_TRIANGLES, 36, GL_UNSIGNED_BYTE, nullptr,
+            static_cast<GLsizei>(cu_count), base_inst + last_opaque_box_count_);
+    }
 }
 
 void EntityRenderer::render(
@@ -1842,23 +1955,36 @@ void EntityRenderer::draw_dropped_items(
     if (item_atlas_tex) gl::glBindTextureUnit(0, item_atlas_tex);
     if (block_albedo_arr) gl::glBindTextureUnit(1, block_albedo_arr);
 
+    const bool pvp_fast = (lp.direct_exp > 0.0f && !lp.shadows_active);
+    const float max_drop_d2 = pvp_fast ? 256.0f : 400.0f;  // 16m PvP / 20m standard
+    int last_mode = -1;
+    int last_slices = -1;
+    float last_enc = -1.0f, last_tto = -1.0f;
+    float last_tr = -1.0f, last_tg = -1.0f, last_tb = -1.0f;
     for (const DroppedItemDraw& d : dropped_items_) {
-        if (d.dist2 > 400.0f) continue;  // 20m ground-item cutoff
+        if (d.dist2 > max_drop_d2) continue;
         const int16_t iid = (d.id > 0) ? d.id : 266;  // graceful gold ingot fallback if metadata pending
         const bool is_block = is_3d_block_item(iid) && block_albedo_arr != 0u && pal != nullptr;
         const float bob = std::sin(d.age / 10.0f + d.hover_start) * 0.1f + 0.1f;
         const float spin_deg = (d.age / 20.0f + d.hover_start) * 57.29578f;
-        const int passes = (d.count > 48) ? 5 : (d.count > 32) ? 4 : (d.count > 16) ? 3 : (d.count > 1) ? 2 : 1;
+        int passes = (d.count > 48) ? 3 : (d.count > 1) ? 2 : 1;
+        if (d.dist2 > 36.0f && passes > 2) passes = 2;
+        if (pvp_fast && d.dist2 > 64.0f) passes = 1;
 
         float tr = 1.0f, tg = 1.0f, tb = 1.0f, ta = 1.0f;
         if (d.dye_rgba != 0) unpack_rgba_f(d.dye_rgba, tr, tg, tb, ta);
         else if (iid == 2 || iid == 18 || iid == 31 || iid == 161) { tr = 0.56f; tg = 0.86f; tb = 0.42f; }
 
-        gl::glUniform1f(hi_enc_, d.enchanted ? 1.0f : 0.0f);
-        gl::glUniform1f(hi_tint_top_only_, (iid == 2) ? 1.0f : 0.0f);
-        gl::glUniform3f(hi_tint_, tr, tg, tb);
+        const float enc_v = d.enchanted ? 1.0f : 0.0f;
+        const float tto_v = (iid == 2) ? 1.0f : 0.0f;
+        if (enc_v != last_enc) { gl::glUniform1f(hi_enc_, enc_v); last_enc = enc_v; }
+        if (tto_v != last_tto) { gl::glUniform1f(hi_tint_top_only_, tto_v); last_tto = tto_v; }
 
         if (is_block) {
+            if (tr != last_tr || tg != last_tg || tb != last_tb) {
+                gl::glUniform3f(hi_tint_, tr, tg, tb);
+                last_tr = tr; last_tg = tg; last_tb = tb;
+            }
             const uint16_t bst = static_cast<uint16_t>(((iid & 0xFF) << 4) | (d.damage & 0xF));
             const int layers[6] = {
                 static_cast<int>(pal->layer_for_face(bst, 4) == 0xFFFFu ? 0 : pal->layer_for_face(bst, 4)),
@@ -1868,9 +1994,12 @@ void EntityRenderer::draw_dropped_items(
                 static_cast<int>(pal->layer_for_face(bst, 2) == 0xFFFFu ? 0 : pal->layer_for_face(bst, 2)),
                 static_cast<int>(pal->layer_for_face(bst, 3) == 0xFFFFu ? 0 : pal->layer_for_face(bst, 3)),
             };
-            gl::glEnable(GL_CULL_FACE);
-            gl::glCullFace(GL_BACK);
-            gl::glUniform1i(hi_mode_, 1);
+            if (last_mode != 1) {
+                gl::glEnable(GL_CULL_FACE);
+                gl::glCullFace(GL_BACK);
+                gl::glUniform1i(hi_mode_, 1);
+                last_mode = 1;
+            }
             gl::glUniform1iv(hi_layers_, 6, layers);
             for (int k = 0; k < passes; ++k) {
                 const float ox = (k == 0) ? 0.0f : ((k & 1 ? 1.0f : -1.0f) * 0.055f);
@@ -1890,13 +2019,19 @@ void EntityRenderer::draw_dropped_items(
             const IconUV uv = item_atlas->lookup(iid, d.damage);
             if (uv.tint_fallback && d.dye_rgba == 0) {
                 unpack_rgba_f(item_meta_for(iid, d.damage).rgba, tr, tg, tb, ta);
-                gl::glUniform3f(hi_tint_, tr, tg, tb);
             }
-            gl::glDisable(GL_CULL_FACE);
-            gl::glUniform1i(hi_mode_, 0);
-            const int ns = (d.dist2 > 100.0f) ? 1 : 3;
+            if (tr != last_tr || tg != last_tg || tb != last_tb) {
+                gl::glUniform3f(hi_tint_, tr, tg, tb);
+                last_tr = tr; last_tg = tg; last_tb = tb;
+            }
+            if (last_mode != 0) {
+                gl::glDisable(GL_CULL_FACE);
+                gl::glUniform1i(hi_mode_, 0);
+                last_mode = 0;
+            }
+            const int ns = (d.dist2 > 100.0f || pvp_fast) ? 1 : 3;
             const int nverts = ns * 6;
-            if (hi_slices_ >= 0) gl::glUniform1i(hi_slices_, ns);
+            if (hi_slices_ >= 0 && ns != last_slices) { gl::glUniform1i(hi_slices_, ns); last_slices = ns; }
             gl::glUniform4f(hi_uv_, uv.u0, uv.v0 * kVScale, uv.u1, uv.v1 * kVScale);
             for (int k = 0; k < passes; ++k) {
                 const float oz = static_cast<float>(k) * 0.045f;

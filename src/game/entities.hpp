@@ -50,7 +50,11 @@ struct Entity {
     float pitch = 0.0f;
     float prev_head_yaw = 0.0f;
     float head_yaw = 0.0f;
+    float prev_body_yaw = 0.0f;
+    float body_yaw = 0.0f;
+    bool body_yaw_init = false;
     bool on_ground = false;
+    bool prev_on_ground = true;
 
     float half_width = 0.3f;
     float height = 1.8f;
@@ -60,6 +64,17 @@ struct Entity {
     float prev_limb_swing_amount = 0.0f;
     float limb_swing_amount = 0.0f;
     float limb_swing = 0.0f;
+    // Smooth Fresh Moves-style animation state (20Hz tick + sub-tick alpha lerp)
+    float prev_anim_sneak = 0.0f;
+    float anim_sneak = 0.0f;
+    float prev_anim_sprint = 0.0f;
+    float anim_sprint = 0.0f;
+    float prev_anim_air = 0.0f;
+    float anim_air = 0.0f;
+    float prev_land_squash = 0.0f;
+    float land_squash = 0.0f;
+    float prev_swing_progress = 0.0f;
+    float swing_progress = 0.0f;
     bool sneaking = false;
     bool using_item = false;
     bool invisible = false;
@@ -119,6 +134,27 @@ struct Entity {
     float interpolated_head_yaw(double alpha) const {
         const double t = (alpha < 0.0) ? 0.0 : (alpha > 1.0 ? 1.0 : alpha);
         return lerp_angle_deg(prev_head_yaw, head_yaw, t);
+    }
+
+    float interpolated_body_yaw(double alpha) const {
+        const double t = (alpha < 0.0) ? 0.0 : (alpha > 1.0 ? 1.0 : alpha);
+        if (!body_yaw_init) return lerp_angle_deg(prev_yaw, yaw, t);
+        return lerp_angle_deg(prev_body_yaw, body_yaw, t);
+    }
+
+    static float lerp_field(float prev, float cur, double alpha) {
+        const float t = static_cast<float>((alpha < 0.0) ? 0.0 : (alpha > 1.0 ? 1.0 : alpha));
+        return prev + (cur - prev) * t;
+    }
+
+    float interpolated_swing_progress(double alpha) const {
+        const float t = static_cast<float>((alpha < 0.0) ? 0.0 : (alpha > 1.0 ? 1.0 : alpha));
+        if (prev_swing_progress > 0.7f && swing_progress <= 0.001f) {
+            const float v = prev_swing_progress + (1.0f - prev_swing_progress) * t;
+            return (v >= 0.999f) ? 0.0f : v;
+        }
+        if (swing_progress <= 0.001f && prev_swing_progress <= 0.001f) return 0.0f;
+        return prev_swing_progress + (swing_progress - prev_swing_progress) * t;
     }
 
     AABB bounding_box() const {

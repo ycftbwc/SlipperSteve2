@@ -75,6 +75,9 @@ public:
     void destroy();
 
     void play(SoundCue cue, float volume = 1.0f, float pitch = 1.0f);
+    void set_master_volume(float vol_01);  // 0.0 (mute) .. 1.0 (full), default 0.30
+    float master_volume() const { return master_volume_.load(std::memory_order_relaxed); }
+    static bool is_ui_cue(SoundCue cue);
     void set_cave_reverb(float amount);  // 0.0 (open sky) .. 1.0 (deep cave echo)
     void set_underwater(bool uw);
     // AUD-02 / AUD-05: layered ambience beds + horror ducking/stingers (no-op when disabled / --no-audio).
@@ -89,6 +92,7 @@ private:
 
     std::atomic<bool> ready_{false};
     std::atomic<bool> stop_{false};
+    std::atomic<float> master_volume_{0.30f};
     std::atomic<float> cave_reverb_{0.0f};
     std::atomic<bool> underwater_{false};
     std::atomic<float> amb_rain_{0.0f};

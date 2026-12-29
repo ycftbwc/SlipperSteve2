@@ -322,6 +322,24 @@ void SoundCueEngine::destroy() {
     }
 }
 
+void SoundCueEngine::set_master_volume(float vol_01) {
+    master_volume_.store(std::clamp(vol_01, 0.0f, 1.0f), std::memory_order_release);
+}
+
+bool SoundCueEngine::is_ui_cue(SoundCue cue) {
+    switch (cue) {
+        case SoundCue::MenuClick:
+        case SoundCue::Pop:
+        case SoundCue::Orb:
+        case SoundCue::LevelUp:
+        case SoundCue::NotePling:
+        case SoundCue::NoteHarp:
+            return true;
+        default:
+            return false;
+    }
+}
+
 void SoundCueEngine::set_cave_reverb(float amount) {
     cave_reverb_.store(std::clamp(amount, 0.0f, 1.0f), std::memory_order_release);
 }
@@ -427,16 +445,20 @@ void SoundCueEngine::worker_loop() {
         float gain = 1.0f;
         uint64_t seq = 0;
         bool active = false;
+        bool is_ui = false;
     };
     constexpr size_t kMaxVoices = 16;
     std::array<Voice, kMaxVoices> voices{};
     uint64_t voice_seq = 0;
     uint32_t pitch_rng = 0x9E3779B9u;
 
-    // Schroeder comb reverb tail (~65 ms at 48 kHz) + underwater 500 Hz single-pole LPF
-    constexpr size_t kCombDelay = 3120;
-    std::vector<float> comb(kCombDelay, 0.0f);
-    size_t comb_pos = 0;
+    // Warm low-pass-damped 2-tap prime diffuse cave tail (zero metallic comb ring!) + underwater 500 Hz single-pole LPF
+    constexpr size_t kTap1 = 1381;  // ~28.8 ms @ 48 kHz
+    constexpr size_t kTap2 = 2063;  // ~43.0 ms @ 48 kHz
+    std::vector<float> comb1(kTap1, 0.0f);
+    std::vector<float> comb2(kTap2, 0.0f);
+    size_t c1_idx = 0, c2_idx = 0;
+    float comb_lp1 = 0.0f, comb_lp2 = 0.0f;
     float lp_state = 0.0f;
     float amb_rain_lp = 0.0f, amb_wind_lp = 0.0f, amb_water_lp = 0.0f;
     uint32_t amb_rng = 0x51F0D32Bu;
@@ -484,6 +506,7 @@ void SoundCueEngine::worker_loop() {
                 voices[slot].gain = std::clamp(vol, 0.05f, 1.25f);
                 voices[slot].seq = ++voice_seq;
                 voices[slot].active = true;
+                voices[slot].is_ui = is_ui_cue(static_cast<SoundCue>(idx));
                 tail_blocks_left = 30;  // 300 ms silent tail after last active sample
             }
         }
@@ -521,13 +544,14 @@ void SoundCueEngine::worker_loop() {
             fn_write(pa, silence_block.data(), silence_block.size() * sizeof(int16_t), &err);
         }
 
+        const float master_vol = master_volume_.load(std::memory_order_relaxed);
         const float rev = cave_reverb_.load(std::memory_order_relaxed);
-        const float fb = 0.25f + 0.30f * rev;
         const bool uw = underwater_.load(std::memory_order_relaxed);
         constexpr float kUwAlpha = 0.064f;  // ~500 Hz single-pole low-pass at 48 kHz
 
         for (size_t f = 0; f < kMixFrames; ++f) {
-            float dry = 0.0f;
+            float world_mix = 0.0f;
+            float ui_mix = 0.0f;
             for (Voice& v : voices) {
                 if (!v.active || !v.clip) continue;
                 const size_t n = v.clip->size();
@@ -539,12 +563,13 @@ void SoundCueEngine::worker_loop() {
                 const float frac = static_cast<float>(v.pos - static_cast<double>(i0));
                 const float s0 = static_cast<float>((*v.clip)[i0]);
                 const float s1 = (i0 + 1u < n) ? static_cast<float>((*v.clip)[i0 + 1u]) : s0;
-                dry += (s0 + (s1 - s0) * frac) * v.gain;
+                const float val = (s0 + (s1 - s0) * frac) * v.gain;
+                if (v.is_ui) ui_mix += val;
+                else world_mix += val;
                 v.pos += v.step;
                 if (v.pos >= static_cast<double>(n)) v.active = false;
             }
 
-            float sample = dry;
             if (amb_active) {
                 amb_rng = amb_rng * 1664525u + 1013904223u;
                 const float wn = static_cast<float>(static_cast<int32_t>(amb_rng) >> 16) * (1.0f / 32768.0f);
@@ -570,16 +595,29 @@ void SoundCueEngine::worker_loop() {
                         horror_stinger_env *= 0.99993f;
                     }
                 }
-                sample += std::clamp(bed, -0.08f, 0.08f) * 32767.0f;
+                world_mix += std::clamp(bed, -0.08f, 0.08f) * 32767.0f;
             }
-            if (rev > 0.05f) {
-                const float tap = comb[comb_pos];
-                comb[comb_pos] = dry + tap * fb;
-                if (++comb_pos >= kCombDelay) comb_pos = 0;
-                sample = dry + tap * (rev * 0.40f);
+            float sample;
+            if (rev > 0.01f) {
+                const float d1 = comb1[c1_idx];
+                const float d2 = comb2[c2_idx];
+                comb_lp1 = comb_lp1 * 0.68f + d1 * 0.32f;
+                comb_lp2 = comb_lp2 * 0.68f + d2 * 0.32f;
+                const float fb = std::min(0.22f, 0.08f + 0.14f * rev);
+                comb1[c1_idx] = world_mix + comb_lp2 * fb;
+                comb2[c2_idx] = world_mix * 0.85f + comb_lp1 * fb;
+                if (++c1_idx >= kTap1) c1_idx = 0;
+                if (++c2_idx >= kTap2) c2_idx = 0;
+                const float wet = std::min(0.14f, rev * 0.14f);
+                sample = world_mix + (comb_lp1 + comb_lp2) * (0.5f * wet) + ui_mix;
             } else {
-                comb[comb_pos] = 0.0f;
-                if (++comb_pos >= kCombDelay) comb_pos = 0;
+                comb1[c1_idx] = 0.0f;
+                comb2[c2_idx] = 0.0f;
+                if (++c1_idx >= kTap1) c1_idx = 0;
+                if (++c2_idx >= kTap2) c2_idx = 0;
+                comb_lp1 *= 0.995f;
+                comb_lp2 *= 0.995f;
+                sample = world_mix + ui_mix;
             }
             if (uw) {
                 lp_state += kUwAlpha * (sample - lp_state);
@@ -588,7 +626,8 @@ void SoundCueEngine::worker_loop() {
                 lp_state = sample;
             }
 
-            // Soft limiter to prevent harsh clipping when multiple sounds stack
+            // Master volume scaling BEFORE soft limiter to prevent harsh clipping
+            sample *= master_vol;
             const float norm = std::clamp(sample * (1.0f / 32767.0f), -2.5f, 2.5f);
             const float limited = (std::fabs(norm) <= 0.85f) ? norm : std::tanh(norm);
             const int16_t s16 = static_cast<int16_t>(std::clamp(limited * 32767.0f, -32767.0f, 32767.0f));

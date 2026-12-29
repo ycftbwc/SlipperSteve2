@@ -189,12 +189,62 @@ void EntityManager::tick() {
         // Vanilla 1.8.9 velocity-driven limb swing so AFK/stationary entities stand still!
         const double mvx = e.pos_x - e.prev_x;
         const double mvz = e.pos_z - e.prev_z;
-        float dist = static_cast<float>(std::sqrt(mvx * mvx + mvz * mvz)) * 4.0f;
+        const double dy = e.pos_y - e.prev_y;
+        const float horiz_speed = static_cast<float>(std::sqrt(mvx * mvx + mvz * mvz));
+        float dist = horiz_speed * 4.0f;
         if (dist > 1.0f) dist = 1.0f;
         e.prev_limb_swing_amount = e.limb_swing_amount;
         e.limb_swing_amount += (dist - e.limb_swing_amount) * 0.4f;
         if (e.limb_swing_amount < 0.01f && dist == 0.0f) e.limb_swing_amount = 0.0f;
         e.limb_swing += e.limb_swing_amount;
+
+        // Smooth head-leads-torso (renderYawOffset) tracking
+        if (!e.body_yaw_init) {
+            e.body_yaw = e.yaw;
+            e.prev_body_yaw = e.yaw;
+            e.body_yaw_init = true;
+            e.prev_on_ground = e.on_ground;
+        }
+        e.prev_body_yaw = e.body_yaw;
+        auto wrap_deg = [](float d) {
+            while (d < -180.0f) d += 360.0f;
+            while (d >= 180.0f) d -= 360.0f;
+            return d;
+        };
+        float target_by = e.body_yaw;
+        if (horiz_speed > 0.02f) {
+            const float move_yaw = static_cast<float>(std::atan2(-mvx, mvz) * (180.0 / 3.14159265358979323846));
+            target_by = e.body_yaw + wrap_deg(move_yaw - e.body_yaw) * 0.35f;
+        }
+        if (e.swing_ticks > 0) {
+            target_by = target_by + wrap_deg(e.head_yaw - target_by) * 0.45f;
+        }
+        float head_diff = wrap_deg(e.head_yaw - target_by);
+        if (head_diff < -75.0f) target_by = e.head_yaw + 75.0f;
+        else if (head_diff > 75.0f) target_by = e.head_yaw - 75.0f;
+        else if (horiz_speed <= 0.02f && std::fabs(head_diff) > 45.0f) {
+            target_by += (head_diff > 0.0f ? (head_diff - 45.0f) : (head_diff + 45.0f)) * 0.30f;
+        }
+        e.body_yaw += wrap_deg(target_by - e.body_yaw) * 0.35f;
+
+        // Smooth animation state blends (Fresh Moves style)
+        e.prev_anim_sneak = e.anim_sneak;
+        e.anim_sneak += ((e.sneaking ? 1.0f : 0.0f) - e.anim_sneak) * 0.45f;
+        const bool sprinting_now = (horiz_speed > 0.21f && !e.sneaking);
+        e.prev_anim_sprint = e.anim_sprint;
+        e.anim_sprint += ((sprinting_now ? 1.0f : 0.0f) - e.anim_sprint) * 0.35f;
+        const bool airborne = (!e.on_ground && std::fabs(dy) > 0.025);
+        e.prev_anim_air = e.anim_air;
+        e.anim_air += ((airborne ? 1.0f : 0.0f) - e.anim_air) * 0.40f;
+        e.prev_land_squash = e.land_squash;
+        if (!e.prev_on_ground && e.on_ground && dy <= 0.01) e.land_squash = 1.0f;
+        else e.land_squash *= 0.55f;
+        if (e.land_squash < 0.01f) e.land_squash = 0.0f;
+        e.prev_on_ground = e.on_ground;
+
+        e.prev_swing_progress = e.swing_progress;
+        e.swing_progress = (e.swing_ticks > 0) ? (1.0f - static_cast<float>(e.swing_ticks - 1) / 6.0f) : 0.0f;
+
         ++e.age_ticks;
         if (e.dead && e.death_ticks < 20) ++e.death_ticks;
         if (e.hurt_ticks > 0) --e.hurt_ticks;
@@ -232,6 +282,9 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
             e.prev_yaw = e.yaw;
             e.head_yaw = e.yaw;
             e.prev_head_yaw = e.head_yaw;
+            e.body_yaw = e.yaw;
+            e.prev_body_yaw = e.yaw;
+            e.body_yaw_init = true;
             e.pitch = mc_pitch_deg(pitch_b);
             e.half_width = 0.3f;
             e.height = 1.8f;
@@ -264,6 +317,9 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
             e.pitch = mc_pitch_deg(pitch_b);
             e.head_yaw = mc_angle_deg(head_b);
             e.prev_head_yaw = e.head_yaw;
+            e.body_yaw = e.yaw;
+            e.prev_body_yaw = e.yaw;
+            e.body_yaw_init = true;
             mob_dimensions(type, e.half_width, e.height);
             parse_entity_metadata(r, e);
             return true;
@@ -286,6 +342,9 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
             e.prev_yaw = e.yaw;
             e.head_yaw = e.yaw;
             e.prev_head_yaw = e.head_yaw;
+            e.body_yaw = e.yaw;
+            e.prev_body_yaw = e.yaw;
+            e.body_yaw_init = true;
             e.pitch = mc_pitch_deg(pitch_b);
             if (type == 2) {
                 e.kind = Entity::Kind::ITEM;

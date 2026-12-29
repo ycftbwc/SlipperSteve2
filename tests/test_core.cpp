@@ -2530,6 +2530,78 @@ void test_phase6_ladder_and_hud_fixes() {
     std::printf("[PASS] test_phase6_ladder_and_hud_fixes\n");
 }
 
+void test_phase7_audio_and_smooth_anim() {
+    // 1. Default volume 30%, --volume clamping, bendy_limbs default ON + override
+    {
+        ss::Config c_def{};
+        SS_CHECK(c_def.volume == 30);
+        SS_CHECK(c_def.bendy_limbs == true);
+
+        ss::Config c_cli{};
+        const char* argv1[] = {"slippersteve2", "--volume", "65", "--no-bendy-limbs"};
+        SS_CHECK(ss::parse_cli(4, const_cast<char**>(argv1), c_cli) == ss::CliParseStatus::Ok);
+        SS_CHECK(c_cli.volume == 65);
+        SS_CHECK(!c_cli.bendy_limbs);
+
+        ss::Config c_clamp{};
+        const char* argv2[] = {"slippersteve2", "--volume", "180"};
+        SS_CHECK(ss::parse_cli(3, const_cast<char**>(argv2), c_clamp) == ss::CliParseStatus::Ok);
+        SS_CHECK(c_clamp.volume == 100);
+    }
+
+    // 2. Audio master volume default 0.30 & UI cues bypass cave reverb tank
+    {
+        ss::SoundCueEngine eng;
+        SS_CHECK(std::fabs(eng.master_volume() - 0.30f) < 1e-5f);
+        eng.set_master_volume(1.5f);
+        SS_CHECK(std::fabs(eng.master_volume() - 1.0f) < 1e-5f);
+        eng.set_master_volume(-0.2f);
+        SS_CHECK(std::fabs(eng.master_volume() - 0.0f) < 1e-5f);
+        SS_CHECK(ss::SoundCueEngine::is_ui_cue(ss::SoundCue::MenuClick));
+        SS_CHECK(ss::SoundCueEngine::is_ui_cue(ss::SoundCue::Pop));
+        SS_CHECK(ss::SoundCueEngine::is_ui_cue(ss::SoundCue::Orb));
+        SS_CHECK(ss::SoundCueEngine::is_ui_cue(ss::SoundCue::LevelUp));
+        SS_CHECK(!ss::SoundCueEngine::is_ui_cue(ss::SoundCue::StepStone));
+        SS_CHECK(!ss::SoundCueEngine::is_ui_cue(ss::SoundCue::Hit));
+    }
+
+    // 3. Fresh Moves smooth animation fields in EntityManager::tick()
+    {
+        ss::EntityManager em;
+        ss::Entity& p = em.entities[42];
+        p.id = 42;
+        p.kind = ss::Entity::Kind::PLAYER;
+        p.pos_x = p.prev_x = 0.0;
+        p.pos_y = p.prev_y = 64.0;
+        p.pos_z = p.prev_z = 0.0;
+        p.target_x = 0.0;
+        p.target_y = 64.0;
+        p.target_z = 0.9;
+        p.lerp_steps = 3;
+        p.yaw = p.prev_yaw = 0.0f;
+        p.head_yaw = p.prev_head_yaw = 60.0f;
+        p.on_ground = true;
+        p.swing_ticks = 6;
+        p.sneaking = false;
+        em.tick();
+        SS_CHECK(p.body_yaw_init);
+        SS_CHECK(p.body_yaw > 0.5f);
+        SS_CHECK(p.anim_sprint > 0.25f);
+        SS_CHECK(p.swing_progress > 0.0f);
+        p.sneaking = true;
+        p.on_ground = false;
+        p.target_y = 64.5;
+        p.lerp_steps = 1;
+        em.tick();
+        SS_CHECK(p.anim_sneak > 0.40f);
+        SS_CHECK(p.anim_air > 0.30f);
+        p.on_ground = true;
+        em.tick();
+        SS_CHECK(p.land_squash > 0.9f);
+    }
+    std::printf("[PASS] test_phase7_audio_and_smooth_anim\n");
+}
+
 }  // namespace
 
 int main() {
@@ -2551,6 +2623,7 @@ int main() {
     test_phase5c_math_config_acoustics();
     test_phase5c_complete();
     test_phase6_ladder_and_hud_fixes();
+    test_phase7_audio_and_smooth_anim();
     std::printf("All SlipperSteve2 tests passed.\n");
     return 0;
 }

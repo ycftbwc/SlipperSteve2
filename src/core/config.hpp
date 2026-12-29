@@ -93,6 +93,7 @@ struct Config {
     bool blobbies = true;
     bool disable_glthread = false;              // A/B tunable via --no-glthread
     bool enable_audio = true;                  // Q3: hit/block sound cues via --no-audio toggle
+    int volume = 30;                           // Master audio volume 0..100 (default 30%)
     bool show_pvp_hud = true;                  // PvP HUD widgets toggle via --no-pvp-hud
     bool show_armor_hud = false;               // Worn armor HUD/bar disabled by default (--armor-hud to enable)
     bool show_keystrokes = false;              // Disabled by default (--keystrokes to enable)
@@ -195,7 +196,7 @@ struct Config {
     bool bloom = false;
     bool bloom_explicit = false;
     bool first_person_body = false;
-    bool bendy_limbs = false;
+    bool bendy_limbs = true;
     bool smooth_terrain = false;
     bool opaque_ice = false;
     std::string hud_theme = "dark";  // dark|classic|minimal
@@ -493,6 +494,7 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 "  --no-pvp-hud / --no-hud Disable HUD info/CPS bars\n"
                 "  --no-blobbies           Disable Blobbies smooth silhouette styling\n"
                 "  --no-audio              Disable hit/crit/hurt/block audio cues\n"
+                "  --volume N              Master audio volume 0..100 (default 30)\n"
                 "  --servers-dat PATH      Path to servers.dat NBT file\n"
                 "  --pack-dir PATH         Directory with local resource packs\n"
                 "  --jar-path PATH         Path to local 1.8.9 client jar\n"
@@ -622,6 +624,10 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;
             cfg.fps_limit = std::clamp(static_cast<int>(std::strtol(v, nullptr, 10)), 0, 1000);
+        } else if (key == "--volume") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.volume = std::clamp(static_cast<int>(std::strtol(v, nullptr, 10)), 0, 100);
         } else if (key == "--max-in-flight") {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;

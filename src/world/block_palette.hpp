@@ -70,6 +70,7 @@ enum TexFlags : uint16_t {
     TEX_FLAG_CUTOUT = 1u << 5,
     TEX_FLAG_TRANSLUCENT = 1u << 6,
     TEX_FLAG_RAND_ROT = 1u << 7,
+    TEX_FLAG_ANIMATED = 1u << 8,
 };
 
 struct BlockMaterialInfo {

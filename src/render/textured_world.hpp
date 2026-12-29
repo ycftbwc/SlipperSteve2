@@ -76,6 +76,7 @@ struct TexturedSectionMesh {
     int32_t ox = 0, oy = 0, oz = 0;
     uint32_t op_first[7]{};
     uint32_t op_count[7]{};
+    float op_plane[6]{};     // tight per-bucket culling planes: [+X min, +Y min, +Z min, -X max, -Y max, -Z max]
     QuadAlloc op_alloc{};    // single contiguous allocation for all 7 opaque buckets!
     uint32_t cuc_first = 0, cuc_count = 0;
     uint32_t cu_first = 0, cu_count = 0;
@@ -267,6 +268,7 @@ public:
     void mark_frame_complete(uint32_t slot);
     bool is_direct_pvp_active() const { return direct_pvp_active_; }
     float direct_exposure() const { return direct_pvp_active_ ? direct_exposure_ : 0.0f; }
+    float last_exposure() const { return direct_exposure_; }
     uint32_t last_target_fbo() const { return last_target_fbo_; }
     void set_target_fbo(uint32_t fbo) { last_target_fbo_ = fbo; }
 
@@ -337,12 +339,19 @@ private:
     uint32_t op_prog_ = 0;
     uint32_t op_fx_prog_ = 0;
     uint32_t op_bal_prog_ = 0;
+    uint32_t op_bal_direct_prog_ = 0;
     uint32_t op_bal_dyn_prog_ = 0;
     uint32_t op_pvp_prog_ = 0;
+    uint32_t op_pvp_direct_prog_ = 0;
     uint32_t cu_prog_ = 0;
     uint32_t tr_prog_ = 0;
     uint32_t sky_prog_ = 0;
     uint32_t sky_day_prog_ = 0;
+    uint32_t sky_bake_prog_ = 0;
+    uint32_t sky_sample_prog_ = 0;
+    uint32_t sky_sample_direct_prog_ = 0;
+    uint32_t bloom_ext_prog_ = 0;
+    uint32_t bloom_blur_prog_ = 0;
     uint32_t shadow_op_prog_ = 0;
     uint32_t shadow_cu_prog_ = 0;
     uint32_t resolve_fxaa_prog_ = 0;
@@ -378,12 +387,15 @@ private:
     struct BfsNode { uint32_t idx; uint8_t enter_face; uint8_t forbid_mask; };
     std::vector<BfsNode> bfs_queue_;
     std::vector<uint32_t> op_fx_secs_;
+    std::vector<uint32_t> op_pbr_secs_;
     std::vector<uint32_t> op_fade_secs_;
+    std::vector<uint32_t> vis_sort_tmp_;
     bool direct_pvp_active_ = false;
     float direct_exposure_ = 0.72f;
     uint32_t last_target_fbo_ = 0;
 
     uint32_t albedo_arr_ = 0;
+    float albedo_aniso_ = 2.0f;
     uint32_t normal_arr_ = 0;
     uint32_t spec_arr_ = 0;
     uint32_t cloud_tex_ = 0;
@@ -391,9 +403,29 @@ private:
     Ss2PackMeta pack_meta_{};
     std::string tex_format_name_ = "none";
 
+    // Octahedral baked sky dome (Luxium sky_bake technique)
+    uint32_t sky_bake_fbo_ = 0;
+    uint32_t sky_bake_tex_ = 0;
+    bool sky_bake_valid_ = false;
+    uint32_t last_bake_frame_ = 0;
+    int last_bake_dim_ = -999;
+    int last_bake_skybox_ = -1;
+    bool last_bake_clouds_ = true;
+    bool last_bake_uw_ = false;
+    bool last_bake_lava_ = false;
+    float last_bake_tod_ = -9999.0f;
+    float last_bake_wet_ = -1.0f;
+    float last_bake_snow_ = -1.0f;
+
     uint32_t hdr_fbo_ = 0;
     uint32_t hdr_color_tex_ = 0;
     uint32_t hdr_depth_tex_ = 0;
+    uint32_t bloom_fbo_a_ = 0;
+    uint32_t bloom_tex_a_ = 0;
+    uint32_t bloom_fbo_b_ = 0;
+    uint32_t bloom_tex_b_ = 0;
+    uint32_t bloom_w_ = 256;
+    uint32_t bloom_h_ = 192;
     uint32_t win_w_ = 1024;
     uint32_t win_h_ = 768;
     uint32_t hdr_w_ = 1024;
@@ -418,6 +450,7 @@ private:
     uint32_t gpu_query_ = 0;
     bool query_pending_ = false;
     bool query_active_ = false;
+    uint32_t query_start_frame_ = 0;
     uint32_t frame_idx_ = 0;
 
     Frustum last_frustum_{};
@@ -437,7 +470,7 @@ private:
         int32_t pbr_strength = -1, mood_id = -1, direct_exp = -1;
         int32_t clouds_en = -1, day_factor = -1;
     };
-    WorldUniforms op_u_{}, op_fx_u_{}, op_bal_u_{}, op_bal_dyn_u_{}, op_pvp_u_{}, cu_u_{}, tr_u_{};
+    WorldUniforms op_u_{}, op_fx_u_{}, op_bal_u_{}, op_bal_dir_u_{}, op_bal_dyn_u_{}, op_pvp_u_{}, op_pvp_dir_u_{}, cu_u_{}, tr_u_{};
     int32_t tr_u_wave_cs_ = -1;
     int32_t sh_op_vp_ = -1, sh_cu_vp_ = -1, sh_cu_time_ = -1;
     int32_t s_u_inv_vp_ = -1, s_u_eye_ = -1, s_u_sun_dir_ = -1, s_u_time_ = -1;
@@ -445,6 +478,15 @@ private:
     int32_t s_u_clouds_ = -1, s_u_dim_ = -1, s_u_underwater_ = -1, s_u_in_lava_ = -1, s_u_wetness_ = -1, s_u_moon_right_ = -1, s_u_direct_exp_ = -1;
     int32_t s_d_inv_vp_ = -1, s_d_eye_ = -1, s_d_sun_dir_ = -1, s_d_zen_ = -1, s_d_hor_ = -1;
     int32_t s_d_time_ = -1, s_d_day_ = -1, s_d_clouds_ = -1, s_d_wetness_ = -1, s_d_direct_exp_ = -1;
+    int32_t sb_u_sun_dir_ = -1, sb_u_zen_ = -1, sb_u_hor_ = -1, sb_u_time_ = -1, sb_u_day_ = -1;
+    int32_t sb_u_clouds_ = -1, sb_u_wetness_ = -1, sb_u_dim_ = -1, sb_u_uw_ = -1, sb_u_lava_ = -1;
+    struct SkySampleLocs {
+        int32_t inv_vp = -1, eye = -1, sun_dir = -1, moon_right = -1;
+        int32_t time = -1, tod = -1, day = -1, sun_clear = -1, direct_exp = -1;
+    };
+    SkySampleLocs ss_u_{}, ss_dir_u_{};
+    int32_t bl_ext_inv_hdr_ = -1;
+    int32_t bl_blur_inv_bloom_ = -1;
     int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1, r_fxaa_rcas_ = -1;
     int32_t r_fxaa_m_inv_res_ = -1, r_fxaa_m_exposure_ = -1, r_fxaa_m_mood_ = -1, r_fxaa_m_vig_ = -1, r_fxaa_m_uw_ = -1, r_fxaa_m_extra_ = -1, r_fxaa_m_rcas_ = -1;
     int32_t r_fxaa_m_sun_ = -1, r_fxaa_m_wetness_ = -1, r_fxaa_m_time_ = -1;
