@@ -172,8 +172,8 @@ void main() {
         lit = mix(lit, uSkyHorizon, ff * ff * (3.0 - 2.0 * ff));
     }
     if (uDirectExp > 0.0) {
-        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.09);
-        lit = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
+        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.039);
+        lit = clamp(0.974046 + r * (0.167320 + r * (-0.317983 + r * (0.084250 - r * 0.006989))), 0.0, 1.0);
     }
     fragColor = vec4(lit, 1.0);
 }
@@ -383,8 +383,8 @@ void main() {
     }
 
     if (uDirectExp > 0.0) {
-        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.09);
-        lit = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
+        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.039);
+        lit = clamp(0.974046 + r * (0.167320 + r * (-0.317983 + r * (0.084250 - r * 0.006989))), 0.0, 1.0);
     }
 
     fragColor = vec4(lit, 1.0);
@@ -528,8 +528,8 @@ void main() {
     lit = mix(lit, vec3(1.15, 0.14, 0.12), vHurt * 0.68) + vec3(1.4, 0.25, 0.22) * vRim;
     lit = mix(lit, uSkyHorizon, vFogFactor);
     if (uDirectExp > 0.0) {
-        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.09);
-        lit = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
+        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.039);
+        lit = clamp(0.974046 + r * (0.167320 + r * (-0.317983 + r * (0.084250 - r * 0.006989))), 0.0, 1.0);
     }
     fragColor = vec4(lit, 1.0);
 }
@@ -1454,11 +1454,11 @@ bool EntityRenderer::init(const std::string& skin_pack_path) {
     const std::string ent_cu_fs = build_entity_fs(true);
     const std::string pvp_op_fs = build_entity_pvp_fs(false);
     const std::string pvp_cu_fs = build_entity_pvp_fs(true);
-    program_ = gl::build_or_load_cached_program("entity_pbr_op_v1", kEntityVS, ent_op_fs.c_str());
-    program_cutout_ = gl::build_or_load_cached_program("entity_pbr_cu_v1", kEntityVS, ent_cu_fs.c_str());
+    program_ = gl::build_or_load_cached_program("entity_pbr_op_v2", kEntityVS, ent_op_fs.c_str());
+    program_cutout_ = gl::build_or_load_cached_program("entity_pbr_cu_v2", kEntityVS, ent_cu_fs.c_str());
     if (!program_ || !program_cutout_) return false;
-    pvp_program_ = gl::build_or_load_cached_program("entity_pvp_op_v1", kEntityPvpVS, pvp_op_fs.c_str());
-    pvp_program_cutout_ = gl::build_or_load_cached_program("entity_pvp_cu_v1", kEntityPvpVS, pvp_cu_fs.c_str());
+    pvp_program_ = gl::build_or_load_cached_program("entity_pvp_op_v2", kEntityPvpVS, pvp_op_fs.c_str());
+    pvp_program_cutout_ = gl::build_or_load_cached_program("entity_pvp_cu_v2", kEntityPvpVS, pvp_cu_fs.c_str());
     if (!pvp_program_ || !pvp_program_cutout_) return false;
 
     auto load_ent_locs = [](uint32_t prog, EntLocs& u) {
@@ -1494,7 +1494,7 @@ bool EntityRenderer::init(const std::string& skin_pack_path) {
     load_pvp_locs(pvp_program_cutout_, pvp_cu_u_);
     shadow_program_ = gl::build_or_load_cached_program("entity_shadow_v1", kEntityShadowVS, kEntityShadowFS);
     if (!shadow_program_) return false;
-    hand_item_prog_ = gl::build_or_load_cached_program("entity_hand_item_v7", kHandItemVS, kHandItemFS);
+    hand_item_prog_ = gl::build_or_load_cached_program("entity_hand_item_v8", kHandItemVS, kHandItemFS);
     if (!hand_item_prog_) return false;
     hi_mvp_ = gl::glGetUniformLocation(hand_item_prog_, "uMVP");
     hi_model_ = gl::glGetUniformLocation(hand_item_prog_, "uModel");

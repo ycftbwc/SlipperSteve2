@@ -479,8 +479,8 @@ void main() {
     }
 
     if (uDirectExp > 0.0) {
-        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.09);
-        lit = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
+        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.039);
+        lit = clamp(0.974046 + r * (0.167320 + r * (-0.317983 + r * (0.084250 - r * 0.006989))), 0.0, 1.0);
     }
 
     outColor = vec4(lit, 1.0);
@@ -867,15 +867,15 @@ void main() {
     s += R"GLSL(
     vec3 lit = mix(alb.rgb * totalLight, vFogRGBA.rgb, vFogRGBA.a);
 #ifdef DIRECT_TONEMAP
-    vec3 r = inversesqrt(max(lit, vec3(0.0)) + 0.09);
-    lit = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
+    vec3 r = inversesqrt(max(lit, vec3(0.0)) + 0.039);
+    lit = clamp(0.974046 + r * (0.167320 + r * (-0.317983 + r * (0.084250 - r * 0.006989))), 0.0, 1.0);
 #endif
 )GLSL";
     if (with_dyn && !direct_tonemap) {
         s += R"GLSL(
     if (uDirectExp > 0.0) {
-        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.09);
-        lit = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
+        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.039);
+        lit = clamp(0.974046 + r * (0.167320 + r * (-0.317983 + r * (0.084250 - r * 0.006989))), 0.0, 1.0);
     }
 )GLSL";
     }
@@ -912,8 +912,8 @@ void main() {
     }
     vec3 lit = mix(alb.rgb * vTotalLight, vFogRGBA.rgb, vFogRGBA.a);
 #ifdef DIRECT_TONEMAP
-    vec3 r = inversesqrt(max(lit, vec3(0.0)) + 0.09);
-    lit = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
+    vec3 r = inversesqrt(max(lit, vec3(0.0)) + 0.039);
+    lit = clamp(0.974046 + r * (0.167320 + r * (-0.317983 + r * (0.084250 - r * 0.006989))), 0.0, 1.0);
 #endif
     outColor = vec4(lit, 1.0);
 }
@@ -1169,8 +1169,8 @@ void main() {
     }
 
     if (uDirectExp > 0.0) {
-        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.09);
-        lit = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
+        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.039);
+        lit = clamp(0.974046 + r * (0.167320 + r * (-0.317983 + r * (0.084250 - r * 0.006989))), 0.0, 1.0);
     }
 
     outColor = vec4(lit, 1.0);
@@ -1375,8 +1375,8 @@ void main() {
     }
 
     if (uDirectExp > 0.0) {
-        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.09);
-        lit = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
+        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.039);
+        lit = clamp(0.974046 + r * (0.167320 + r * (-0.317983 + r * (0.084250 - r * 0.006989))), 0.0, 1.0);
     }
 
     outColor = vec4(lit, outAlpha);
@@ -1584,8 +1584,8 @@ void main() {
         }
     }
 #ifdef DIRECT_TONEMAP
-    vec3 r = inversesqrt(max(col * uDirectExp, vec3(0.0)) + 0.09);
-    col = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
+    vec3 r = inversesqrt(max(col * uDirectExp, vec3(0.0)) + 0.039);
+    col = clamp(0.974046 + r * (0.167320 + r * (-0.317983 + r * (0.084250 - r * 0.006989))), 0.0, 1.0);
 #endif
     outColor = vec4(col, 1.0);
 }
@@ -1605,7 +1605,7 @@ void main() {
            + texture(uHDR, vUV + vec2( h.x, -h.y)).rgb
            + texture(uHDR, vUV + vec2(-h.x,  h.y)).rgb
            + texture(uHDR, vUV + vec2( h.x,  h.y)).rgb;
-    outColor = vec4(max(c * 0.25 - 0.95, 0.0), 1.0);
+    outColor = vec4(max(c * 0.25 - 1.65, 0.0), 1.0);
 }
 )GLSL";
 
@@ -2109,7 +2109,7 @@ void main() {
     if (range >= max(0.04, lMax * 0.12)) {
         s = mix(s, (pN + pS + pE + pW) * 0.25, clamp((range - 0.04) * 2.0, 0.0, 0.45));
     }
-    if (uBloomStrength > 0.0) s += toPerceptual(texture(uBloomTex, vUV).rgb, uExposure) * uBloomStrength;
+    if (uBloomStrength > 0.0) s += clamp(texture(uBloomTex, vUV).rgb * uExposure, vec3(0.0), vec3(2.5)) * uBloomStrength;
     s += luxiumFlareAndDroplets(vUV, uSunScreen, uWetness, uUnderwater, uTime);
     outColor = vec4(gradeMood(s, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
 }
@@ -2185,7 +2185,7 @@ void main() {
         vec3 pW = toPerceptual(textureLod(uHDR, vUV - vec2(uInvRes.x, 0.0), 0.0).rgb, uExposure);
         s = applyRcas(pN, pW, s, pE, pS, uRcas);
     }
-    if (uBloomStrength > 0.0) s += toPerceptual(texture(uBloomTex, vUV).rgb, uExposure) * uBloomStrength;
+    if (uBloomStrength > 0.0) s += clamp(texture(uBloomTex, vUV).rgb * uExposure, vec3(0.0), vec3(2.5)) * uBloomStrength;
     s += luxiumFlareAndDroplets(vUV, uSunScreen, uWetness, uUnderwater, uTime);
     outColor = vec4(gradeMood(s, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
 }
@@ -4201,12 +4201,12 @@ bool TexturedWorldRenderer::create_shaders() {
     };
 
     const std::string op_lean = build_world_opaque_fs(false);
-    op_prog_ = gl::build_or_load_cached_program("tworld_op_v15", kWorldOpaqueVS, op_lean.c_str());
+    op_prog_ = gl::build_or_load_cached_program("tworld_op_v16", kWorldOpaqueVS, op_lean.c_str());
     if (!op_prog_) return false;
     load_wu(op_prog_, op_u_);
 
     const std::string op_fx = build_world_opaque_fs(true);
-    op_fx_prog_ = gl::build_or_load_cached_program("tworld_op_fx_v15", kWorldOpaqueVS, op_fx.c_str());
+    op_fx_prog_ = gl::build_or_load_cached_program("tworld_op_fx_v16", kWorldOpaqueVS, op_fx.c_str());
     if (!op_fx_prog_) return false;
     load_wu(op_fx_prog_, op_fx_u_);
 
@@ -4221,12 +4221,12 @@ bool TexturedWorldRenderer::create_shaders() {
     load_wu(op_bal_prog_, op_bal_u_);
 
     const std::string op_bal_dir = build_world_opaque_bal_fs(false, true);
-    op_bal_direct_prog_ = gl::build_or_load_cached_program("tworld_op_bal_dir_v1", op_lean_vs_dir.c_str(), op_bal_dir.c_str());
+    op_bal_direct_prog_ = gl::build_or_load_cached_program("tworld_op_bal_dir_v2", op_lean_vs_dir.c_str(), op_bal_dir.c_str());
     if (!op_bal_direct_prog_) return false;
     load_wu(op_bal_direct_prog_, op_bal_dir_u_);
 
     const std::string op_bal_dyn = build_world_opaque_bal_fs(true, false);
-    op_bal_dyn_prog_ = gl::build_or_load_cached_program("tworld_op_bal_dyn_v5", op_lean_vs_hdr.c_str(), op_bal_dyn.c_str());
+    op_bal_dyn_prog_ = gl::build_or_load_cached_program("tworld_op_bal_dyn_v6", op_lean_vs_hdr.c_str(), op_bal_dyn.c_str());
     if (!op_bal_dyn_prog_) return false;
     load_wu(op_bal_dyn_prog_, op_bal_dyn_u_);
 
@@ -4236,15 +4236,15 @@ bool TexturedWorldRenderer::create_shaders() {
     load_wu(op_pvp_prog_, op_pvp_u_);
 
     const std::string op_pvp_dir = build_world_opaque_pvp_fs(true);
-    op_pvp_direct_prog_ = gl::build_or_load_cached_program("tworld_op_pvp_dir_v1", op_pvp_vs_dir.c_str(), op_pvp_dir.c_str());
+    op_pvp_direct_prog_ = gl::build_or_load_cached_program("tworld_op_pvp_dir_v2", op_pvp_vs_dir.c_str(), op_pvp_dir.c_str());
     if (!op_pvp_direct_prog_) return false;
     load_wu(op_pvp_direct_prog_, op_pvp_dir_u_);
 
-    cu_prog_ = gl::build_or_load_cached_program("tworld_cu_v12", kWorldCutoutVS, kWorldCutoutFS);
+    cu_prog_ = gl::build_or_load_cached_program("tworld_cu_v13", kWorldCutoutVS, kWorldCutoutFS);
     if (!cu_prog_) return false;
     load_wu(cu_prog_, cu_u_);
 
-    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v12", kWorldTranslucentVS, kWorldTranslucentFS);
+    tr_prog_ = gl::build_or_load_cached_program("tworld_tr_v13", kWorldTranslucentVS, kWorldTranslucentFS);
     if (!tr_prog_) return false;
     load_wu(tr_prog_, tr_u_);
     tr_u_wave_cs_ = gl::glGetUniformLocation(tr_prog_, "uWaveCS");
@@ -4265,7 +4265,7 @@ bool TexturedWorldRenderer::create_shaders() {
     const std::string sky_s_hdr = build_sky_sample_fs(false);
     sky_sample_prog_ = gl::build_or_load_cached_program("tworld_sky_sample_v1", kSkyVS, sky_s_hdr.c_str());
     const std::string sky_s_dir = build_sky_sample_fs(true);
-    sky_sample_direct_prog_ = gl::build_or_load_cached_program("tworld_sky_sample_dir_v1", kSkyVS, sky_s_dir.c_str());
+    sky_sample_direct_prog_ = gl::build_or_load_cached_program("tworld_sky_sample_dir_v2", kSkyVS, sky_s_dir.c_str());
     if (!sky_sample_prog_ || !sky_sample_direct_prog_) return false;
     auto load_ss = [](uint32_t prog, SkySampleLocs& u) {
         u.inv_vp = gl::glGetUniformLocation(prog, "uInvVP");
@@ -4281,7 +4281,7 @@ bool TexturedWorldRenderer::create_shaders() {
     load_ss(sky_sample_prog_, ss_u_);
     load_ss(sky_sample_direct_prog_, ss_dir_u_);
 
-    bloom_ext_prog_ = gl::build_or_load_cached_program("tworld_bloom_ext_v1", kResolveVS, kBloomExtractFS);
+    bloom_ext_prog_ = gl::build_or_load_cached_program("tworld_bloom_ext_v2", kResolveVS, kBloomExtractFS);
     bloom_blur_prog_ = gl::build_or_load_cached_program("tworld_bloom_blur_v1", kResolveVS, kBloomBlurFS);
     if (!bloom_ext_prog_ || !bloom_blur_prog_) return false;
     bl_ext_inv_hdr_ = gl::glGetUniformLocation(bloom_ext_prog_, "uInvHdr");
@@ -4335,7 +4335,7 @@ bool TexturedWorldRenderer::create_shaders() {
     r_fxaa_rcas_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uRcas");
 
     const std::string res_fxaa_mood = build_resolve_fxaa_fs();
-    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v13", kResolveVS, res_fxaa_mood.c_str());
+    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v14", kResolveVS, res_fxaa_mood.c_str());
     if (!resolve_fxaa_mood_prog_) return false;
     r_fxaa_m_inv_res_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uInvRes");
     r_fxaa_m_exposure_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uExposure");
@@ -4350,7 +4350,7 @@ bool TexturedWorldRenderer::create_shaders() {
     r_fxaa_m_time_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uTime");
 
     const std::string res_fast = build_resolve_fast_fs();
-    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v12", kResolveVS, res_fast.c_str());
+    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v13", kResolveVS, res_fast.c_str());
     if (!resolve_fast_prog_) return false;
     r_fast_inv_res_ = gl::glGetUniformLocation(resolve_fast_prog_, "uInvRes");
     r_fast_exposure_ = gl::glGetUniformLocation(resolve_fast_prog_, "uExposure");
@@ -6084,7 +6084,7 @@ void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
     if (use_bloom) gl::glBindTextureUnit(2, bloom_tex_b_);
     const float exposure = std::clamp(adapted_exposure_, 0.65f, 1.38f);
     const float rcas = p.rcas_sharpen ? std::clamp(p.rcas_strength, 0.0f, 1.0f) : 0.0f;
-    const float bloom_k = use_bloom ? 0.24f : 0.0f;
+    const float bloom_k = use_bloom ? 0.14f : 0.0f;
 
     // Project sun/moon for Luxium anamorphic lens flare (depth-occluded against Reversed-Z hdr_depth_tex_)
     float sun_sx = 0.5f, sun_sy = 0.5f, sun_fade = 0.0f, sun_moon = 0.0f;
