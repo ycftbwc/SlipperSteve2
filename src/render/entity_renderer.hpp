@@ -129,7 +129,7 @@ public:
 
     void draw_dropped_items(
         const Mat4& view_proj, const Vec3& eye, const EntityLightParams* light,
-        uint32_t item_atlas_tex, const ItemAtlas* item_atlas,
+        uint32_t item_atlas_tex, const ItemTextureAtlas* item_atlas,
         uint32_t block_albedo_arr, const BlockPalette* pal,
         float anim_time_sec);
 
