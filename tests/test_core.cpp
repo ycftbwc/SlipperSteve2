@@ -2451,7 +2451,7 @@ void test_phase5c_complete() {
         const ss::AcousticsProbe pr = ss::probe_acoustics(world, pal, {5.5f, 69.5f, 5.5f});
         SS_CHECK(pr.reverb_wet > 0.25f && pr.open_fraction < 0.1f);
         const float cut = ss::acoustic_direct_cutoff(world, pal, {5.5f, 69.5f, 5.5f}, {10.5f, 69.5f, 5.5f});
-        SS_CHECK(cut < 0.70f);
+        SS_CHECK(cut < 0.85f && cut > 0.70f);  // 1 stone wall (absorption=0.14) => exp(-0.14 * 1.5) ~= 0.811
     }
 
     // 5. MOD-06 / MOD-04 TexturedMeshOptions defaults & toggles
