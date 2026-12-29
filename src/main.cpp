@@ -1,3 +1,4 @@
+#include "audio/acoustics.hpp"
 #include "audio/sound_cues.hpp"
 #include "bench/arena_scene.hpp"
 #include "bench/scenic_scene.hpp"
@@ -1390,6 +1391,8 @@ int main(int argc, char** argv) {
     int gfx_menu_sel = 0;
     bool show_f3 = cfg.show_f3;
     bool hide_hud = false;
+    bool photo_mode = false;       // CAM-05: F4 freezes animation time + hides HUD
+    float photo_t_sec = 0.0f, last_t_anim_sec = 0.0f;
     bool cinematic = cfg.cinematic_camera;
     float zoom_blend = 0.0f;
     float cin_yaw_vel = 0.0f, cin_pitch_vel = 0.0f;
@@ -1577,6 +1580,12 @@ int main(int argc, char** argv) {
                 }
                 if (ev.evdev_code == KEY_F3) {
                     show_f3 = !show_f3;
+                    continue;
+                }
+                if (ev.evdev_code == KEY_F4) {
+                    photo_mode = !photo_mode;
+                    hide_hud = photo_mode;
+                    photo_t_sec = last_t_anim_sec;
                     continue;
                 }
                 if (ev.evdev_code == KEY_F5) {
@@ -1962,7 +1971,14 @@ int main(int argc, char** argv) {
                 }
                 const float sky_rev = (sl <= 5u) ? (1.0f - static_cast<float>(sl) / 5.0f) * 0.65f : 0.0f;
                 const float enc_rev = (solid_sides >= 4) ? static_cast<float>(solid_sides - 3) * 0.12f : 0.0f;
-                audio.set_cave_reverb(std::min(0.75f, sky_rev + enc_rev));
+                static ss::AcousticsProbe s_acoustics{};
+                static uint32_t s_acoustics_tick = 0;
+                if ((s_acoustics_tick++ % 6u) == 0u) {
+                    s_acoustics = ss::probe_acoustics(world, palette,
+                        {static_cast<float>(session.physics.pos_x), static_cast<float>(session.physics.pos_y) + 1.62f,
+                         static_cast<float>(session.physics.pos_z)});
+                }
+                audio.set_cave_reverb(std::min(0.85f, std::max(sky_rev + enc_rev, s_acoustics.reverb_wet)));
                 if (has_prev_step) {
                     const double dstep = std::hypot(session.physics.pos_x - prev_step_x,
                                                     session.physics.pos_z - prev_step_z);
@@ -2193,7 +2209,9 @@ int main(int argc, char** argv) {
             ? ((static_cast<float>(cfg.render_distance) + 0.5f) * 16.0f)
             : 0.0f;
         const double frame_alpha = online_mode ? session.tick_alpha() : 0.0;
-        const float t_anim_sec = static_cast<float>(static_cast<double>(t_frame_start - t_loop_start) * 1e-9);
+        const float t_anim_live = static_cast<float>(static_cast<double>(t_frame_start - t_loop_start) * 1e-9);
+        last_t_anim_sec = t_anim_live;
+        const float t_anim_sec = photo_mode ? photo_t_sec : t_anim_live;
         bool hud_2d_state = false;
         ss::RenderFrameMetrics rm{};
         const bool draw_hud = (!hide_hud || gfx_menu_open || switcher_open) &&

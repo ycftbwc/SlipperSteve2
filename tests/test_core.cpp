@@ -1,3 +1,4 @@
+#include "audio/acoustics.hpp"
 #include "audio/sound_cues.hpp"
 #include "core/bench.hpp"
 #include "core/config.hpp"
@@ -2309,6 +2310,55 @@ void test_phase4_blocks_lighting_sounds_and_atlas() {
     std::printf("[PASS] test_phase4_blocks_lighting_sounds_and_atlas\n");
 }
 
+void test_phase5c_math_config_acoustics() {
+    // mat4 helpers (column-major, right-handed)
+    {
+        const ss::Mat4 T = ss::mat4_translate(1.0f, 2.0f, 3.0f);
+        const ss::Mat4 S = ss::mat4_scale(2.0f, 3.0f, 4.0f);
+        const ss::Mat4 TS = ss::mat4_mul(T, S);
+        // translate * scale: translation column unchanged, diagonal scaled
+        SS_CHECK(std::fabs(TS.m[12] - 1.0f) < 1e-5f && std::fabs(TS.m[13] - 2.0f) < 1e-5f && std::fabs(TS.m[14] - 3.0f) < 1e-5f);
+        SS_CHECK(std::fabs(TS.m[0] - 2.0f) < 1e-5f && std::fabs(TS.m[5] - 3.0f) < 1e-5f && std::fabs(TS.m[10] - 4.0f) < 1e-5f);
+        const ss::Mat4 R = ss::mat4_rotate_axis_deg(90.0f, 0.0f, 1.0f, 0.0f);
+        // +90 deg about Y maps +X to -Z in a right-handed system
+        SS_CHECK(std::fabs(R.m[0]) < 1e-4f && std::fabs(R.m[2] + 1.0f) < 1e-4f);
+    }
+    // config flags + moods
+    {
+        ss::Config c;
+        auto run = [](std::initializer_list<const char*> args, ss::Config& out) {
+            std::vector<char*> argv;
+            for (const char* a : args) argv.push_back(const_cast<char*>(a));
+            return ss::parse_cli(static_cast<int>(argv.size()), argv.data(), out);
+        };
+        SS_CHECK(run({"slippersteve", "--mood", "trailer", "--bloom"}, c) == ss::CliParseStatus::Ok);
+        SS_CHECK(c.effective_mood_id() == 5 && c.effective_bloom());
+        ss::Config c2;
+        SS_CHECK(run({"slippersteve", "--mood", "winter", "--no-bloom", "--quality", "high"}, c2) == ss::CliParseStatus::Ok);
+        SS_CHECK(c2.effective_mood_id() == 6 && !c2.effective_bloom());
+        ss::Config c3;
+        SS_CHECK(run({"slippersteve", "--mood", "cozy", "--quality", "ultra"}, c3) == ss::CliParseStatus::Ok);
+        SS_CHECK(c3.effective_mood_id() == 7 && c3.effective_bloom());
+        ss::Config c4;
+        SS_CHECK(run({"slippersteve", "--quality", "balanced"}, c4) == ss::CliParseStatus::Ok);
+        SS_CHECK(!c4.effective_bloom());
+    }
+    // material table + acoustics in open air
+    {
+        const ss::BlockMaterialInfo& stone = ss::material_for_block(1);
+        const ss::BlockMaterialInfo& wool = ss::material_for_block(35);
+        SS_CHECK(stone.acoustic_reflectivity >= wool.acoustic_reflectivity);
+        ss::BlockPalette pal;
+        pal.init_defaults(true);
+        ss::ChunkWorld world;  // empty => all air
+        const ss::AcousticsProbe pr = ss::probe_acoustics(world, pal, {8.0f, 70.0f, 8.0f});
+        SS_CHECK(pr.reverb_wet == 0.0f && pr.open_fraction == 1.0f);
+        const float cut = ss::acoustic_direct_cutoff(world, pal, {0.0f, 70.0f, 0.0f}, {10.0f, 70.0f, 0.0f});
+        SS_CHECK(std::fabs(cut - 1.0f) < 1e-6f);
+    }
+    std::printf("[PASS] test_phase5c_math_config_acoustics\n");
+}
+
 }  // namespace
 
 int main() {
@@ -2327,6 +2377,7 @@ int main() {
     test_chunk_light_biomes_and_visual_palette();
     test_phase32_streaming_clear_anims_and_vanilla_sounds();
     test_phase4_blocks_lighting_sounds_and_atlas();
+    test_phase5c_math_config_acoustics();
     std::printf("All SlipperSteve2 tests passed.\n");
     return 0;
 }

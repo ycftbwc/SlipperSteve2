@@ -428,6 +428,27 @@ void ParticleRenderer::update_and_render(
         }
     }
 
+    // 2b. ENT-06: ambient daytime gliding birds (dark stretched silhouettes circling far above the camera)
+    if (particle_level >= 2 && day_factor > 0.45f && weather != "rain" && weather != "snow" && !underwater) {
+        const float cx = std::floor(eye.x / 48.0f) * 48.0f + 24.0f;
+        const float cz = std::floor(eye.z / 48.0f) * 48.0f + 24.0f;
+        const int nb = (particle_level >= 3) ? 5 : 3;
+        const float vis = std::clamp((day_factor - 0.45f) / 0.25f, 0.0f, 1.0f);
+        for (int b = 0; b < nb && staging_.size() < kMaxParticles; ++b) {
+            const uint32_t sd = 0xB1ED0000u + static_cast<uint32_t>(b) * 7919u;
+            const float R = 22.0f + 30.0f * hash_f01(sd);
+            const float w = (0.10f + 0.07f * hash_f01(sd + 1)) * ((b & 1) ? 1.0f : -1.0f);
+            const float ph = hash_f01(sd + 2) * 6.2831853f;
+            const float a = time_sec * w + ph;
+            const float y = eye.y + 18.0f + 16.0f * hash_f01(sd + 3) + std::sin(time_sec * 0.3f + b) * 1.8f;
+            const Vec3 pos{cx + std::cos(a) * R, y, cz + std::sin(a) * R};
+            const float tx = -std::sin(a) * (w > 0 ? 1.0f : -1.0f), tz = std::cos(a) * (w > 0 ? 1.0f : -1.0f);
+            const float flap = 0.5f + 0.5f * std::sin(time_sec * 5.5f + b * 2.0f);
+            staging_.push_back({{pos.x, pos.y, pos.z}, 0.30f + 0.10f * flap, {tx * 0.5f, 0.0f, tz * 0.5f},
+                                pack_pr_color(0.06f, 0.06f, 0.07f, 0.85f * vis, kModeSoft)});
+        }
+    }
+
     // 3. Camera-wrapped Rain / Snow Weather Volume (culled indoors where sky_light < 12!) + underwater bubbles (WTR-04)
     if (underwater) {
         const int bn = static_cast<int>(28.0f * density);
