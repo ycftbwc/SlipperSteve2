@@ -2,6 +2,7 @@
 
 #include "core/types.hpp"
 #include "game/entities.hpp"
+#include "game/inventory.hpp"
 #include "render/frustum.hpp"
 #include "render/item_atlas.hpp"
 #include "world/block_palette.hpp"
@@ -63,9 +64,42 @@ struct alignas(16) EntityPartGPU {
 };
 static_assert(sizeof(EntityPartGPU) == 64, "EntityPartGPU must be 64 bytes");
 
-/// Single-draw-call instanced articulated Minecraft 1.8.9 skinned entity renderer (Phase 3).
+struct FirstPersonHandState {
+    int16_t item_id = -1;
+    int16_t damage = 0;
+    uint32_t dye_rgba = 0;
+    bool enchanted = false;
+    float equip_progress = 0.0f;  // 0 = raised, 1 = lowered
+    float swing_progress = 0.0f;  // 0..1
+    ItemUseKind use_kind = ItemUseKind::NONE;
+    float use_ticks = 0.0f;
+    float use_max_ticks = 32.0f;
+    float walk_bob = 0.0f;
+    float sway_yaw = 0.0f;
+    float sway_pitch = 0.0f;
+    float anim_time_sec = 0.0f;
+    bool anim_17 = true;
+    float hand_scale = 1.0f;
+    bool invisible = false;
+    bool on_fire = false;
+    bool low_fire = true;
+};
+
+struct DroppedItemDraw {
+    Vec3 pos{};
+    int16_t id = -1;
+    int16_t damage = 0;
+    uint8_t count = 1;
+    uint32_t dye_rgba = 0;
+    bool enchanted = false;
+    float age = 0.0f;
+    float hover_start = 0.0f;
+    float dist2 = 0.0f;
+};
+
+/// Single-draw-call instanced articulated Minecraft 1.8.9 skinned entity renderer (Phase 3 / 5B).
 /// Supports 16-layer SS2S v1 atlas, billowing capes, blinking/emissive eyes, shadow casting/receiving,
-/// 4 dynamic point lights, and a dedicated first-person 3D hand + held item view-space pass.
+/// 4 dynamic point lights, articulated mobs, authentic 1.7/1.8 first-person holding, and 3D spinning ground items.
 class EntityRenderer {
 public:
     EntityRenderer() = default;
@@ -84,13 +118,20 @@ public:
         int32_t self_eid, uint32_t frame_slot,
         const ChunkWorld* world = nullptr, const BlockPalette* pal = nullptr,
         bool entity_culling = true, int render_distance = 8,
-        float anim_time_sec = 0.0f, bool capes_enabled = true, float day_factor = 1.0f);
+        float anim_time_sec = 0.0f, bool capes_enabled = true, float day_factor = 1.0f,
+        bool bendy_limbs = false, const Entity* self_override = nullptr, bool self_lower_only = false);
 
     void draw_shadow(const Mat4& light_vp, uint32_t frame_slot);
 
     void draw_prepared(
         const Mat4& view_proj, const Vec3& eye, uint32_t frame_slot,
         const EntityLightParams* light = nullptr);
+
+    void draw_dropped_items(
+        const Mat4& view_proj, const Vec3& eye, const EntityLightParams* light,
+        uint32_t item_atlas_tex, const ItemAtlas* item_atlas,
+        uint32_t block_albedo_arr, const BlockPalette* pal,
+        float anim_time_sec);
 
     void render(
         const Mat4& view_proj, const Frustum& frustum, const Vec3& eye,
@@ -100,18 +141,17 @@ public:
         bool entity_culling = true, int render_distance = 8,
         const EntityLightParams* light = nullptr, float anim_time_sec = 0.0f);
 
-    // View-space first-person Steve Faithful 64x arm + REAL texture-pack item sprite or textured 3D block cube!
+    // Exact Mojang 1.7/1.8 view-space first-person hand (bare Steve arm ONLY when empty; 3D block or 7-slice item otherwise).
     void render_first_person_hand(
         uint32_t win_w, uint32_t win_h,
-        int16_t held_item_id, int16_t held_damage,
-        uint32_t held_dye_rgba, bool enchanted,
-        float swing_progress, float walk_bob, float anim_time_sec,
+        const FirstPersonHandState& st,
         uint32_t frame_slot, const EntityLightParams* light = nullptr,
         uint32_t item_atlas_tex = 0, const IconUV* held_uv = nullptr,
         uint32_t block_albedo_arr = 0, const BlockPalette* pal = nullptr);
 
     uint32_t last_box_count() const { return last_box_count_; }
     uint32_t last_shadow_box_count() const { return last_shadow_box_count_; }
+    uint32_t last_dropped_item_count() const { return static_cast<uint32_t>(dropped_items_.size()); }
     const std::vector<const Entity*>& visible_nametags() const { return visible_nametags_; }
 
 private:
@@ -127,8 +167,10 @@ private:
     uint32_t shadow_program_ = 0;
     uint32_t hand_item_prog_ = 0;
     uint32_t skin_tex_ = 0;
-    int32_t hi_vp_ = -1, hi_piv_ = -1, hi_ypr_ = -1, hi_scale_ = -1;
-    int32_t hi_mode_ = -1, hi_uv_ = -1, hi_layers_ = -1, hi_tint_ = -1, hi_sun_ = -1, hi_amb_ = -1, hi_enc_ = -1, hi_time_ = -1, hi_direct_exp_ = -1;
+    int32_t hi_mvp_ = -1, hi_model_ = -1, hi_nmat_ = -1;
+    int32_t hi_mode_ = -1, hi_uv_ = -1, hi_layers_ = -1, hi_tint_ = -1, hi_tint_top_only_ = -1;
+    int32_t hi_sun_dir_ = -1, hi_sun_ = -1, hi_amb_ = -1, hi_enc_ = -1, hi_time_ = -1;
+    int32_t hi_direct_exp_ = -1, hi_fog_params_ = -1, hi_sky_hor_ = -1, hi_eye_ = -1;
     int32_t u_view_proj_loc_ = -1;
     int32_t u_light_vp_loc_ = -1;
     int32_t u_shadow_en_loc_ = -1;
@@ -156,6 +198,7 @@ private:
     std::vector<EntityPartGPU> staging_;
     std::vector<EntityPartGPU> shadow_staging_;
     std::vector<EntityPartGPU> hand_staging_;
+    std::vector<DroppedItemDraw> dropped_items_;
     std::vector<const Entity*> visible_nametags_;
     uint32_t last_box_count_ = 0;
     uint32_t last_shadow_box_count_ = 0;

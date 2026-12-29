@@ -1,4 +1,5 @@
 #include "game/entities.hpp"
+#include "game/inventory.hpp"
 
 #include "game/inventory.hpp"
 #include "net/byte_buf.hpp"
@@ -93,6 +94,7 @@ bool parse_entity_metadata(ByteReader& r, Entity& e) {
                 if (idx == 0) {
                     e.on_fire = (b & 0x01) != 0;
                     e.sneaking = (b & 0x02) != 0;
+                    e.using_item = (b & 0x10) != 0;
                     e.invisible = (b & 0x20) != 0;
                 } else if (idx == 3) {
                     e.custom_name_visible = (b != 0);
@@ -143,7 +145,20 @@ bool parse_entity_metadata(ByteReader& r, Entity& e) {
                 }
                 break;
             }
-            case 5: if (!r.skip_slot()) return false; break;
+            case 5: {
+                if (e.kind == Entity::Kind::ITEM && idx == 10) {
+                    ItemStack st;
+                    if (!ItemStack::read_wire(r, st)) return false;
+                    e.dropped_item_id = st.id;
+                    e.dropped_item_damage = st.damage;
+                    e.dropped_item_count = static_cast<uint8_t>(std::clamp<int>(st.count, 1, 64));
+                    e.dropped_item_rgba = st.leather_color;
+                    e.dropped_item_enchanted = st.enchanted;
+                } else {
+                    if (!r.skip_slot()) return false;
+                }
+                break;
+            }
             case 6: if (!r.skip(12)) return false; break;
             default: return false;
         }
@@ -180,6 +195,8 @@ void EntityManager::tick() {
         e.limb_swing_amount += (dist - e.limb_swing_amount) * 0.4f;
         if (e.limb_swing_amount < 0.01f && dist == 0.0f) e.limb_swing_amount = 0.0f;
         e.limb_swing += e.limb_swing_amount;
+        ++e.age_ticks;
+        if (e.dead && e.death_ticks < 20) ++e.death_ticks;
         if (e.hurt_ticks > 0) --e.hurt_ticks;
         if (e.swing_ticks > 0) --e.swing_ticks;
     }
@@ -274,6 +291,7 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
                 e.kind = Entity::Kind::ITEM;
                 e.half_width = 0.125f;
                 e.height = 0.25f;
+                e.hover_start = static_cast<float>((static_cast<uint32_t>(eid) * 2654435761u) & 0xFFFFu) * (6.2831853f / 65536.0f);
             } else if (type == 63) {
                 e.kind = Entity::Kind::PROJECTILE;
                 e.half_width = 0.5f;

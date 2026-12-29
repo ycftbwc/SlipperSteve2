@@ -61,13 +61,23 @@ struct Entity {
     float limb_swing_amount = 0.0f;
     float limb_swing = 0.0f;
     bool sneaking = false;
+    bool using_item = false;
     bool invisible = false;
     bool on_fire = false;
     bool dead = false;
+    int death_ticks = 0;
+    int age_ticks = 0;
+    float hover_start = 0.0f;
     bool spectator = false;
     bool armor_stand_small = false;
     bool armor_stand_marker = false;
     bool custom_name_visible = false;
+
+    int16_t dropped_item_id = -1;
+    int16_t dropped_item_damage = 0;
+    uint8_t dropped_item_count = 1;
+    uint32_t dropped_item_rgba = 0;
+    bool dropped_item_enchanted = false;
 
     int16_t equipment_id[5]{-1, -1, -1, -1, -1};  // 0=held, 1=boots..4=helmet
     int16_t equipment_damage[5]{0, 0, 0, 0, 0};

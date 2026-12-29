@@ -62,6 +62,38 @@ inline Mat4 mat4_mul(const Mat4& a, const Mat4& b) {
     return out;
 }
 
+inline Mat4 mat4_translate(float x, float y, float z) {
+    Mat4 out = Mat4::identity();
+    out.m[12] = x;
+    out.m[13] = y;
+    out.m[14] = z;
+    return out;
+}
+
+inline Mat4 mat4_scale(float x, float y, float z) {
+    Mat4 out{};
+    out.m[0] = x;
+    out.m[5] = y;
+    out.m[10] = z;
+    out.m[15] = 1.0f;
+    return out;
+}
+
+inline Mat4 mat4_rotate_axis_deg(float deg, float ax, float ay, float az) {
+    const float len2 = ax * ax + ay * ay + az * az;
+    if (len2 <= 1e-12f) return Mat4::identity();
+    const float inv = 1.0f / std::sqrt(len2);
+    const float x = ax * inv, y = ay * inv, z = az * inv;
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    const float rad = deg * kDegToRad;
+    const float c = std::cos(rad), s = std::sin(rad), t = 1.0f - c;
+    Mat4 out = Mat4::identity();
+    out.m[0] = t * x * x + c;     out.m[4] = t * x * y - s * z; out.m[8]  = t * x * z + s * y;
+    out.m[1] = t * x * y + s * z; out.m[5] = t * y * y + c;     out.m[9]  = t * y * z - s * x;
+    out.m[2] = t * x * z - s * y; out.m[6] = t * y * z + s * x; out.m[10] = t * z * z + c;
+    return out;
+}
+
 // Reversed-Z [0, 1] perspective matrix for glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE).
 // near_plane maps to z_ndc = 1.0, far_plane maps to z_ndc = 0.0.
 inline Mat4 mat4_perspective_reversed_z(float fov_y_rad, float aspect, float near_plane, float far_plane) {

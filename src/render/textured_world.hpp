@@ -416,7 +416,7 @@ private:
         int32_t time = -1, fog_params = -1, torch_flicker = -1;
         int32_t shadow_en = -1, wetness = -1, underwater = -1, in_lava = -1, fog_en = -1;
         int32_t depth_params = -1, chunk_fade = -1;
-        int32_t dyn_count = -1, dyn_pos_r = -1, dyn_col = -1;
+        int32_t dyn_count = -1, dyn_vtx_start = -1, dyn_pos_r = -1, dyn_col = -1;
         int32_t anim_count = -1, anim_remap = -1;
         int32_t wind_vec = -1, player_pos = -1, season_tint = -1;
         int32_t pbr_strength = -1, mood_id = -1, direct_exp = -1;

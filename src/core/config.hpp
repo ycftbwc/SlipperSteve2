@@ -188,6 +188,12 @@ struct Config {
     bool rcas_sharpen = false;
     float rcas_strength = 0.25f;
     bool adaptive_fps = false;
+    bool anim_17 = true;
+    float hand_scale = 1.0f;
+    bool low_fire = true;
+    bool first_person_body = false;
+    bool bendy_limbs = false;
+    std::string debug_hand_pose;
 
     float effective_render_scale(uint32_t /*win_w*/, uint32_t /*win_h*/) const {
         return render_scale;
@@ -372,6 +378,14 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
         {"--no-pbr", &Config::pbr_maps, false},
         {"--adaptive-fps", &Config::adaptive_fps, true},
         {"--no-adaptive-fps", &Config::adaptive_fps, false},
+        {"--anim-17", &Config::anim_17, true},
+        {"--no-anim-17", &Config::anim_17, false},
+        {"--low-fire", &Config::low_fire, true},
+        {"--no-low-fire", &Config::low_fire, false},
+        {"--first-person-body", &Config::first_person_body, true},
+        {"--no-first-person-body", &Config::first_person_body, false},
+        {"--bendy-limbs", &Config::bendy_limbs, true},
+        {"--no-bendy-limbs", &Config::bendy_limbs, false},
     };
 
     bool port_overridden = false;
@@ -734,6 +748,14 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;
             cfg.zoom_factor = std::clamp(static_cast<float>(std::strtod(v, nullptr)), 1.5f, 12.0f);
+        } else if (key == "--hand-scale") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.hand_scale = std::clamp(static_cast<float>(std::strtod(v, nullptr)), 0.4f, 1.5f);
+        } else if (key == "--debug-hand-pose") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.debug_hand_pose = v;
         } else {
             std::fprintf(stderr, "Unknown argument: %s (run with --help for options)\n", raw_a);
             return CliParseStatus::Error;

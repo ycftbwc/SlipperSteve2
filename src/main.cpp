@@ -272,18 +272,27 @@ void collect_dyn_lights(
         push_l({eye.x, eye.y - 0.15f, eye.z}, hr, hc, hi);
     }
     if (!em) return;
+    struct Cand { ss::Vec3 p; float r; ss::Vec3 c; float i; float d2; };
+    std::vector<Cand> cands;
     for (const auto& [eid, e] : em->entities) {
-        if (out_count >= 4) break;
         if (eid == self_eid || e.dead) continue;
         ss::Vec3 lc{};
         float lr = 0.0f, li = 0.0f;
         if (is_emissive_item(e.equipment_id[0], lc, lr, li)) {
             const ss::Vec3 ep = e.interpolated_pos(alpha);
             const float dx = ep.x - eye.x, dy = (ep.y + 1.25f) - eye.y, dz = ep.z - eye.z;
-            if (dx * dx + dy * dy + dz * dz <= 324.0f) {
-                push_l({ep.x, ep.y + 1.25f, ep.z}, lr, lc, li);
+            const float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 <= 324.0f) {
+                cands.push_back({{ep.x, ep.y + 1.25f, ep.z}, lr, lc, li, d2});
             }
         }
+    }
+    if (cands.size() > 1u) {
+        std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d2 < b.d2; });
+    }
+    for (const Cand& cd : cands) {
+        if (out_count >= 4) break;
+        push_l(cd.p, cd.r, cd.c, cd.i);
     }
 }
 
@@ -1386,6 +1395,11 @@ int main(int argc, char** argv) {
     double prev_step_x = 0.0, prev_step_z = 0.0;
     bool has_prev_step = false;
     float swing_anim = 0.0f;
+    float equip_progress = 0.0f;
+    int prev_held_slot = -1;
+    int16_t prev_held_id = -1;
+    float sway_yaw = 0.0f, sway_pitch = 0.0f;
+    int camera_mode = (cfg.debug_hand_pose == "f5") ? 1 : 0;  // 0=1st, 1=3rd-back, 2=3rd-front
     uint64_t last_particle_scan_ns = 0;
     ss::Vec3 last_particle_scan_pos{0.0f, -1000.0f, 0.0f};
     uint64_t last_particle_scan_edit = UINT64_MAX;
@@ -1560,6 +1574,10 @@ int main(int argc, char** argv) {
                 }
                 if (ev.evdev_code == KEY_F3) {
                     show_f3 = !show_f3;
+                    continue;
+                }
+                if (ev.evdev_code == KEY_F5) {
+                    camera_mode = (camera_mode + 1) % 3;
                     continue;
                 }
                 if (ev.evdev_code == KEY_F2) {
@@ -1748,6 +1766,8 @@ int main(int argc, char** argv) {
                         ss::apply_vanilla_mouse_delta(
                             step_dx * z_scale, step_dy * z_scale, cfg.mouse_sensitivity, yaw_deg, pitch_deg);
                     }
+                    sway_yaw = std::clamp(sway_yaw + static_cast<float>(step_dx) * 0.008f, -1.5f, 1.5f);
+                    sway_pitch = std::clamp(sway_pitch + static_cast<float>(step_dy) * 0.008f, -1.5f, 1.5f);
                 }
 
                 if (online_mode) {
@@ -1966,6 +1986,23 @@ int main(int argc, char** argv) {
                 swing_anim += static_cast<float>(dt_s) * 4.2f;
                 if (swing_anim >= 1.0f) swing_anim = 0.0f;
             }
+            if (cfg.anim_17 && online_mode && live_input.lmb_held &&
+                (session.is_using_item() || session.is_digging) && swing_anim == 0.0f) {
+                swing_anim = 0.01f;  // Purely client-side 1.7 visual swing (GrimAC safe!)
+            }
+            const float sway_damp = std::exp(-static_cast<float>(dt_s) * 14.0f);
+            sway_yaw *= sway_damp;
+            sway_pitch *= sway_damp;
+            if (online_mode) {
+                const int cur_slot = static_cast<int>(session.inv.selected_hotbar);
+                const int16_t cur_id = session.inv.held_item().id;
+                if (prev_held_slot >= 0 && (cur_slot != prev_held_slot || cur_id != prev_held_id)) {
+                    equip_progress = 1.0f;
+                }
+                prev_held_slot = cur_slot;
+                prev_held_id = cur_id;
+            }
+            equip_progress = std::max(0.0f, equip_progress - static_cast<float>(dt_s) * 5.5f);
 
             if (session.has_spawned) {
                 const double alpha = session.tick_alpha();
@@ -2115,9 +2152,30 @@ int main(int argc, char** argv) {
         const float active_fov = cfg.fov_deg + (cfg.fov_deg / cfg.zoom_factor - cfg.fov_deg) * zoom_blend;
         const float aspect = static_cast<float>(window.width()) /
                              static_cast<float>(std::max(1u, window.height()));
+        ss::Vec3 cam_eye = eye;
+        float cam_yaw = yaw_deg, cam_pitch = pitch_deg;
+        if (online_mode && camera_mode != 0) {
+            const ss::Vec3 look = ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg));
+            const ss::Vec3 back = (camera_mode == 1) ? ss::Vec3{-look.x, -look.y, -look.z} : look;
+            float dist = 4.0f;
+            for (float s = 0.25f; s <= 4.0f; s += 0.20f) {
+                const int bx = static_cast<int>(std::floor(eye.x + back.x * s));
+                const int by = static_cast<int>(std::floor(eye.y + back.y * s));
+                const int bz = static_cast<int>(std::floor(eye.z + back.z * s));
+                if (palette.occludes_for_state(world.get_block_state(bx, by, bz))) {
+                    dist = std::max(0.35f, s - 0.25f);
+                    break;
+                }
+            }
+            cam_eye = eye + back * dist;
+            if (camera_mode == 2) {
+                cam_yaw = yaw_deg + 180.0f;
+                cam_pitch = -pitch_deg;
+            }
+        }
         const ss::Mat4 vp = ss::mat4_mul(
             ss::mat4_perspective_reversed_z(active_fov * kDegToRad, aspect, 0.05f, use_textured_world ? 512.0f : 2048.0f),
-            ss::mat4_look_mc(eye, yaw_deg, pitch_deg));
+            ss::mat4_look_mc(cam_eye, cam_yaw, cam_pitch));
 
         uint64_t world_pass_t0 = 0;
         const float max_rd_blocks = (streaming_mode && cfg.spherical_culling)
@@ -2132,7 +2190,7 @@ int main(int argc, char** argv) {
 
         if (use_textured_world) {
             ss::TexturedFrameParams fp{};
-            fp.eye = eye;
+            fp.eye = cam_eye;
             fp.view_proj = vp;
             fp.time_sec = t_anim_sec;
             fp.time_of_day = (online_mode && session.has_world_time)
@@ -2153,7 +2211,9 @@ int main(int argc, char** argv) {
             fp.low_hp_vignette = (online_mode && session.has_spawned && session.health < 6.0f)
                 ? std::clamp((6.0f - session.health) / 6.0f, 0.0f, 1.0f) * 0.75f
                 : 0.0f;
-            fp.on_fire_vignette = 0.0f;
+            const ss::Entity* self_ptr = online_mode ? session.entities.find(session.entity_id) : nullptr;
+            const bool self_on_fire = self_ptr && self_ptr->on_fire;
+            fp.on_fire_vignette = self_on_fire ? 0.50f : 0.0f;
             if (cfg.adaptive_fps && !cfg.render_scale_explicit) {
                 if (ewma_gpu_ms > 13.0) {
                     ++adapt_slow_frames;
@@ -2216,11 +2276,48 @@ int main(int argc, char** argv) {
                                cfg.dynamic_lights, fp.dyn_lights, edl, fp.dyn_light_count);
 
             if (online_mode) {
+                ss::Entity self_ent{};
+                const ss::Entity* self_override = nullptr;
+                const bool show_self = (camera_mode != 0 || cfg.first_person_body);
+                if (show_self && session.has_spawned) {
+                    const float self_eye_h = live_input.sneak ? 1.54f : 1.62f;
+                    self_ent.id = session.entity_id;
+                    self_ent.kind = ss::Entity::Kind::PLAYER;
+                    self_ent.prev_x = self_ent.pos_x = eye.x;
+                    self_ent.prev_y = self_ent.pos_y = eye.y - self_eye_h;
+                    self_ent.prev_z = self_ent.pos_z = eye.z;
+                    self_ent.prev_yaw = self_ent.yaw = yaw_deg;
+                    self_ent.prev_head_yaw = self_ent.head_yaw = yaw_deg;
+                    self_ent.pitch = pitch_deg;
+                    self_ent.sneaking = live_input.sneak;
+                    self_ent.using_item = session.is_using_item();
+                    self_ent.swing_ticks = (swing_anim > 0.0f) ? static_cast<int>((1.0f - swing_anim) * 6.0f) : 0;
+                    const float mv = static_cast<float>(std::hypot(session.physics.vel_x, session.physics.vel_z));
+                    self_ent.prev_limb_swing_amount = self_ent.limb_swing_amount = std::clamp(mv * 3.5f, 0.0f, 1.0f);
+                    self_ent.limb_swing = walk_bob_phase * 1.4f;
+                    self_ent.equipment_id[0] = session.inv.held_item().id;
+                    self_ent.equipment_damage[0] = session.inv.held_item().damage;
+                    self_ent.equipment_rgba[0] = session.inv.held_item().leather_color;
+                    self_ent.equipment_enchant_mask = session.inv.held_item().enchanted ? 1u : 0u;
+                    for (int s = 0; s < 4; ++s) {
+                        const ss::ItemStack& ar = session.inv.player_slots[static_cast<size_t>(5 + s)];
+                        const int eq_i = 4 - s;
+                        if (!ar.empty()) {
+                            self_ent.equipment_id[eq_i] = ar.id;
+                            self_ent.equipment_damage[eq_i] = ar.damage;
+                            self_ent.equipment_rgba[eq_i] = ar.leather_color;
+                            if (ar.enchanted) self_ent.equipment_enchant_mask |= static_cast<uint8_t>(1u << eq_i);
+                        }
+                    }
+                    self_override = &self_ent;
+                }
                 const ss::Frustum cur_frustum = ss::Frustum::from_view_proj(vp);
-                entity_renderer.prepare_entities(&cur_frustum, eye, session.entities, frame_alpha,
+                entity_renderer.prepare_entities(&cur_frustum, cam_eye, session.entities, frame_alpha,
                                                  session.entity_id, online_slot, &world, &palette,
                                                  cfg.entity_culling, cfg.render_distance, t_anim_sec,
-                                                 cfg.capes, tworld.last_lighting().day_factor);
+                                                 cfg.capes, tworld.last_lighting().day_factor,
+                                                 cfg.bendy_limbs, self_override,
+                                                 (camera_mode == 0 && cfg.first_person_body));
             }
             ss::Mat4 lvp{};
             const bool want_ent_shadow = online_mode && (entity_renderer.last_shadow_box_count() > 0u);
@@ -2240,22 +2337,52 @@ int main(int argc, char** argv) {
             elp.day_factor = wl.day_factor;
             elp.direct_exp = tworld.direct_exposure();
             if (online_mode) {
-                entity_renderer.draw_prepared(vp, eye, online_slot, &elp);
+                entity_renderer.draw_prepared(vp, cam_eye, online_slot, &elp);
+                entity_renderer.draw_dropped_items(vp, cam_eye, &elp, hud.atlas_tex(), &item_atlas,
+                                                   tworld.albedo_arr(), &palette, t_anim_sec);
             }
-            const ss::Vec3 cfwd = ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg));
-            const ss::Vec3 cright = mc_look_right(yaw_deg);
+            const ss::Vec3 cfwd = ss::normalize(ss::mc_look_vector(cam_yaw, cam_pitch));
+            const ss::Vec3 cright = mc_look_right(cam_yaw);
             const ss::Vec3 cup = ss::normalize(ss::cross(cright, cfwd));
-            particles.update_and_render(vp, eye, cright, cup, &world, active_weather,
+            particles.update_and_render(vp, cam_eye, cright, cup, &world, active_weather,
                                         wl.day_factor, cfg.effective_particle_level(),
                                         static_cast<float>(dt_s), t_anim_sec, online_slot,
                                         fp.wind_x, fp.wind_z, fp.underwater, tworld.direct_exposure());
             tworld.draw_translucent_pass(fp, trs);
-            if (online_mode && !switcher_open && !gfx_menu_open && !session.inv.any_window_open()) {
+            if (online_mode && camera_mode == 0 && !switcher_open && !gfx_menu_open && !session.inv.any_window_open()) {
                 const ss::ItemStack& held = session.inv.held_item();
-                const ss::IconUV held_uv = item_atlas.lookup(held.id, held.damage);
+                ss::FirstPersonHandState hst{};
+                hst.item_id = held.id;
+                hst.damage = held.damage;
+                hst.dye_rgba = held.leather_color;
+                hst.enchanted = held.enchanted;
+                hst.equip_progress = equip_progress;
+                hst.swing_progress = swing_anim;
+                hst.use_kind = session.is_using_item() ? session.active_use_kind : ss::ItemUseKind::NONE;
+                hst.use_ticks = static_cast<float>(session.item_use_ticks);
+                hst.use_max_ticks = static_cast<float>(std::max(1, session.item_use_max_ticks));
+                hst.walk_bob = walk_bob_phase;
+                hst.sway_yaw = sway_yaw;
+                hst.sway_pitch = sway_pitch;
+                hst.anim_time_sec = t_anim_sec;
+                hst.anim_17 = cfg.anim_17;
+                hst.hand_scale = cfg.hand_scale;
+                hst.invisible = self_ptr && self_ptr->invisible;
+                hst.on_fire = self_on_fire;
+                hst.low_fire = cfg.low_fire;
+                if (!cfg.debug_hand_pose.empty()) {
+                    hst.equip_progress = 0.0f;
+                    if (cfg.debug_hand_pose == "idle")          { hst.item_id = 276; hst.damage = 0; hst.use_kind = ss::ItemUseKind::NONE; hst.swing_progress = 0.0f; }
+                    else if (cfg.debug_hand_pose == "blockhit") { hst.item_id = 276; hst.damage = 0; hst.use_kind = ss::ItemUseKind::SWORD_BLOCK; hst.swing_progress = 0.38f; }
+                    else if (cfg.debug_hand_pose == "eat")      { hst.item_id = 322; hst.damage = 0; hst.use_kind = ss::ItemUseKind::GOLDEN_APPLE; hst.use_ticks = 14.0f; hst.use_max_ticks = 32.0f; }
+                    else if (cfg.debug_hand_pose == "bow")      { hst.item_id = 261; hst.damage = 0; hst.use_kind = ss::ItemUseKind::BOW; hst.use_ticks = 16.0f; hst.use_max_ticks = 20.0f; }
+                    else if (cfg.debug_hand_pose == "rod")      { hst.item_id = 346; hst.damage = 0; hst.use_kind = ss::ItemUseKind::NONE; }
+                    else if (cfg.debug_hand_pose == "block")    { hst.item_id = 2;   hst.damage = 0; hst.use_kind = ss::ItemUseKind::NONE; }
+                    else if (cfg.debug_hand_pose == "empty")    { hst.item_id = -1;  hst.use_kind = ss::ItemUseKind::NONE; }
+                }
+                const ss::IconUV held_uv = item_atlas.lookup(hst.item_id, hst.damage);
                 entity_renderer.render_first_person_hand(
-                    window.width(), window.height(), held.id, held.damage, held.leather_color, held.enchanted,
-                    swing_anim, walk_bob_phase, t_anim_sec, online_slot, &elp,
+                    window.width(), window.height(), hst, online_slot, &elp,
                     hud.atlas_tex(), &held_uv, tworld.albedo_arr(), &palette);
             }
             tworld.resolve_hdr(fp, trs, window.target_fbo());
@@ -2314,6 +2441,22 @@ int main(int argc, char** argv) {
         if (draw_hud) {
             const uint32_t hud_slot = use_textured_world ? online_slot : renderer.current_slot();
             hud.begin_frame(hud_slot);
+            if (online_mode && cfg.low_fire) {
+                const ss::Entity* me_f = session.entities.find(session.entity_id);
+                if (me_f && me_f->on_fire) {
+                    const float fw = static_cast<float>(window.width());
+                    const float fh = static_cast<float>(window.height());
+                    const float strip_h = fh * 0.16f;
+                    const int cols = 20;
+                    const float cw = fw / static_cast<float>(cols);
+                    for (int i = 0; i < cols; ++i) {
+                        const float flick = 0.65f + 0.35f * std::sin(t_anim_sec * 16.0f + static_cast<float>(i) * 1.7f);
+                        const float hh = strip_h * flick;
+                        hud.push_rect(static_cast<float>(i) * cw, fh - hh, cw + 1.0f, hh, 0x990066FFu);
+                        hud.push_rect(static_cast<float>(i) * cw + cw * 0.2f, fh - hh * 0.62f, cw * 0.6f, hh * 0.62f, 0xAA22DDFFu);
+                    }
+                }
+            }
             if (online_mode && t_frame_start < hurt_flash_until_ns) {
                 const float fw = static_cast<float>(window.width());
                 const float fh = static_cast<float>(window.height());
