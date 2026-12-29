@@ -816,6 +816,9 @@ uniform int uDynLightCount;
 uniform vec4 uDynLightPosR[4];
 uniform vec4 uDynLightCol[4];
 )GLSL";
+        if (!direct_tonemap) {
+            s += "uniform float uDirectExp;\n";
+        }
     }
     s += R"GLSL(
 layout(location = 0) in vec3 vPos;
@@ -867,6 +870,16 @@ void main() {
     vec3 r = inversesqrt(max(lit, vec3(0.0)) + 0.09);
     lit = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
 #endif
+)GLSL";
+    if (with_dyn && !direct_tonemap) {
+        s += R"GLSL(
+    if (uDirectExp > 0.0) {
+        vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.09);
+        lit = clamp(0.973753 + r * (0.161814 + r * (-0.279762 + r * 0.043074)), 0.0, 1.0);
+    }
+)GLSL";
+    }
+    s += R"GLSL(
     outColor = vec4(lit, 1.0);
 }
 )GLSL";
@@ -1897,10 +1910,6 @@ vec3 applyRcas(vec3 b, vec3 d, vec3 e, vec3 f, vec3 h, float sharpAmt) {
     return clamp((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 0.0, 1.0);
 }
 
-vec3 bloomSample(vec2 uv) {
-    return texture(uBloomTex, uv).rgb;
-}
-
 vec3 gradeMood(vec3 s, int mood, vec2 uv, float hurtVig, float uw, vec2 extraVig) {
     vec3 col = mix(s, sqrt(s), 0.182);
 
@@ -2100,7 +2109,7 @@ void main() {
     if (range >= max(0.04, lMax * 0.12)) {
         s = mix(s, (pN + pS + pE + pW) * 0.25, clamp((range - 0.04) * 2.0, 0.0, 0.45));
     }
-    if (uBloomStrength > 0.0) s += toPerceptual(bloomSample(vUV), uExposure) * uBloomStrength;
+    if (uBloomStrength > 0.0) s += toPerceptual(texture(uBloomTex, vUV).rgb, uExposure) * uBloomStrength;
     s += luxiumFlareAndDroplets(vUV, uSunScreen, uWetness, uUnderwater, uTime);
     outColor = vec4(gradeMood(s, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
 }
@@ -2176,7 +2185,7 @@ void main() {
         vec3 pW = toPerceptual(textureLod(uHDR, vUV - vec2(uInvRes.x, 0.0), 0.0).rgb, uExposure);
         s = applyRcas(pN, pW, s, pE, pS, uRcas);
     }
-    if (uBloomStrength > 0.0) s += toPerceptual(bloomSample(vUV), uExposure) * uBloomStrength;
+    if (uBloomStrength > 0.0) s += toPerceptual(texture(uBloomTex, vUV).rgb, uExposure) * uBloomStrength;
     s += luxiumFlareAndDroplets(vUV, uSunScreen, uWetness, uUnderwater, uTime);
     outColor = vec4(gradeMood(s, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
 }
@@ -4217,7 +4226,7 @@ bool TexturedWorldRenderer::create_shaders() {
     load_wu(op_bal_direct_prog_, op_bal_dir_u_);
 
     const std::string op_bal_dyn = build_world_opaque_bal_fs(true, false);
-    op_bal_dyn_prog_ = gl::build_or_load_cached_program("tworld_op_bal_dyn_v4", op_lean_vs_hdr.c_str(), op_bal_dyn.c_str());
+    op_bal_dyn_prog_ = gl::build_or_load_cached_program("tworld_op_bal_dyn_v5", op_lean_vs_hdr.c_str(), op_bal_dyn.c_str());
     if (!op_bal_dyn_prog_) return false;
     load_wu(op_bal_dyn_prog_, op_bal_dyn_u_);
 
@@ -4319,14 +4328,14 @@ bool TexturedWorldRenderer::create_shaders() {
     s_d_direct_exp_ = gl::glGetUniformLocation(sky_day_prog_, "uDirectExp");
 
     const std::string res_fxaa_fast = build_resolve_fxaa_fast_fs();
-    resolve_fxaa_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_v8", kResolveVS, res_fxaa_fast.c_str());
+    resolve_fxaa_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_v9", kResolveVS, res_fxaa_fast.c_str());
     if (!resolve_fxaa_prog_) return false;
     r_fxaa_inv_res_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uInvRes");
     r_fxaa_exposure_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uExposure");
     r_fxaa_rcas_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uRcas");
 
     const std::string res_fxaa_mood = build_resolve_fxaa_fs();
-    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v12", kResolveVS, res_fxaa_mood.c_str());
+    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v13", kResolveVS, res_fxaa_mood.c_str());
     if (!resolve_fxaa_mood_prog_) return false;
     r_fxaa_m_inv_res_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uInvRes");
     r_fxaa_m_exposure_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uExposure");
@@ -4341,7 +4350,7 @@ bool TexturedWorldRenderer::create_shaders() {
     r_fxaa_m_time_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uTime");
 
     const std::string res_fast = build_resolve_fast_fs();
-    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v11", kResolveVS, res_fast.c_str());
+    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v12", kResolveVS, res_fast.c_str());
     if (!resolve_fast_prog_) return false;
     r_fast_inv_res_ = gl::glGetUniformLocation(resolve_fast_prog_, "uInvRes");
     r_fast_exposure_ = gl::glGetUniformLocation(resolve_fast_prog_, "uExposure");
