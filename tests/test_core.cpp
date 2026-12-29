@@ -1627,7 +1627,7 @@ void test_hud_state_and_audio() {
     // 5. Simple ItemTextureAtlas procedural fallbacks + Config UX defaults
     ss::ItemTextureAtlas atlas;
     atlas.init_fallbacks();
-    SS_CHECK(atlas.pixels.size() == 512u * 256u * 4u);
+    SS_CHECK(atlas.pixels.size() == 1024u * 512u * 4u);
     const ss::IconUV uv_sw = atlas.lookup(276, 0);   // Diamond sword -> kFbSword (no tint_fallback)
     const ss::IconUV uv_cp = atlas.lookup(345, 0);   // Compass -> kFbCompass
     const ss::IconUV uv_bw = atlas.lookup(261, 0);   // Bow -> kFbCompass fallback
@@ -1757,7 +1757,7 @@ void test_hud_state_and_audio() {
 
         unlink(zip_path.c_str());
         unlink((tmp_cache + "/slippersteve2/palette_v2.bin").c_str());
-        unlink((tmp_cache + "/slippersteve2/item_atlas_v2.bin").c_str());
+        unlink((tmp_cache + "/slippersteve2/item_atlas_v3.bin").c_str());
         rmdir((tmp_cache + "/slippersteve2").c_str());
         rmdir(tmp_cache.c_str());
         rmdir(tmp_packs.c_str());
