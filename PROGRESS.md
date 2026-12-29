@@ -184,3 +184,44 @@ All 3 tests loaded `faithful_64_skins.bin` (`128x128x12`) cleanly in online mode
 ./bin/slippersteve2 --showcase --pack ~/.cache/slippersteve2/packs/faithful_64.ss2pack --mood winter --weather snow --season winter
 ./bin/slippersteve2 --showcase --pack ~/.cache/slippersteve2/packs/faithful_64.ss2pack --smooth-terrain --hud-theme minimal
 ```
+
+## Phase 6 Complete — HUD Shadow, Bare Hand, Grass Lighting, Ladders, Luxium VFX, Lean Mod Animations & Vertex-Split Perf (`b1a3977`)
+
+- **Binary & CI (`52574190858`, `build-release` + `test-asan` green):** `bin/slippersteve2` = `1,221,176 B`, `AVX_COUNT=0`, zero `libX11`/`libGLX`/`libGL.so` linkage, `0:0 spills:fills` across all shaders.
+- **User-reported bugs fixed:**
+  1. **HUD text "TikTok logo" chromatic shadow (`src/render/hud_renderer.cpp`):** fixed `((rgba & 0xFEFEFEu) >> 2u)` byte bleed to exact MC `FontRenderer.java` `((rgba & 0xFCFCFCu) >> 2u)`.
+  2. **Bare empty hand (`src/render/entity_renderer.cpp`, `entity_hand_item_v6`):** replaced flat slab with exact MCP-1.8.9 `ItemRenderer.renderPlayerArm` matrix chain + `ModelPlayer.bipedRightArm` box (`uMode == 2/3` inner arm & outer sleeve from `skin_tex_` layer 0, `glDisable(GL_CULL_FACE)`, 1.7 red hurt tint).
+  3. **Grass brighter than underlying block (`src/render/textured_world.cpp`, `tworld_cu_v11`):** added `uShadowMap` (`binding=4`) PCF shadow sampling, preserved `N=(0,1,0)` on back-facing cross planes, baked root-to-tip contact AO (`mix(0.68, 0.96, 1.0 - c.y)`), tamed sun wrap/SSS and cross biome tint (`1.22` vs `1.35`).
+  4. **Ladder climbing (`src/physics/collision.cpp`, `src/physics/player_physics.cpp`):** removed `case 65:` from non-collidable list and added verbatim MCP-1.8.9 `BlockLadder.java` `0.125` AABBs (`meta 2..5`) + open-trapdoor-above-matching-ladder check in `is_on_ladder()`.
+- **Luxium (`2.8.4-pre-alpha`) & older-GPU VFX (native GL4.6, zero bloat):**
+  - Adaptive tight ortho shadow radius (`kHalf = 24.0f` for `<= 512px`, `32.0f` for `> 512px`) — `1.78×` sharper texels with zero greedy-quad warp and full 16-bit `[0,1]` depth precision (skipped nonlinear `distortShadow` after math check showed `3.70 m` warp across 16m greedy quads).
+  - Sky Celestia cool daylight shadow temperature tint + zero-FS-cost VS cloud shadows (`uCloudTex` at unit `3`).
+  - `layout(early_fragment_tests) in;` + multi-frequency sun god rays, fake moon rays, and End aurora curtains (`tworld_sky_v12`, `tworld_sky_day_v5`).
+  - Depth-occluded anamorphic lens flare (`hdr_depth_tex_` at unit `1`) + procedural screen-edge rain lens droplets (`tworld_resolve_fxaa_mood_v11`, `tworld_resolve_fast_v10`).
+  - `--opaque-ice` flag (auto on in `low`/`pvp`) + time-sliced shadow updates (every 4th frame entity blit & `1.5s` dirty throttle at `<= 512px`).
+- **Lean mod-inspired animations & Subtle Effects:**
+  - `push_humanoid_player`: 1.7 sword block (`ModelBiped` pose), eat/drink bobbing, 2-handed bow pull, ladder climb cycle (zero world lookups unless moving vertically), falling flail, and **4-segment curved cape** (zero extra draw calls).
+  - 1.7 smooth sneaking camera eye-height lerp (purely visual; GrimAC physics untouched) + boosted 1.7 armor red hurt flash.
+  - `ParticleRenderer`: `spawn_splash_burst`, `spawn_breath_puff` (cold biomes), and landing dust puffs in `main.cpp`.
+- **Lossless performance optimizations & `INTEL_DEBUG=fs`:**
+  - Added `kWorldOpaqueLeanVS` vertex-split shaders: `op_pvp_v4` (`early_fragment_tests`, `134 inst / 1590 cyc` SIMD16, down from `275 inst / 3296 cyc`), `op_bal_v4` (`157 inst / 2532 cyc` SIMD16, down from `349 inst / 4452 cyc`), `op_bal_dyn_v3` (`174 inst / 2648 cyc` SIMD16).
+  - Added `kEntityPvpVS` (`entity_skinned_pvp_v3`, hoisted lighting/fog/Fresnel rim).
+  - Lossless directional U/V edge-constant greedy meshing + skipped PBR-07 weathering in `low`/`pvp` -> **`pika-hub balanced` `26,775 -> 25,325` quads (`-5.4%`), `pvp` `24,807 -> 21,739` (`-12.4%`), `showcase` `110,351 -> 98,523` (`-10.7%`)**.
+
+### Sustained 12s PL1 `--pika-hub` Benchmarks (UHD 605, `--headless --no-audio`, `nice -n 10`, shared 6W PL1)
+
+| Scenario | Avg FPS | 1% Low | p50 ms | p95 ms | Avg GPU ms | Draw Calls | Quads |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `1366×768 balanced` (PL1 12s) | **92.7** | 39.2 | **9.55** | 23.49 | 10.33 | 7 | 25,325 |
+| `1366×768 balanced` (PL2 5s) | **141.3** | **97.6** | **5.18** | 9.88 | 6.87 | 7 | 25,325 |
+| `1366×768 pvp` (PL1 12s) | **116.9** | 49.1 | **7.07** | 13.81 | 8.06 | 5 | 21,739 |
+| `1920×1080 balanced` (auto `0.78×`, PL1 12s) | **65.9** | 21.4 | **12.23** | 30.50 | 14.77 | 8 | 25,325 |
+| `1920×1080 pvp` (PL1 12s) | **64.1** | 22.0 | **11.64** | 29.55 | 14.70 | 5 | 21,739 |
+| `1920×1080 pvp` (`--no-clouds`, 5s) | **89.9** | **78.8** | **11.11** | 11.57 | 10.97 | 5 | 21,739 |
+| `1366×768 high` (Bloom + LabPBR + FXAA) | **35.4** | 18.6 | **27.00** | 39.03 | 28.65 | 8 | 25,325 |
+| `1366×768 --legacy-flat` (same-session ref) | **489.8** | 356.5 | 1.93 | 2.35 | 1.97 | 2 | 4,911 |
+
+*(Note: same-session `--legacy-flat` read `489.8 FPS` vs `544.9 FPS` in Phase 5, indicating ~10–11% warmer/shared-TDP state during Phase 6 runs; every `p50` median improved vs Phase 5: `7.69 -> 7.07 ms` pvp, `10.53 -> 9.55 ms` bal, `13.21 -> 12.23 ms` 1080p bal, `13.22 -> 11.64 ms` 1080p pvp.)*
+
+- **Unit tests & E2E (`b1a3977`):** `test_phase6_ladder_and_hud_fixes` PASS under ASan/UBSan; Protocol 47 `auto_walk` (`setbacks=0`, `pos=(5.98,64.00,-6.24)`, `2,638` quads), `auto_combat` **PASS**, `auto_menu` **PASS**.
+- **Visual audit (`captures/p6/*.png`):** Confirmed crisp dark drop-shadow HUD text (`pika_balanced_hud.png`), authentic diagonal Steve bare arm (`hand_empty.png`), shadow-receiving/matched cross grass (`grass_lighting.png`), cool sharper shadows + 4-segment curved capes (`pika_balanced_hud.png`), subtle depth-occluded anamorphic sun flare (`sun_flare.png`), aurora/night lighting (`night_moon_rays.png`), and clean rain (`rain_droplets.png`). Pre-existing showcase scene note: shallow lake sand stairsteps and dark midnight hill sides match Phase 3 captures identically.
