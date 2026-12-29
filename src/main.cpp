@@ -144,7 +144,7 @@ void draw_item_tile(
     ss::HudRenderer& hud, const ss::ItemTextureAtlas& atlas,
     float x, float y, float sz, const ss::ItemStack& st) {
     if (st.empty()) return;
-    const ss::IconUV uv = atlas.lookup(st.id, st.damage);
+    const ss::IconUV uv = atlas.lookup_named(st.id, st.damage, st.display_name);
     uint32_t tint = 0xFFFFFFFFu;
     if (uv.tint_fallback) {
         const ss::ItemMeta meta = ss::item_meta_for(st.id, st.damage);
@@ -279,12 +279,18 @@ void collect_dyn_lights(
         if (eid == self_eid || e.dead) continue;
         ss::Vec3 lc{};
         float lr = 0.0f, li = 0.0f;
-        if (is_emissive_item(e.equipment_id[0], lc, lr, li)) {
+        const bool item_glow = (e.kind == ss::Entity::Kind::ITEM && is_emissive_item(e.dropped_item_id, lc, lr, li));
+        const bool held_glow = (!item_glow && is_emissive_item(e.equipment_id[0], lc, lr, li));
+        const bool fire_glow = (!item_glow && !held_glow && e.on_fire);
+        if (item_glow || held_glow || fire_glow) {
+            if (item_glow) lr *= 0.75f;
+            else if (fire_glow) { lc = {1.00f, 0.50f, 0.16f}; lr = 8.5f; li = 1.15f; }
             const ss::Vec3 ep = e.interpolated_pos(alpha);
-            const float dx = ep.x - eye.x, dy = (ep.y + 1.25f) - eye.y, dz = ep.z - eye.z;
+            const float hy = item_glow ? 0.35f : 1.25f;
+            const float dx = ep.x - eye.x, dy = (ep.y + hy) - eye.y, dz = ep.z - eye.z;
             const float d2 = dx * dx + dy * dy + dz * dz;
             if (d2 <= 324.0f) {
-                cands.push_back({{ep.x, ep.y + 1.25f, ep.z}, lr, lc, li, d2});
+                cands.push_back({{ep.x, ep.y + hy, ep.z}, lr, lc, li, d2});
             }
         }
     }
@@ -339,11 +345,32 @@ int g_gfx_tab = 0;
 // Global option ids (stable): 0 Quality 1 Mood 2 Weather 3 Particles 4 Shadows 5 DynLights 6 Capes 7 Clouds 8 Fog
 // 9 FXAA 10 Time 11 FPS pill 12 Season 13 PBR 14 Bloom 15 LowFire 16 Anim1.7 17 Bendy 18 FPBody 19 Keystrokes 20 ArmorHUD 21 Coords
 const char* const kGfxTabNames[kGfxTabs] = {"Performance", "Lighting", "Animations", "Audio/UI"};
+struct HudThemeColors {
+    uint32_t panel_bg;
+    uint32_t panel_border;
+    uint32_t header_txt;
+    uint32_t row_bg;
+    uint32_t row_sel;
+    uint32_t row_hov;
+    uint32_t hotbar_bg;
+};
+
+HudThemeColors hud_theme_colors(const std::string& theme) {
+    if (theme == "classic") {
+        return {0xEE2B2B2Bu, 0xFFBBBBBBu, 0xFFFFFFFFu, 0xBB3A3A3Au, 0xEE585858u, 0xEE4C4C4Cu, 0xCC181818u};
+    }
+    if (theme == "minimal") {
+        return {0xB00C1014u, 0x6688AACCu, 0xFFCCEEFFu, 0x66161C22u, 0xAA2A4666u, 0x8820344Bu, 0x660A0E12u};
+    }
+    return {0xEB101620u, 0xFF88CCFFu, 0xFF88DDFFu, 0xAA1B2230u, 0xEE2B4870u, 0xCC243854u, 0xAA101010u};
+}
+
+// 22 Skybox 23 HUDTheme 24 SmoothTerrain
 const int kGfxTabRows[kGfxTabs][kGfxMenuRows] = {
     {0, 4, 9, 3, 14, 11, -1, -1},
     {1, 10, 5, 13, 8, 7, -1, -1},
     {2, 12, 6, 15, 16, 17, 18, -1},
-    {19, 20, 21, -1, -1, -1, -1, -1},
+    {22, 23, 24, 19, 20, 21, -1, -1},
 };
 int gfx_tab_count() {
     int n = 0;
@@ -415,25 +442,30 @@ void cycle_gfx_option(ss::Config& cfg, int row, int dir, bool& combat_toggle) {
         case 19: cfg.show_keystrokes = !cfg.show_keystrokes; break;
         case 20: cfg.show_armor_hud = !cfg.show_armor_hud; break;
         case 21: cfg.show_coords = !cfg.show_coords; break;
+        case 22: { static const char* kSkies[] = {"procedural", "sunset", "aurora", "nebula"}; cycle_str(cfg.skybox, kSkies, 4); break; }
+        case 23: { static const char* kThemes[] = {"dark", "classic", "minimal"}; cycle_str(cfg.hud_theme, kThemes, 3); break; }
+        case 24: cfg.smooth_terrain = !cfg.smooth_terrain; break;
         default: break;
     }
 }
 
 void draw_graphics_menu(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
-                        const ss::Config& cfg, int sel) {
+                        const ss::Config& cfg, int sel, float cur_x = -1.0f, float cur_y = -1.0f) {
+    const HudThemeColors th = hud_theme_colors(cfg.hud_theme);
     const float mw = 400.0f;
     const float mh = 46.0f + kGfxTabBarH + static_cast<float>(kGfxMenuRows) * 24.0f;
     const float mx = std::floor((static_cast<float>(win_w) - mw) * 0.5f);
     const float my = std::floor((static_cast<float>(win_h) - mh) * 0.5f);
-    hud.push_rect(mx - 2.0f, my - 2.0f, mw + 4.0f, mh + 4.0f, 0xFF88CCFFu);
-    hud.push_rect(mx, my, mw, mh, 0xEB101620u);
-    hud.push_text(mx + 14.0f, my + 12.0f, 1.0f, 0xFF88DDFFu, "Graphics & Shaders (O/F9, PgUp/PgDn = tab)");
+    hud.push_rect(mx - 2.0f, my - 2.0f, mw + 4.0f, mh + 4.0f, th.panel_border);
+    hud.push_rect(mx, my, mw, mh, th.panel_bg);
+    hud.push_text(mx + 14.0f, my + 12.0f, 1.0f, th.header_txt, "Graphics & Shaders (O/F9, PgUp/PgDn = tab)");
 
     const float tw = (mw - 20.0f) / static_cast<float>(kGfxTabs);
     for (int t = 0; t < kGfxTabs; ++t) {
         const bool act = (t == g_gfx_tab);
         const float tx = mx + 10.0f + static_cast<float>(t) * tw;
-        hud.push_rect(tx + 1.0f, my + 32.0f, tw - 2.0f, 22.0f, act ? 0xEE3A6AA0u : 0xAA1B2230u);
+        const bool hov_t = (cur_x >= tx && cur_x < tx + tw && cur_y >= my + 32.0f && cur_y < my + 54.0f);
+        hud.push_rect(tx + 1.0f, my + 32.0f, tw - 2.0f, 22.0f, act ? th.row_sel : (hov_t ? th.row_hov : th.row_bg));
         const float lw = static_cast<float>(std::strlen(kGfxTabNames[t])) * 8.0f;
         hud.push_text(tx + (tw - lw) * 0.5f, my + 39.0f, 1.0f, act ? 0xFFFFFFFFu : 0xFFAAAAAAu, kGfxTabNames[t]);
     }
@@ -462,6 +494,9 @@ void draw_graphics_menu(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
             case 19: std::snprintf(val, n, "%s", cfg.show_keystrokes ? "ON" : "OFF"); return "Keystrokes";
             case 20: std::snprintf(val, n, "%s", cfg.show_armor_hud ? "ON" : "OFF"); return "Armor HUD";
             case 21: std::snprintf(val, n, "%s", cfg.show_coords ? "ON" : "OFF"); return "Coords";
+            case 22: std::snprintf(val, n, "%s", cfg.skybox.c_str()); return "Skybox";
+            case 23: std::snprintf(val, n, "%s", cfg.hud_theme.c_str()); return "HUD Theme";
+            case 24: std::snprintf(val, n, "%s", cfg.smooth_terrain ? "ON" : "OFF"); return "Smooth Terr";
             default: val[0] = 0; return "";
         }
     };
@@ -471,7 +506,8 @@ void draw_graphics_menu(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
         const bool is_sel = (i == sel);
         char val[32]{};
         const char* lab = label_value(gfx_row_id(i), val, sizeof(val));
-        hud.push_rect(mx + 10.0f, ry, mw - 20.0f, 20.0f, is_sel ? 0xEE2B4870u : 0xAA1B2230u);
+        const bool is_hov = (cur_x >= mx + 10.0f && cur_x <= mx + mw - 10.0f && cur_y >= ry && cur_y < ry + 20.0f);
+        hud.push_rect(mx + 10.0f, ry, mw - 20.0f, 20.0f, is_sel ? th.row_sel : (is_hov ? th.row_hov : th.row_bg));
         hud.push_text(mx + 18.0f, ry + 6.0f, 1.0f, is_sel ? 0xFFFFFFFFu : 0xFFCCCCCCu, lab);
         const float vw = static_cast<float>(std::strlen(val)) * 8.0f;
         hud.push_text(mx + mw - 18.0f - vw, ry + 6.0f, 1.0f, is_sel ? 0xFF88FF88u : 0xFFEEEEAAu, val);
@@ -552,7 +588,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         return 1;
     }
 
-    ss::TexturedMeshOptions mesh_opts{cfg.biome_blend, cfg.better_snow, cfg.connected_textures};
+    ss::TexturedMeshOptions mesh_opts{cfg.biome_blend, cfg.better_snow, cfg.connected_textures, (cfg.quality != "low" && cfg.quality != "pvp"), cfg.smooth_terrain, (cfg.quality == "low" || cfg.quality == "pvp")};
     ss::ChunkWorld world;
     const uint64_t t_mesh0 = ss::now_ns();
     ss::build_scenic_showcase_world(world);
@@ -944,7 +980,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
                 hud.push_text(13.0f, 11.0f, 1.0f, 0xFF88FFAAu, fb);
             }
             if (gfx_menu_open) {
-                draw_graphics_menu(hud, window.width(), window.height(), cfg, gfx_menu_sel);
+                draw_graphics_menu(hud, window.width(), window.height(), cfg, gfx_menu_sel, window.cursor_x(), window.cursor_y());
                 hud.push_cursor(window.cursor_x(), window.cursor_y());
             } else if (free_roam) {
                 draw_dynamic_crosshair(hud, window.width(), window.height(), 0xCCFFFFFFu, 0.0f);
@@ -1953,7 +1989,9 @@ int main(int argc, char** argv) {
                 world.pop_dirty_textured_snapshots(snap_budget, dirty_tex_snaps, cam_cx, cam_sy, cam_cz);
                 const ss::TexturedMeshOptions mopts{
                     cfg.biome_blend, cfg.better_snow, cfg.connected_textures,
-                    (cfg.quality != "low" && cfg.quality != "pvp")
+                    (cfg.quality != "low" && cfg.quality != "pvp"),
+                    cfg.smooth_terrain,
+                    (cfg.quality == "low" || cfg.quality == "pvp")
                 };
                 for (auto& snap : dirty_tex_snaps) {
                     tmesher.enqueue(std::move(snap), mopts);
@@ -2037,6 +2075,18 @@ int main(int argc, char** argv) {
                          static_cast<float>(session.physics.pos_z)});
                 }
                 audio.set_cave_reverb(std::min(0.85f, std::max(sky_rev + enc_rev, s_acoustics.reverb_wet)));
+                if ((s_acoustics_tick % 6u) == 1u) {
+                    int w_hits = 0;
+                    static constexpr int kWp[5][2] = {{0,0},{4,0},{-4,0},{0,4},{0,-4}};
+                    for (const auto& wp : kWp) {
+                        const int wid = world.get_block_state(ix + wp[0], iy - 1, iz + wp[1]) >> 4;
+                        if (wid == 8 || wid == 9) ++w_hits;
+                    }
+                    const float rain_a = (cfg.weather == "rain" || session.rain_strength > 0.1f) ? std::max(0.65f, session.rain_strength) : 0.0f;
+                    const float wind_a = (sl >= 12u) ? (0.35f + (iy > 78 ? 0.35f : 0.0f)) : 0.05f;
+                    const float cave_d = (sl <= 4u) ? (1.0f - static_cast<float>(sl) / 4.0f) : 0.0f;
+                    audio.set_ambience(rain_a, wind_a, static_cast<float>(w_hits) / 5.0f, cave_d, cfg.mood == "horror");
+                }
                 if (has_prev_step) {
                     const double dstep = std::hypot(session.physics.pos_x - prev_step_x,
                                                     session.physics.pos_z - prev_step_z);
@@ -2052,6 +2102,20 @@ int main(int argc, char** argv) {
                             else if (bid == 5 || bid == 17 || bid == 53 || bid == 126 || bid == 134) audio.play(ss::SoundCue::StepWood);
                             else if (bid == 12 || bid == 13 || bid == 80) audio.play(ss::SoundCue::StepSand);
                             else audio.play(ss::SoundCue::StepStone);
+                            if (use_textured_world && (bid == 2 || bid == 3 || bid == 12 || bid == 13 || bid == 78 || bid == 80 || bid == 88)) {
+                                static float s_foot_side = 1.0f;
+                                s_foot_side = -s_foot_side;
+                                const ss::Vec3 rr = mc_look_right(yaw_deg);
+                                ss::Vec3 ft{0.32f, 0.28f, 0.22f};
+                                if (bid == 78 || bid == 80) ft = {0.58f, 0.65f, 0.78f};
+                                else if (bid == 12) ft = {0.62f, 0.56f, 0.40f};
+                                else if (bid == 2) ft = {0.26f, 0.38f, 0.18f};
+                                particles.spawn_footprint(
+                                    {static_cast<float>(session.physics.pos_x) + rr.x * 0.14f * s_foot_side,
+                                     static_cast<float>(session.physics.pos_y),
+                                     static_cast<float>(session.physics.pos_z) + rr.z * 0.14f * s_foot_side},
+                                    yaw_deg, ft);
+                            }
                         }
                     }
                 }
@@ -2175,7 +2239,12 @@ int main(int argc, char** argv) {
                 std::vector<ss::GameSession::PendingServerSound> srv_sounds;
                 session.drain_server_sounds(srv_sounds);
                 for (const auto& sc : srv_sounds) {
-                    audio.play(sc.cue, sc.volume, sc.pitch);
+                    float vol = sc.volume;
+                    if (sc.has_pos) {
+                        const float cut = ss::acoustic_direct_cutoff(world, palette, eye, {sc.x, sc.y, sc.z});
+                        vol *= std::clamp(cut, 0.18f, 1.0f);
+                    }
+                    audio.play(sc.cue, vol, sc.pitch);
                 }
             }
 
@@ -2342,6 +2411,16 @@ int main(int argc, char** argv) {
             fp.pbr_maps = cfg.pbr_maps;
             tworld.set_target_fbo(window.target_fbo());
             fp.season_tint = season_tint_for(cfg.season);
+            if (online_mode && cfg.mood == "natural" && cfg.season == "default") {
+                const uint8_t bio = world.get_biome(static_cast<int>(std::floor(eye.x)), static_cast<int>(std::floor(eye.z)));
+                if (bio == 11 || bio == 12 || bio == 13 || bio == 26 || bio == 30 || bio == 31) {
+                    fp.snow_amount = std::max(fp.snow_amount, 0.40f);
+                } else if (bio == 2 || bio == 17 || bio == 37) {
+                    fp.season_tint = {1.06f, 1.01f, 0.92f};
+                } else if (bio == 6 || bio == 134) {
+                    fp.season_tint = {0.90f, 0.96f, 0.88f};
+                }
+            }
             fp.pbr_strength = cfg.pbr_strength;
             fp.wind_x = (active_weather == "rain") ? 1.85f : 1.0f;
             fp.wind_z = (active_weather == "rain") ? 0.85f : 0.45f;
@@ -2474,7 +2553,7 @@ int main(int argc, char** argv) {
                     else if (cfg.debug_hand_pose == "block")    { hst.item_id = 2;   hst.damage = 0; hst.use_kind = ss::ItemUseKind::NONE; }
                     else if (cfg.debug_hand_pose == "empty")    { hst.item_id = -1;  hst.use_kind = ss::ItemUseKind::NONE; }
                 }
-                const ss::IconUV held_uv = item_atlas.lookup(hst.item_id, hst.damage);
+                const ss::IconUV held_uv = item_atlas.lookup_named(hst.item_id, hst.damage, online_mode && cfg.debug_hand_pose.empty() ? session.inv.held_item().display_name : std::string_view{});
                 entity_renderer.render_first_person_hand(
                     window.width(), window.height(), hst, online_slot, &elp,
                     hud.atlas_tex(), &held_uv, tworld.albedo_arr(), &palette);
@@ -2718,6 +2797,27 @@ int main(int argc, char** argv) {
                         ++nametags_drawn;
                     }
                 }
+                // UI-05: world-space sign labels (S33 UpdateSign) within 24m
+                for (const auto& [skey, sg] : session.world_signs) {
+                    (void)skey;
+                    const float sxw = static_cast<float>(sg.x) + 0.5f;
+                    const float syw = static_cast<float>(sg.y) + 1.05f;
+                    const float szw = static_cast<float>(sg.z) + 0.5f;
+                    const float ddx = sxw - eye.x, ddy = syw - eye.y, ddz = szw - eye.z;
+                    if (ddx * ddx + ddy * ddy + ddz * ddz > 576.0f) continue;
+                    const float cw = vp.m[3] * sxw + vp.m[7] * syw + vp.m[11] * szw + vp.m[15];
+                    if (cw <= 0.1f) continue;
+                    const float cx = (vp.m[0] * sxw + vp.m[4] * syw + vp.m[8] * szw + vp.m[12]) / cw;
+                    const float cy = (vp.m[1] * sxw + vp.m[5] * syw + vp.m[9] * szw + vp.m[13]) / cw;
+                    if (std::abs(cx) < 0.95f && std::abs(cy) < 0.95f) {
+                        const float tw = static_cast<float>(sg.text.size()) * 8.0f + 10.0f;
+                        const float px = std::floor((cx * 0.5f + 0.5f) * static_cast<float>(window.width()) - tw * 0.5f);
+                        const float py = std::floor((0.5f - cy * 0.5f) * static_cast<float>(window.height()) - 12.0f);
+                        hud.push_rect(px - 1.0f, py - 1.0f, tw + 2.0f, 15.0f, 0xCC4A6E8Cu);
+                        hud.push_rect(px, py, tw, 13.0f, 0xDD1A242Eu);
+                        hud.push_text(px + 5.0f, py + 3.0f, 1.0f, 0xFFEEFFFFu, sg.text);
+                    }
+                }
             }
 
             const bool need_status_text = (online_mode && !cfg.show_pvp_hud);
@@ -2801,7 +2901,8 @@ int main(int argc, char** argv) {
                 }
                 cached_info_w = static_cast<float>(std::strlen(cached_info_line)) * 8.0f + 12.0f;
             }
-            hud.push_rect(8.0f, 8.0f, cached_info_w, 16.0f, 0x88000000u);
+            const HudThemeColors hud_th = hud_theme_colors(cfg.hud_theme);
+            hud.push_rect(8.0f, 8.0f, cached_info_w, 16.0f, hud_th.panel_bg & 0xAAFFFFFFu);
             hud.push_text(14.0f, 12.0f, 1.0f, 0xFFFFFFFFu, cached_info_line);
 
             if (online_mode) {
@@ -2932,21 +3033,30 @@ int main(int argc, char** argv) {
                 // Transparent chat bounded strictly left of 1st hotbar slot
                 const float chat_max_w = std::max(120.0f, hb_x - 16.0f);
                 const size_t chat_max_cols = std::max<size_t>(12u, static_cast<size_t>(chat_max_w / 8.0f));
+                static uint64_t s_chat_change_ns = 0;
                 if (session.chat_version() != cached_chat_ver || chat_max_cols != cached_chat_cols) {
+                    if (session.chat_version() != cached_chat_ver) s_chat_change_ns = t_frame_start;
                     cached_chat_ver = session.chat_version();
                     cached_chat_cols = chat_max_cols;
                     wrap_chat_lines(session.chat_log(), chat_max_cols, 10u, wrapped_chat);
                 }
+                const double chat_age_s = (s_chat_change_ns > 0 && t_frame_start >= s_chat_change_ns)
+                    ? static_cast<double>(t_frame_start - s_chat_change_ns) * 1e-9 : 0.0;
+                const float chat_ease = std::clamp(static_cast<float>(chat_age_s / 0.18), 0.0f, 1.0f);
+                const float chat_slide_x = (1.0f - (1.0f - (1.0f - chat_ease) * (1.0f - chat_ease))) * -14.0f;
+                const float chat_fade = session.is_chat_open() ? 1.0f
+                    : std::clamp(1.0f - (static_cast<float>(chat_age_s) - 9.0f) / 3.0f, 0.25f, 1.0f);
+                const uint32_t chat_a = static_cast<uint32_t>(std::clamp(chat_fade * 255.0f, 0.0f, 255.0f));
                 const float chat_bottom = static_cast<float>(window.height()) - 38.0f;
                 const float row_h = 11.0f;
                 for (size_t row = 0; row < wrapped_chat.size(); ++row) {
                     const float ry = chat_bottom - static_cast<float>(wrapped_chat.size() - row) * row_h;
+                    const float rx = (row + 1u == wrapped_chat.size() ? chat_slide_x : 0.0f);
                     const bool has_head = (!wrapped_chat[row].empty() && wrapped_chat[row][0] == '<' &&
                                            wrapped_chat[row].find('>') != std::string::npos);
-                    const float tx_off = has_head ? 11.0f : 0.0f;
-                    if (has_head) draw_chat_head(hud, 8.0f, ry, wrapped_chat[row]);
-                    hud.push_text(9.0f + tx_off, ry + 1.0f, 1.0f, 0xCC000000u, wrapped_chat[row]);
-                    hud.push_text(8.0f + tx_off, ry, 1.0f, 0xFFEEEEEEu, wrapped_chat[row]);
+                    const float tx_off = (has_head ? 11.0f : 0.0f) + rx;
+                    if (has_head) draw_chat_head(hud, 8.0f + rx, ry, wrapped_chat[row]);
+                    hud.push_text(8.0f + tx_off, ry, 1.0f, (chat_a << 24u) | 0x00EEEEEEu, wrapped_chat[row]);
                 }
                 if (session.is_chat_open()) {
                     const float iy = static_cast<float>(window.height()) - 24.0f;
@@ -2967,8 +3077,24 @@ int main(int argc, char** argv) {
                     const float bar_w = 148.0f;
                     const float hp_frac = std::clamp(session.health / 20.0f, 0.0f, 1.0f);
                     const float fd_frac = std::clamp(static_cast<float>(session.food) / 20.0f, 0.0f, 1.0f);
-                    hud.push_rect(hb_x, bar_y, bar_w, 10.0f, 0xAA101010u);
+                    hud.push_rect(hb_x, bar_y, bar_w, 10.0f, hud_th.hotbar_bg);
                     hud.push_rect(hb_x + 1.0f, bar_y + 1.0f, (bar_w - 2.0f) * hp_frac, 8.0f, 0xFF3333E5u);
+                    if (session.health > 20.0f) {
+                        const float abs_frac = std::clamp((session.health - 20.0f) / 16.0f, 0.0f, 1.0f);
+                        hud.push_rect(hb_x + 1.0f, bar_y + 1.0f, (bar_w - 2.0f) * abs_frac, 3.0f, 0xFF33D6FFu);
+                    }
+                    // OF-27: sleek XP progress bar + level label between health & food
+                    if (session.xp_level > 0 || session.xp_progress > 0.001f) {
+                        const float xp_y = hb_y - 7.0f;
+                        hud.push_rect(hb_x + 4.0f, xp_y, hb_w - 8.0f, 3.0f, 0xAA101010u);
+                        hud.push_rect(hb_x + 4.0f, xp_y, (hb_w - 8.0f) * session.xp_progress, 3.0f, 0xFF44FF66u);
+                        if (session.xp_level > 0) {
+                            char xpb[16];
+                            std::snprintf(xpb, sizeof(xpb), "%d", session.xp_level);
+                            const float xw = static_cast<float>(std::strlen(xpb)) * 8.0f;
+                            hud.push_text(std::floor(hb_x + (hb_w - xw) * 0.5f), xp_y - 10.0f, 1.0f, 0xFF66FF66u, xpb);
+                        }
+                    }
                     if (cfg.show_armor_hud) {
                         const int armor_pts = total_armor_points(session.inv);
                         if (armor_pts > 0) {
@@ -2981,7 +3107,7 @@ int main(int argc, char** argv) {
                     hud.push_rect(fx, bar_y, bar_w, 10.0f, 0xAA101010u);
                     hud.push_rect(fx + 1.0f + (bar_w - 2.0f) * (1.0f - fd_frac), bar_y + 1.0f, (bar_w - 2.0f) * fd_frac, 8.0f, 0xFF3894E0u);
                 }
-                hud.push_rect(hb_x, hb_y - 4.0f, hb_w, kHbSlot + 8.0f, 0xAA101010u);
+                hud.push_rect(hb_x, hb_y - 4.0f, hb_w, kHbSlot + 8.0f, hud_th.hotbar_bg);
                 for (int i = 0; i < 9; ++i) {
                     const float sx = hb_x + 4.0f + static_cast<float>(i) * (kHbSlot + kHbGap);
                     const bool sel = (i == static_cast<int>(session.inv.selected_hotbar));
@@ -3002,12 +3128,26 @@ int main(int argc, char** argv) {
                     float px = 0.0f, py = 0.0f, pw = 0.0f, ph = 0.0f;
                     build_inventory_layout(session.inv, window.width(), window.height(),
                                            ui_slots, px, py, pw, ph);
-                    hud.push_rect(px - 2.0f, py - 2.0f, pw + 4.0f, ph + 4.0f, 0xFFAAAAAAu);
-                    hud.push_rect(px, py, pw, ph, 0xEE222222u);
                     const std::string title = (session.inv.container_window_id != 0)
                         ? session.inv.container_title
                         : std::string("Inventory");
-                    hud.push_text(px + 12.0f, py + 12.0f, 1.0f, 0xFF88EEFFu, title);
+                    // PBR-09: contextual container GUI border & header tint matching block material
+                    uint32_t c_border = hud_th.panel_border;
+                    uint32_t c_title = hud_th.header_txt;
+                    if (title.find("Ender") != std::string::npos || title.find("ender") != std::string::npos) {
+                        c_border = 0xFFD870AAu; c_title = 0xFFFF99DDu;
+                    } else if (title.find("Furnace") != std::string::npos || title.find("Anvil") != std::string::npos) {
+                        c_border = 0xFF99AABBu; c_title = 0xFFCCDDEEu;
+                    } else if (title.find("Enchant") != std::string::npos || title.find("Brew") != std::string::npos) {
+                        c_border = 0xFFFFCC55u; c_title = 0xFFFFEE88u;
+                    } else if (title.find("Chest") != std::string::npos) {
+                        c_border = 0xFF5599CCu; c_title = 0xFF88CCFFu;
+                    } else if (title.find("Selector") != std::string::npos || title.find("Shop") != std::string::npos) {
+                        c_border = 0xFF77DD66u; c_title = 0xFF99FF88u;
+                    }
+                    hud.push_rect(px - 2.0f, py - 2.0f, pw + 4.0f, ph + 4.0f, c_border);
+                    hud.push_rect(px, py, pw, ph, hud_th.panel_bg);
+                    hud.push_text(px + 12.0f, py + 12.0f, 1.0f, c_title, title);
 
                     const float mx = window.cursor_x();
                     const float my = window.cursor_y();
@@ -3083,7 +3223,7 @@ int main(int argc, char** argv) {
                 hud.push_text(13.0f, 11.0f, 1.0f, 0xFF88FFAAu, fb);
             }
             if (gfx_menu_open) {
-                draw_graphics_menu(hud, window.width(), window.height(), cfg, gfx_menu_sel);
+                draw_graphics_menu(hud, window.width(), window.height(), cfg, gfx_menu_sel, window.cursor_x(), window.cursor_y());
             }
             if (!offline_bench && !window.is_pointer_locked()) {
                 hud.push_cursor(window.cursor_x(), window.cursor_y());

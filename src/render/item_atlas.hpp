@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -31,8 +32,18 @@ public:
     void init_fallbacks();
     void load(const std::string& pack_dir, const std::string& jar_path);
     IconUV lookup(int16_t id, int16_t damage) const;
+    // OF-26: Custom Item Textures (CIT) named-item lookup with case-insensitive match, falling back to lookup().
+    void add_cit_rule(int16_t item_id, std::string_view name_pattern, uint32_t slot);
+    uint32_t register_custom_slot(const uint8_t* rgba, uint32_t w, uint32_t h);
+    IconUV lookup_named(int16_t id, int16_t damage, std::string_view display_name) const;
+    size_t cit_rule_count() const { return cit_rules_.size(); }
 
 private:
+    struct CitRule {
+        int16_t item_id = -1;
+        std::string name_pattern;  // lowercased substring
+        uint32_t slot = 0;
+    };
     static uint32_t make_key(int16_t id, int16_t damage) {
         return (static_cast<uint32_t>(static_cast<uint16_t>(id)) << 16) |
                static_cast<uint32_t>(static_cast<uint16_t>(damage));
@@ -44,6 +55,7 @@ private:
 
     uint32_t next_slot_ = 0;
     std::unordered_map<uint32_t, uint32_t> slot_map_;
+    std::vector<CitRule> cit_rules_;
     uint16_t fast_slot_[512]{};
 };
 

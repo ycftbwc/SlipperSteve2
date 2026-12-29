@@ -77,6 +77,8 @@ public:
     void play(SoundCue cue, float volume = 1.0f, float pitch = 1.0f);
     void set_cave_reverb(float amount);  // 0.0 (open sky) .. 1.0 (deep cave echo)
     void set_underwater(bool uw);
+    // AUD-02 / AUD-05: layered ambience beds + horror ducking/stingers (no-op when disabled / --no-audio).
+    void set_ambience(float rain, float wind, float water_near, float cave_depth, bool horror_mode);
     bool is_ready() const { return ready_.load(std::memory_order_acquire); }
 
 private:
@@ -89,6 +91,11 @@ private:
     std::atomic<bool> stop_{false};
     std::atomic<float> cave_reverb_{0.0f};
     std::atomic<bool> underwater_{false};
+    std::atomic<float> amb_rain_{0.0f};
+    std::atomic<float> amb_wind_{0.0f};
+    std::atomic<float> amb_water_{0.0f};
+    std::atomic<float> amb_cave_{0.0f};
+    std::atomic<bool> amb_horror_{false};
     std::atomic<uint32_t> write_idx_{0};
     std::atomic<uint32_t> read_idx_{0};
     std::atomic<uint32_t> ring_[kRingSize]{};

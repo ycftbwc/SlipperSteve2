@@ -196,6 +196,8 @@ struct Config {
     bool bloom_explicit = false;
     bool first_person_body = false;
     bool bendy_limbs = false;
+    bool smooth_terrain = false;
+    std::string hud_theme = "dark";  // dark|classic|minimal
     std::string debug_hand_pose;
 
     float effective_render_scale(uint32_t win_w, uint32_t win_h) const {
@@ -408,6 +410,8 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
         {"--no-first-person-body", &Config::first_person_body, false},
         {"--bendy-limbs", &Config::bendy_limbs, true},
         {"--no-bendy-limbs", &Config::bendy_limbs, false},
+        {"--smooth-terrain", &Config::smooth_terrain, true},
+        {"--no-smooth-terrain", &Config::smooth_terrain, false},
     };
 
     bool port_overridden = false;
@@ -743,6 +747,10 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;
             cfg.skybox = v;
+        } else if (key == "--hud-theme") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.hud_theme = v;
         } else if (key == "--mood") {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;

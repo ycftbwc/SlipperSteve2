@@ -66,6 +66,8 @@ struct TexturedMeshOptions {
     bool better_snow = true;
     bool ctm = true;
     bool emit_extra_flora = true;
+    bool smooth_terrain = false;
+    bool simple_block_entities = false;
 };
 
 struct TexturedSectionMesh {

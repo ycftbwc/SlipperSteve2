@@ -4,6 +4,8 @@
 #include "world/zip_png.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <cstring>
 
 namespace ss {
@@ -570,6 +572,56 @@ void ItemTextureAtlas::load(const std::string& pack_dir, const std::string& jar_
                  std::string("assets/minecraft/textures/items/dye_powder_") + nm + ".png");
     }
 
+    // OF-26: Scan OptiFine/MCPatcher CIT .properties rules inside loaded resource packs
+    cit_rules_.clear();
+    auto trim_sv = [](std::string_view sv) -> std::string_view {
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1);
+        return sv;
+    };
+    std::vector<uint8_t> prop_bytes;
+    for (const ZipArchive& za : archives) {
+        za.for_each_entry([&](const std::string& entry) {
+            if (next_slot_ >= kMaxSlots || cit_rules_.size() >= 64u) return;
+            const bool is_cit = (entry.rfind("assets/minecraft/mcpatcher/cit/", 0) == 0 ||
+                                 entry.rfind("assets/minecraft/optifine/cit/", 0) == 0);
+            if (!is_cit || entry.size() < 12 || entry.compare(entry.size() - 11, 11, ".properties") != 0) return;
+            if (!za.read_file(entry, prop_bytes) || prop_bytes.empty()) return;
+            std::string_view text(reinterpret_cast<const char*>(prop_bytes.data()), prop_bytes.size());
+            int16_t item_id = -1;
+            std::string name_pat, tex_ref;
+            while (!text.empty()) {
+                const size_t nl = text.find('\n');
+                std::string_view line = trim_sv(nl == std::string_view::npos ? text : text.substr(0, nl));
+                text = (nl == std::string_view::npos) ? std::string_view{} : text.substr(nl + 1);
+                if (line.empty() || line[0] == '#') continue;
+                const size_t eq = line.find('=');
+                if (eq == std::string_view::npos) continue;
+                const std::string_view k = trim_sv(line.substr(0, eq));
+                const std::string_view v = trim_sv(line.substr(eq + 1));
+                if (k == "items" || k == "matchItems") {
+                    item_id = static_cast<int16_t>(std::atoi(std::string(v).c_str()));
+                } else if (k == "nbt.display.Name") {
+                    name_pat.assign(v.begin(), v.end());
+                    if (name_pat.rfind("ipattern:", 0) == 0) name_pat.erase(0, 9);
+                    else if (name_pat.rfind("pattern:", 0) == 0) name_pat.erase(0, 8);
+                    name_pat.erase(std::remove(name_pat.begin(), name_pat.end(), '*'), name_pat.end());
+                } else if (k == "texture") {
+                    tex_ref.assign(v.begin(), v.end());
+                }
+            }
+            if (item_id <= 0 || name_pat.empty() || tex_ref.empty()) return;
+            if (tex_ref.size() < 4 || tex_ref.compare(tex_ref.size() - 4, 4, ".png") != 0) tex_ref += ".png";
+            const size_t slash = entry.find_last_of('/');
+            const std::string full_tex = (slash != std::string::npos ? entry.substr(0, slash + 1) : std::string{}) + tex_ref;
+            if (!za.has(full_tex) || !za.read_file(full_tex, png_bytes)) return;
+            uint32_t w = 0, h = 0;
+            if (!decode_png_rgba(png_bytes.data(), png_bytes.size(), w, h, rgba)) return;
+            const uint32_t slot = register_custom_slot(rgba.data(), w, h);
+            if (slot < kMaxSlots) add_cit_rule(item_id, name_pat, slot);
+        });
+    }
+
     if (loaded_pack_icons > 0u) {
         const uint32_t map_cnt = static_cast<uint32_t>(slot_map_.size());
         std::vector<uint8_t> out(sizeof(AtlasCacheHeader) + kPixBytes + static_cast<size_t>(map_cnt) * sizeof(AtlasMapEntry));
@@ -633,6 +685,43 @@ IconUV ItemTextureAtlas::lookup(int16_t id, int16_t damage) const {
     const uint32_t fb = fallback_slot_for(id);
     const bool tint = (fb == kFbGeneric || fb == kFbBlock);
     return slot_uv(fb, tint);
+}
+
+uint32_t ItemTextureAtlas::register_custom_slot(const uint8_t* rgba, uint32_t w, uint32_t h) {
+    if (!rgba || next_slot_ >= kMaxSlots) return kMaxSlots;
+    const uint32_t slot = next_slot_++;
+    blit_rgba_tile(slot, rgba, w, h);
+    return slot;
+}
+
+void ItemTextureAtlas::add_cit_rule(int16_t item_id, std::string_view name_pattern, uint32_t slot) {
+    if (name_pattern.empty() || slot >= kMaxSlots) return;
+    std::string low;
+    low.reserve(name_pattern.size());
+    for (unsigned char c : name_pattern) low.push_back(static_cast<char>(std::tolower(c)));
+    cit_rules_.push_back({item_id, std::move(low), slot});
+}
+
+IconUV ItemTextureAtlas::lookup_named(int16_t id, int16_t damage, std::string_view display_name) const {
+    if (!cit_rules_.empty() && !display_name.empty()) {
+        std::string low;
+        low.reserve(display_name.size());
+        for (size_t i = 0; i < display_name.size(); ++i) {
+            const unsigned char c = static_cast<unsigned char>(display_name[i]);
+            if (c == 0xC2u && i + 1 < display_name.size() && static_cast<unsigned char>(display_name[i + 1]) == 0xA7u) {
+                i += 2;  // skip UTF-8 section sign + formatting code
+                continue;
+            }
+            if (c == 0xA7u) { ++i; continue; }
+            low.push_back(static_cast<char>(std::tolower(c)));
+        }
+        for (const CitRule& r : cit_rules_) {
+            if (r.item_id == id && low.find(r.name_pattern) != std::string::npos) {
+                return slot_uv(r.slot, false);
+            }
+        }
+    }
+    return lookup(id, damage);
 }
 
 }  // namespace ss

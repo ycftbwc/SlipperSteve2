@@ -726,6 +726,9 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             entities.clear();
             combat.clear();
             hud_state.on_respawn();
+            world_signs.clear();
+            xp_progress = 0.0f;
+            xp_level = 0;
             pending_hurt_cue = false;
             pending_block_cue = false;
             pending_hit_cue = false;
@@ -770,6 +773,9 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             entities.clear();
             combat.clear();
             hud_state.on_respawn();
+            world_signs.clear();
+            xp_progress = 0.0f;
+            xp_level = 0;
             pending_hurt_cue = false;
             pending_block_cue = false;
             pending_hit_cue = false;
@@ -929,7 +935,10 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
                         const double max_d = 16.0 * std::max(1.0, static_cast<double>(vol));
                         if (d <= max_d) {
                             const float att = static_cast<float>(std::clamp(1.0 - d / max_d, 0.15, 1.0));
-                            pending_server_sounds_.push_back({cue, std::clamp(vol, 0.2f, 1.2f) * att, pitch_f});
+                            pending_server_sounds_.push_back({
+                                cue, std::clamp(vol, 0.2f, 1.2f) * att, pitch_f, true,
+                                static_cast<float>(sx) / 8.0f, static_cast<float>(sy) / 8.0f, static_cast<float>(sz) / 8.0f
+                            });
                         }
                     }
                 }
@@ -1028,6 +1037,39 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
                 health = hp;
                 food = fd;
                 physics.food = fd;
+            }
+            break;
+        }
+        case p47::kS_SetExperience: {
+            float bar = 0.0f;
+            int32_t lvl = 0, total = 0;
+            if (r.read_f32(bar) && r.read_varint(lvl) && r.read_varint(total)) {
+                xp_progress = std::clamp(bar, 0.0f, 1.0f);
+                xp_level = std::max(0, lvl);
+            }
+            break;
+        }
+        case p47::kS_UpdateSign: {
+            int32_t sx = 0, sy = 0, sz = 0;
+            if (!r.read_position(sx, sy, sz)) break;
+            std::string joined;
+            for (int i = 0; i < 4; ++i) {
+                std::string raw;
+                if (!r.read_string(raw)) break;
+                const std::string line = parse_chat_component(raw);
+                if (!line.empty()) {
+                    if (!joined.empty()) joined += " | ";
+                    joined += line;
+                }
+            }
+            const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(sx) & 0x3FFFFFFu) << 38) |
+                                 (static_cast<uint64_t>(static_cast<uint32_t>(sy) & 0xFFFu) << 26) |
+                                 static_cast<uint64_t>(static_cast<uint32_t>(sz) & 0x3FFFFFFu);
+            if (joined.empty()) {
+                world_signs.erase(key);
+            } else if (world_signs.size() < 64u || world_signs.find(key) != world_signs.end()) {
+                if (joined.size() > 48u) joined.resize(48u);
+                world_signs[key] = {sx, sy, sz, std::move(joined)};
             }
             break;
         }

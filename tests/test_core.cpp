@@ -2359,6 +2359,136 @@ void test_phase5c_math_config_acoustics() {
     std::printf("[PASS] test_phase5c_math_config_acoustics\n");
 }
 
+void test_phase5c_complete() {
+    // 1. Config flags: --skybox, --hud-theme, --smooth-terrain, --no-bloom
+    {
+        auto run = [](std::initializer_list<const char*> args, ss::Config& out) {
+            std::vector<char*> argv;
+            for (const char* a : args) argv.push_back(const_cast<char*>(a));
+            return ss::parse_cli(static_cast<int>(argv.size()), argv.data(), out);
+        };
+        ss::Config c;
+        SS_CHECK(run({"slippersteve", "--skybox", "nebula", "--hud-theme", "minimal", "--smooth-terrain", "--no-bloom"}, c) == ss::CliParseStatus::Ok);
+        SS_CHECK(c.skybox == "nebula" && c.effective_skybox_mode() == 3);
+        SS_CHECK(c.hud_theme == "minimal");
+        SS_CHECK(c.smooth_terrain);
+        SS_CHECK(c.bloom_explicit && !c.effective_bloom());
+    }
+
+    // 2. EntityManager S0E (type=2 dropped item) + S1C slot-10 ItemStack + using_item (0x10) + on_fire (0x01)
+    {
+        ss::EntityManager em;
+        ss::ByteWriter s0e;
+        s0e.write_varint(777);
+        s0e.write_i8(2);   // ITEM
+        s0e.write_i32(320); // x = 10.0
+        s0e.write_i32(2048); // y = 64.0
+        s0e.write_i32(-160); // z = -5.0
+        s0e.write_i8(0);
+        s0e.write_i8(0);
+        s0e.write_i32(1);
+        SS_CHECK(em.handle_packet(ss::p47::kS_SpawnObject, s0e.buf.data(), s0e.buf.size()));
+        const ss::Entity* it = em.find(777);
+        SS_CHECK(it != nullptr && it->kind == ss::Entity::Kind::ITEM);
+
+        ss::ByteWriter s1c;
+        s1c.write_varint(777);
+        s1c.write_u8(static_cast<uint8_t>((0u << 5) | 0u));  // type=0 byte, idx=0 flags
+        s1c.write_u8(0x11u);                                 // on_fire (0x01) | using_item (0x10)
+        s1c.write_u8(static_cast<uint8_t>((5u << 5) | 10u)); // type=5 slot, idx=10 item
+        ss::ItemStack ds{};
+        ds.id = 276;  // diamond sword
+        ds.count = 1;
+        ds.damage = 0;
+        ds.write_wire(s1c);
+        s1c.write_u8(0x7Fu);  // end metadata
+        SS_CHECK(em.handle_packet(ss::p47::kS_EntityMetadata, s1c.buf.data(), s1c.buf.size()));
+        it = em.find(777);
+        SS_CHECK(it != nullptr && it->on_fire && it->using_item && it->dropped_item_id == 276);
+    }
+
+    // 3. OF-26 CIT add_cit_rule + lookup_named (case-insensitive + formatting-code strip + fallback)
+    {
+        ss::ItemTextureAtlas atlas;
+        atlas.init_fallbacks();
+        std::vector<uint8_t> tile(32u * 32u * 4u, 255u);
+        const uint32_t slot = atlas.register_custom_slot(tile.data(), 32u, 32u);
+        SS_CHECK(slot < ss::ItemTextureAtlas::kMaxSlots);
+        atlas.add_cit_rule(276, "Hyperion", slot);
+        const ss::IconUV def_uv = atlas.lookup(276, 0);
+        const ss::IconUV cit_uv = atlas.lookup_named(276, 0, "\xC2\xA7" "6Heroic hyperion");
+        const ss::IconUV miss_uv = atlas.lookup_named(276, 0, "Plain Sword");
+        SS_CHECK(std::fabs(cit_uv.u0 - def_uv.u0) > 1e-4f || std::fabs(cit_uv.v0 - def_uv.v0) > 1e-4f);
+        SS_CHECK(std::fabs(miss_uv.u0 - def_uv.u0) < 1e-6f && std::fabs(miss_uv.v0 - def_uv.v0) < 1e-6f);
+    }
+
+    // 4. AUD-07 probe_acoustics & acoustic_direct_cutoff inside a stone-walled 5x5x5 chamber
+    {
+        ss::BlockPalette pal;
+        pal.init_defaults(true);
+        ss::ChunkWorld world;
+        ss::ByteWriter bulk;
+        bulk.write_bool(true);
+        bulk.write_varint(1);
+        bulk.write_i32(0);
+        bulk.write_i32(0);
+        bulk.write_u16(1u << 4);
+        std::vector<uint8_t> sec_blocks(8192, 0);
+        auto set_le = [&](int x, int y, int z, uint16_t st) {
+            const size_t off = static_cast<size_t>((y * 16 + z) * 16 + x) * 2u;
+            sec_blocks[off] = static_cast<uint8_t>(st & 0xFFu);
+            sec_blocks[off + 1] = static_cast<uint8_t>((st >> 8) & 0xFFu);
+        };
+        for (int x = 3; x <= 7; ++x)
+            for (int y = 3; y <= 7; ++y)
+                for (int z = 3; z <= 7; ++z)
+                    if (x == 3 || x == 7 || y == 3 || y == 7 || z == 3 || z == 7)
+                        set_le(x, y, z, 1u << 4);  // stone walls
+        bulk.write_bytes(sec_blocks.data(), sec_blocks.size());
+        bulk.buf.resize(bulk.buf.size() + 2048 + 2048, 0x00u);
+        bulk.buf.resize(bulk.buf.size() + 256, 1u);
+        SS_CHECK(world.apply_map_chunk_bulk(bulk.buf.data(), bulk.buf.size()));
+        const ss::AcousticsProbe pr = ss::probe_acoustics(world, pal, {5.5f, 69.5f, 5.5f});
+        SS_CHECK(pr.reverb_wet > 0.25f && pr.open_fraction < 0.1f);
+        const float cut = ss::acoustic_direct_cutoff(world, pal, {5.5f, 69.5f, 5.5f}, {10.5f, 69.5f, 5.5f});
+        SS_CHECK(cut < 0.70f);
+    }
+
+    // 5. MOD-06 smooth_terrain emits bevel quads on 1-block grass step & MOD-04 simple_block_entities simplifies chest
+    {
+        ss::BlockPalette pal;
+        pal.init_defaults(true);
+        pal.enable_full_visuals();
+        for (int f = 0; f < 6; ++f) {
+            pal.face_layer[2u << 4][f] = 1u;
+            pal.face_layer[54u << 4][f] = 2u;
+            pal.face_layer[42u << 4][f] = 3u;
+        }
+        ss::ChunkWorld::PaddedTexturedSection sec{};
+        std::memset(sec.sky_light, 15, sizeof(sec.sky_light));
+        std::memset(sec.biomes, 1, sizeof(sec.biomes));
+        sec.blocks[ss::ChunkWorld::PaddedTexturedSection::index(5 + 1, 4 + 1, 5 + 1)] = (2u << 4); // grass step
+        sec.blocks[ss::ChunkWorld::PaddedTexturedSection::index(6 + 1, 3 + 1, 5 + 1)] = (2u << 4); // lower neighbor
+        sec.blocks[ss::ChunkWorld::PaddedTexturedSection::index(8 + 1, 4 + 1, 8 + 1)] = (54u << 4); // chest
+
+        auto count_q = [](const ss::TexturedMeshData& m) -> size_t {
+            size_t t = m.cutout.size() + m.cutout_culled.size() + m.flora.size() + m.translucent.size();
+            for (int f = 0; f < 7; ++f) t += m.op_face[f].size();
+            return t;
+        };
+        ss::TexturedMeshData m_flat, m_smooth, m_simp;
+        ss::TexturedMeshOptions o_flat{1, true, true, true, false, false};
+        ss::TexturedMeshOptions o_smooth{1, true, true, true, true, false};
+        ss::TexturedMeshOptions o_simp{1, true, true, false, false, true};
+        ss::build_textured_section_mesh_padded(sec, 0, 4, 0, pal, m_flat, o_flat);
+        ss::build_textured_section_mesh_padded(sec, 0, 4, 0, pal, m_smooth, o_smooth);
+        ss::build_textured_section_mesh_padded(sec, 0, 4, 0, pal, m_simp, o_simp);
+        SS_CHECK(m_smooth.op_face[6].size() > m_flat.op_face[6].size());
+        SS_CHECK(count_q(m_simp) < count_q(m_flat));
+    }
+    std::printf("[PASS] test_phase5c_complete\n");
+}
+
 }  // namespace
 
 int main() {
@@ -2378,6 +2508,7 @@ int main() {
     test_phase32_streaming_clear_anims_and_vanilla_sounds();
     test_phase4_blocks_lighting_sounds_and_atlas();
     test_phase5c_math_config_acoustics();
+    test_phase5c_complete();
     std::printf("All SlipperSteve2 tests passed.\n");
     return 0;
 }

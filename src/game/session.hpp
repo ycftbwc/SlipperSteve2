@@ -14,6 +14,7 @@
 #include <deque>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace ss {
@@ -101,6 +102,16 @@ public:
         SoundCue cue = SoundCue::Hit;
         float volume = 1.0f;
         float pitch = 1.0f;
+        bool has_pos = false;
+        float x = 0.0f;
+        float y = 0.0f;
+        float z = 0.0f;
+    };
+    struct WorldSign {
+        int32_t x = 0;
+        int32_t y = 0;
+        int32_t z = 0;
+        std::string text;
     };
     void drain_server_sounds(std::vector<PendingServerSound>& out) {
         out.swap(pending_server_sounds_);
@@ -124,6 +135,9 @@ public:
     int8_t dimension = 0;
     float health = 20.0f;
     int32_t food = 20;
+    float xp_progress = 0.0f;
+    int32_t xp_level = 0;
+    std::unordered_map<uint64_t, WorldSign> world_signs;
     int64_t world_age = 0;
     int64_t world_time = 1800;
     bool has_world_time = false;

@@ -46,6 +46,14 @@ public:
         return entries_.find(name) != entries_.end();
     }
 
+    template <typename Fn>
+    void for_each_entry(Fn&& fn) const {
+        for (const auto& [name, entry] : entries_) {
+            (void)entry;
+            fn(name);
+        }
+    }
+
     bool read_file(const std::string& name, std::vector<uint8_t>& out) const {
         auto it = entries_.find(name);
         if (it == entries_.end()) return false;

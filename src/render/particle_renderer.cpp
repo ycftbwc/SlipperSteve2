@@ -303,6 +303,22 @@ void ParticleRenderer::spawn_block_break_debris(const Vec3& pos, const Vec3& col
     }
 }
 
+void ParticleRenderer::spawn_footprint(const Vec3& pos, float yaw_deg, const Vec3& tint) {
+    if (bursts_.size() >= 256u) return;
+    (void)yaw_deg;
+    BurstParticle bp{};
+    bp.pos = {pos.x, pos.y + 0.03f, pos.z};
+    bp.vel = {0.0f, 0.0f, 0.0f};
+    bp.max_life = 2.6f;
+    bp.size = 0.13f;
+    bp.r = static_cast<uint8_t>(std::clamp(tint.x, 0.0f, 1.0f) * 255.0f);
+    bp.g = static_cast<uint8_t>(std::clamp(tint.y, 0.0f, 1.0f) * 255.0f);
+    bp.b = static_cast<uint8_t>(std::clamp(tint.z, 0.0f, 1.0f) * 255.0f);
+    bp.additive = false;
+    bp.no_gravity = true;
+    bursts_.push_back(bp);
+}
+
 void ParticleRenderer::update_and_render(
     const Mat4& view_proj,
     const Vec3& eye,
@@ -335,7 +351,7 @@ void ParticleRenderer::update_and_render(
             bursts_.pop_back();
             continue;
         }
-        b.vel.y -= 9.5f * dt;
+        if (!b.no_gravity) b.vel.y -= 9.5f * dt;
         b.pos = b.pos + b.vel * dt;
         if (staging_.size() < kMaxParticles) {
             const float f = 1.0f - (b.life / b.max_life);

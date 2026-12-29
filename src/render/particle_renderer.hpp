@@ -41,6 +41,8 @@ public:
 
     // Block-break debris chips (ANM-03/IMM-09): gravity-affected, non-additive, tinted by block colour.
     void spawn_block_break_debris(const Vec3& pos, const Vec3& color, int count = 12);
+    // Ground footprint decal on soft snow/sand/dirt/grass/soul sand (ANM-07).
+    void spawn_footprint(const Vec3& pos, float yaw_deg, const Vec3& tint);
 
     void update_and_render(
         const Mat4& view_proj,
@@ -74,6 +76,7 @@ private:
         float size = 0.08f;
         uint8_t r = 255, g = 255, b = 255;
         bool additive = true;
+        bool no_gravity = false;
     };
 
     static constexpr uint32_t kInFlight = 3;

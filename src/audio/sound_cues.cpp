@@ -300,6 +300,11 @@ bool SoundCueEngine::init(bool enabled) {
     for (uint64_t& t : last_cue_ns_) t = 0u;
     cave_reverb_.store(0.0f, std::memory_order_release);
     underwater_.store(false, std::memory_order_release);
+    amb_rain_.store(0.0f, std::memory_order_release);
+    amb_wind_.store(0.0f, std::memory_order_release);
+    amb_water_.store(0.0f, std::memory_order_release);
+    amb_cave_.store(0.0f, std::memory_order_release);
+    amb_horror_.store(false, std::memory_order_release);
     stop_.store(false, std::memory_order_release);
     write_idx_.store(0, std::memory_order_release);
     read_idx_.store(0, std::memory_order_release);
@@ -323,6 +328,14 @@ void SoundCueEngine::set_cave_reverb(float amount) {
 
 void SoundCueEngine::set_underwater(bool uw) {
     underwater_.store(uw, std::memory_order_release);
+}
+
+void SoundCueEngine::set_ambience(float rain, float wind, float water_near, float cave_depth, bool horror_mode) {
+    amb_rain_.store(std::clamp(rain, 0.0f, 1.0f), std::memory_order_release);
+    amb_wind_.store(std::clamp(wind, 0.0f, 1.0f), std::memory_order_release);
+    amb_water_.store(std::clamp(water_near, 0.0f, 1.0f), std::memory_order_release);
+    amb_cave_.store(std::clamp(cave_depth, 0.0f, 1.0f), std::memory_order_release);
+    amb_horror_.store(horror_mode, std::memory_order_release);
 }
 
 void SoundCueEngine::play(SoundCue cue, float volume, float pitch) {
@@ -425,6 +438,13 @@ void SoundCueEngine::worker_loop() {
     std::vector<float> comb(kCombDelay, 0.0f);
     size_t comb_pos = 0;
     float lp_state = 0.0f;
+    float amb_rain_lp = 0.0f, amb_wind_lp = 0.0f, amb_water_lp = 0.0f;
+    uint32_t amb_rng = 0x51F0D32Bu;
+    double amb_phase = 0.0;
+    uint64_t horror_next_samples = kOutRate * 20u;
+    uint64_t horror_sample_clock = 0u;
+    float horror_stinger_env = 0.0f;
+    double horror_stinger_phase = 0.0;
 
     std::array<int16_t, kMixFrames * 2> out_block{};
     const std::array<int16_t, kMixFrames * 2> silence_block{};
@@ -477,8 +497,14 @@ void SoundCueEngine::worker_loop() {
         for (const Voice& v : voices) {
             if (v.active) { any_active = true; break; }
         }
+        const float a_rain = amb_rain_.load(std::memory_order_relaxed);
+        const float a_wind = amb_wind_.load(std::memory_order_relaxed);
+        const float a_water = amb_water_.load(std::memory_order_relaxed);
+        const float a_cave = amb_cave_.load(std::memory_order_relaxed);
+        const bool a_horror = amb_horror_.load(std::memory_order_relaxed);
+        const bool amb_active = (a_rain > 0.02f || a_wind > 0.02f || a_water > 0.02f || a_cave > 0.02f || a_horror);
 
-        if (!any_active && tail_blocks_left <= 0) {
+        if (!any_active && !amb_active && tail_blocks_left <= 0) {
             if (!was_idle) {
                 if (fn_drain) fn_drain(pa, &err);
                 was_idle = true;
@@ -519,6 +545,33 @@ void SoundCueEngine::worker_loop() {
             }
 
             float sample = dry;
+            if (amb_active) {
+                amb_rng = amb_rng * 1664525u + 1013904223u;
+                const float wn = static_cast<float>(static_cast<int32_t>(amb_rng) >> 16) * (1.0f / 32768.0f);
+                amb_rain_lp += 0.24f * (wn - amb_rain_lp);
+                amb_wind_lp += 0.044f * (wn - amb_wind_lp);
+                amb_water_lp += 0.11f * (wn - amb_water_lp);
+                amb_phase += kTwoPi / static_cast<double>(kOutRate);
+                const float wind_mod = 0.55f + 0.45f * static_cast<float>(std::sin(amb_phase * 0.15));
+                const float duck = a_horror ? 0.55f : 1.0f;
+                float bed = (amb_rain_lp * a_rain * 0.050f +
+                             amb_wind_lp * a_wind * wind_mod * 0.040f +
+                             amb_water_lp * a_water * 0.042f +
+                             static_cast<float>(std::sin(amb_phase * 92.0)) * a_cave * 0.018f) * duck;
+                if (a_horror) {
+                    if (++horror_sample_clock >= horror_next_samples) {
+                        horror_sample_clock = 0u;
+                        horror_next_samples = static_cast<uint64_t>(kOutRate) * (18u + (amb_rng & 7u));
+                        horror_stinger_env = 0.036f;
+                    }
+                    if (horror_stinger_env > 0.0001f) {
+                        horror_stinger_phase += kTwoPi * 233.08 / static_cast<double>(kOutRate);
+                        bed += static_cast<float>(std::sin(horror_stinger_phase)) * horror_stinger_env;
+                        horror_stinger_env *= 0.99993f;
+                    }
+                }
+                sample += std::clamp(bed, -0.08f, 0.08f) * 32767.0f;
+            }
             if (rev > 0.05f) {
                 const float tap = comb[comb_pos];
                 comb[comb_pos] = dry + tap * fb;
