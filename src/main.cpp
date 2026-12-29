@@ -2292,7 +2292,7 @@ int main(int argc, char** argv) {
                     self_ent.sneaking = live_input.sneak;
                     self_ent.using_item = session.is_using_item();
                     self_ent.swing_ticks = (swing_anim > 0.0f) ? static_cast<int>((1.0f - swing_anim) * 6.0f) : 0;
-                    const float mv = static_cast<float>(std::hypot(session.physics.vel_x, session.physics.vel_z));
+                    const float mv = static_cast<float>(std::hypot(session.physics.motion_x, session.physics.motion_z));
                     self_ent.prev_limb_swing_amount = self_ent.limb_swing_amount = std::clamp(mv * 3.5f, 0.0f, 1.0f);
                     self_ent.limb_swing = walk_bob_phase * 1.4f;
                     self_ent.equipment_id[0] = session.inv.held_item().id;
