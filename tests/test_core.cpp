@@ -2259,6 +2259,7 @@ void test_phase32_streaming_clear_anims_and_vanilla_sounds() {
 void test_phase4_blocks_lighting_sounds_and_atlas() {
     ss::BlockPalette pal;
     pal.init_defaults(false);
+    pal.enable_full_visuals();
 
     // 1. All 11 newly shaped MC 1.8.9 non-full blocks must NOT occlude adjacent faces
     const uint16_t nonfull_ids[] = {34, 52, 88, 117, 118, 119, 120, 122, 127, 138, 144};
