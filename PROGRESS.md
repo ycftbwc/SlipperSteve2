@@ -141,3 +141,46 @@ All 3 tests loaded `faithful_64_skins.bin` (`128x128x12`) cleanly in online mode
 
 - **E2E (`640×480`, `e9263fd`):** `auto-walk` **467.3 FPS avg** (`313.0` 1% low, `setbacks=0`), `auto-combat` **PASS**, `auto-menu` **PASS**.
 - **Captures verified via `read_file`:** `captures/p4_lobby_hand_{sword,compass,block}.png`, `captures/p4_nonfull_fire_{f1,f2}.png`, `captures/p4_showcase_{overview,village}.png`.
+
+## Phase 5 — Performance Audit, 1.7 Animations, 3D Drops & Complete `IDEAS.md` Parity (`368f1f2`)
+
+- **Binary & CI (`52566392164`, `build-release` + `test-asan` green):** `bin/slippersteve2` = `1,192,568 B`, `AVX_COUNT=0`, zero `libX11`/`libGLX`/`libGL.so` linkage.
+- **Full diff audit vs upstream `/home/user/aiprojects/SlipperSteve` & Phase 5 fixes:**
+  - Fixed transparent block undersides and missing/inverted first-person arm orientation; added `glUniformMatrix3fv` loader entry; fixed `PlayerPhysics::motion_x/motion_z` self-entity swing; fixed HDR mip-level clamping for small viewports; enabled procedural block-crack overlay in `balanced`/`pvp` direct mode with Reversed-Z `GL_GEQUAL`; fixed duplicate `bloom_enabled` / `session.hpp` access specifier issues.
+  - Replaced forced 5-tap RCAS at `render_scale < 0.99` with 1-tap `resolve_blit_prog_`, SIMD32 hybrid dynamic lights (`op_bal_dyn_prog_` evaluates light `0` per-pixel and lights `1..3` in VS), and auto `0.78×` render scale for `balanced` at `>= 1920×1080` (`adaptive_fps` skips the negative-ROI `0.85–0.95` HDR zone).
+- **Authentic MC 1.7/1.8 Hand & 3D Ground Items:**
+  - Verbatim MCP-919 `ItemRenderer.java` first-person matrix stack hiding the bare Steve arm whenever holding an item/block, `0.95×` 2D item scale, extruded 7-slice held sprites, client-side GrimAC-safe 1.7 animations (`--anim-17`, blockhit, eat/drink+punch, bow pull, rod, swap slide, look sway), nudged `blockhit`/`eat` framing, and F5 collision-aware 3rd-person camera.
+  - Protocol 47 `S1C` slot-10 dropped-item decoding (`Entity::Kind::ITEM`) with spinning/bobbing 3D extruded sprites & 3D blocks (3-slice near `<=10m`, 1-slice far `>10m`, `20m` cutoff).
+- **`IDEAS.md` completion (`150` tracked — `142 DONE | 0 PARTIAL | 0 PLANNED | 6 OPTIONAL | 2 DOCUMENTED`):**
+  - Mip-chain HDR bloom (`--bloom`/`--no-bloom`, auto on in `high`/`ultra`), 8 moods (`natural`, `vibrant`, `cinematic`, `nostalgia`, `horror`, `trailer`, `winter`, `cozy`), 4 skybox presets (`--skybox procedural|sunset|aurora|nebula`), horizon mountain silhouette skirt (`FOL-07`), CPU colored local block lights (`LGT-04`), coarse weathering (`PBR-07`), varied 3D cross flora & canopy fallen leaf litter (`FOL-03`/`FOL-04`), simplified block-entity LOD (`MOD-04`, auto on in `low`/`pvp`), optional `--smooth-terrain` 45° terrain bevels (`MOD-06`), block-crack overlay (`ANM-05`), block-break debris (`ANM-03`), soft-ground footprints (`ANM-07`), ambient daytime birds (`ENT-06`), `SoundPhysics.java` ray-traced acoustics & direct occlusion (`AUD-07`), layered ambience beds + horror ducking/stingers (`AUD-02`/`AUD-05`), `S1F` XP & `S33` world-space sign labels (`UI-05`), CIT `.properties` named-item lookup (`OF-26`), HUD drop shadow (`UI-01`), `--hud-theme dark|classic|minimal` (`UI-02`), chat slide/fade & hover highlights (`UI-03`), contextual container borders (`PBR-09`), XP/absorption bars & 4-tab `O`/`F9` Graphics Menu (`OF-27`), `KEY_F4` photo/freeze-time mode (`CAM-05`), emissive drops/burning entities (`LGT-11`), biome-paired atmosphere (`IMM-05`), and new unit tests (`test_phase5c_math_config_acoustics`, `test_phase5c_complete`).
+
+### Sustained 12s `--pika-hub` Benchmarks (UHD 605, `--headless --no-audio`, `nice -n 10`, shared 6W PL1 with YouTube running)
+
+| Scenario | Avg FPS | 1% Low | 0.1% Low | p50 ms | p95 ms | Avg GPU ms | Draw Calls | RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `1366×768 balanced` (default) | **93.7** | 46.2 | 36.0 | 10.53 | 11.31 | 10.45 | 7 | 69.8 |
+| `1366×768 pvp` | **116.7** | 50.0 | 48.7 | 7.69 | 13.40 | 8.40 | 5 | 69.5 |
+| `1920×1080 balanced` (auto `0.78×`) | **75.5** | **71.4** | **71.3** | 13.21 | 13.91 | 12.98 | 8 | 69.8 |
+| `1920×1080 balanced` (native `1.0×`) | **54.4** | 51.6 | 51.4 | 18.29 | 19.29 | 18.14 | 7 | 69.5 |
+| `1920×1080 pvp` | **73.7** | 44.7 | 44.2 | 13.22 | 16.61 | 13.46 | 5 | 68.8 |
+| `1366×768 high` (Bloom + LabPBR + FXAA) | **34.8** | 14.9 | 14.7 | 26.02 | 45.41 | 27.81 | 8 | 69.5 |
+
+- **E2E (`640×480`, `368f1f2`):** `auto-walk` **PASS** (`rc=0`, `pos=(5.98,64.00,-5.96)` ~462 FPS standalone), `auto-combat` **PASS** (`C0A->C02`, `S1A hurt_ticks=10`), `auto-menu` **PASS** (`C08 -> S2D -> C0E -> S07`).
+- **Visual audit (`captures/p5c/*.png`):** Verified `pika_balanced_hud.png` (3D dropped items, extruded compass, dark drop-shadow HUD), `high_bloom.png` (bloom + aurora + fireflies + smoke), `mood_trailer_sunset.png`, `mood_winter_snow.png`, `mood_horror_cave.png`, `smooth_terrain.png`, plus `hand_blockhit.png` & `hand_eat.png`. Known minor non-regression notes: `faithful_64.ss2pack` redstone ore carries a pale background inside the cave, steep terrain shows subtle low-sun shadow speckles, and optional `--smooth-terrain` (`default off`) shows faint corner seams where diagonal bevels meet vertical walls.
+
+### Recommended Launch Commands
+
+```bash
+# Default online PvP / lobby (1366×768: ~94 FPS balanced, 1920×1080: ~76 FPS auto 0.78×)
+./bin/slippersteve2 --connect <host>:<port> --username <name> --quality balanced
+
+# Maximum FPS competitive PvP (1366×768: ~117 FPS, 1920×1080: ~74 FPS)
+./bin/slippersteve2 --connect <host>:<port> --username <name> --quality pvp
+
+# Cinematic / showcase (Bloom + LabPBR + 1024px shadows + FXAA)
+./bin/slippersteve2 --showcase --pack ~/.cache/slippersteve2/packs/faithful_64.ss2pack --quality high --mood trailer --skybox sunset
+
+# Optional winter / smooth-terrain / minimal-HUD modes
+./bin/slippersteve2 --showcase --pack ~/.cache/slippersteve2/packs/faithful_64.ss2pack --mood winter --weather snow --season winter
+./bin/slippersteve2 --showcase --pack ~/.cache/slippersteve2/packs/faithful_64.ss2pack --smooth-terrain --hud-theme minimal
+```
