@@ -945,9 +945,8 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
     }
 
     if (cfg.benchmark || cfg.auto_quit_seconds > 0.0) {
-        const uint64_t bench_start_ns = (online_mode && t_online_ready_ns != 0) ? t_online_ready_ns : t_loop_start;
         const double actual_elapsed_s = static_cast<double>(
-            std::max<int64_t>(1, static_cast<int64_t>(ss::now_ns() - bench_start_ns - warmup_ns))) * 1e-9;
+            std::max<int64_t>(1, static_cast<int64_t>(ss::now_ns() - t_loop_start - warmup_ns))) * 1e-9;
         const double rss_mib = static_cast<double>(ss::read_rss_kib()) / 1024.0;
         const ss::BenchStats stats = bench.finalize(
             actual_elapsed_s, launch_ms, rss_mib, last_draws, tworld.total_quads(), mesh_ms);
