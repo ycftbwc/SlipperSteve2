@@ -327,6 +327,7 @@ private:
     uint32_t op_prog_ = 0;
     uint32_t op_fx_prog_ = 0;
     uint32_t op_bal_prog_ = 0;
+    uint32_t op_bal_dyn_prog_ = 0;
     uint32_t op_pvp_prog_ = 0;
     uint32_t cu_prog_ = 0;
     uint32_t tr_prog_ = 0;
@@ -337,6 +338,7 @@ private:
     uint32_t resolve_fxaa_prog_ = 0;
     uint32_t resolve_fxaa_mood_prog_ = 0;
     uint32_t resolve_fast_prog_ = 0;
+    uint32_t resolve_blit_prog_ = 0;
     uint32_t dummy_vao_ = 0;
     uint32_t quad_vao_ = 0;
     uint32_t op_vbo_ = 0, cuc_vbo_ = 0, cu_vbo_ = 0, fl_vbo_ = 0, tr_vbo_ = 0;
@@ -419,7 +421,7 @@ private:
         int32_t wind_vec = -1, player_pos = -1, season_tint = -1;
         int32_t pbr_strength = -1, mood_id = -1, direct_exp = -1;
     };
-    WorldUniforms op_u_{}, op_fx_u_{}, op_bal_u_{}, op_pvp_u_{}, cu_u_{}, tr_u_{};
+    WorldUniforms op_u_{}, op_fx_u_{}, op_bal_u_{}, op_bal_dyn_u_{}, op_pvp_u_{}, cu_u_{}, tr_u_{};
     int32_t tr_u_wave_cs_ = -1;
     int32_t sh_op_vp_ = -1, sh_cu_vp_ = -1, sh_cu_time_ = -1;
     int32_t s_u_inv_vp_ = -1, s_u_eye_ = -1, s_u_sun_dir_ = -1, s_u_time_ = -1;
@@ -430,6 +432,7 @@ private:
     int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1, r_fxaa_rcas_ = -1;
     int32_t r_fxaa_m_inv_res_ = -1, r_fxaa_m_exposure_ = -1, r_fxaa_m_mood_ = -1, r_fxaa_m_vig_ = -1, r_fxaa_m_uw_ = -1, r_fxaa_m_extra_ = -1, r_fxaa_m_rcas_ = -1;
     int32_t r_fast_inv_res_ = -1, r_fast_exposure_ = -1, r_fast_mood_ = -1, r_fast_vig_ = -1, r_fast_uw_ = -1, r_fast_extra_ = -1, r_fast_rcas_ = -1;
+    int32_t r_blit_exposure_ = -1;
 };
 
 }  // namespace ss

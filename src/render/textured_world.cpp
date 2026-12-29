@@ -468,8 +468,10 @@ void main() {
     return s;
 }
 
-std::string build_world_opaque_bal_fs() {
-    return R"GLSL(#version 460 core
+std::string build_world_opaque_bal_fs(bool with_dyn) {
+    std::string s = R"GLSL(#version 460 core
+layout(early_fragment_tests) in;
+
 layout(binding = 0) uniform sampler2DArray uAlbedoArray;
 layout(binding = 4) uniform sampler2DShadow uShadowMap;
 
@@ -481,7 +483,15 @@ uniform vec2 uFogParams;
 uniform float uTorchFlicker;
 uniform float uShadowEnabled;
 uniform float uDirectExp;
-
+)GLSL";
+    if (with_dyn) {
+        s += R"GLSL(
+uniform int uDynLightCount;
+uniform vec4 uDynLightPosR[4];
+uniform vec4 uDynLightCol[4];
+)GLSL";
+    }
+    s += R"GLSL(
 layout(location = 0) in vec3 vPos;
 layout(location = 1) in vec3 vUVLayer;
 layout(location = 2) in vec3 vAmb;
@@ -493,7 +503,17 @@ layout(location = 7) in vec2 vBlkSun;
 layout(location = 8) in vec3 vShadowPos;
 
 layout(location = 0) out vec4 outColor;
-
+)GLSL";
+    if (with_dyn) {
+        s += R"GLSL(
+vec3 evalDynLight(vec4 posR, vec4 col, vec3 wp) {
+    vec3 ld = posR.xyz - wp;
+    float att = max(0.0, 1.0 - dot(ld, ld) * posR.w);
+    return col.rgb * (att * att);
+}
+)GLSL";
+    }
+    s += R"GLSL(
 void main() {
     vec4 alb = texture(uAlbedoArray, vUVLayer);
     uint flags = vFlags;
@@ -516,6 +536,26 @@ void main() {
     }
     float ndl = max(dot(vN, uSunDir), 0.0);
     vec3 blockCol = vec3(1.0, 0.56, 0.22) * vBlkSun.x;
+)GLSL";
+    if (with_dyn) {
+        s += R"GLSL(
+    vec3 dynAdd = vec3(0.0);
+    if (uDynLightCount > 0) {
+        dynAdd += evalDynLight(uDynLightPosR[0], uDynLightCol[0], vPos);
+        if (uDynLightCount > 1) {
+            dynAdd += evalDynLight(uDynLightPosR[1], uDynLightCol[1], vPos);
+            if (uDynLightCount > 2) {
+                dynAdd += evalDynLight(uDynLightPosR[2], uDynLightCol[2], vPos);
+                if (uDynLightCount > 3) {
+                    dynAdd += evalDynLight(uDynLightPosR[3], uDynLightCol[3], vPos);
+                }
+            }
+        }
+    }
+    blockCol += dynAdd;
+)GLSL";
+    }
+    s += R"GLSL(
     vec3 lit = alb.rgb * (vAmb + uSunColor * (skySun * shadow * ndl * 1.28) + blockCol);
     if ((flags & 4u) != 0u) lit += alb.rgb * (uTorchFlicker * 2.09);
     if (uFogParams.x > 0.0) {
@@ -537,6 +577,7 @@ void main() {
     outColor = vec4(lit, 1.0);
 }
 )GLSL";
+    return s;
 }
 
 std::string build_world_opaque_pvp_fs() {
@@ -1393,6 +1434,21 @@ void main() {
 )GLSL";
 }
 
+std::string build_resolve_blit_fs() {
+    return std::string(R"GLSL(#version 460 core
+layout(binding = 0) uniform sampler2D uHDR;
+uniform float uExposure;
+layout(location = 0) in vec2 vUV;
+layout(location = 0) out vec4 outColor;
+void main() {
+    vec3 x = max(textureLod(uHDR, vUV, 0.0).rgb * uExposure, vec3(0.0));
+    vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+    vec3 s = sqrt(m);
+    outColor = vec4(clamp(mix(s, sqrt(s), 0.182), 0.0, 1.0), 1.0);
+}
+)GLSL");
+}
+
 std::string build_resolve_fast_fs() {
     return std::string(R"GLSL(#version 460 core
 layout(binding = 0) uniform sampler2D uHDR;
@@ -1418,6 +1474,21 @@ void main() {
     outColor = vec4(gradeMood(s, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
 }
 )GLSL";
+}
+
+std::string build_resolve_blit_fs() {
+    return std::string(R"GLSL(#version 460 core
+layout(binding = 0) uniform sampler2D uHDR;
+uniform float uExposure;
+layout(location = 0) in vec2 vUV;
+layout(location = 0) out vec4 outColor;
+void main() {
+    vec3 x = max(textureLod(uHDR, vUV, 0.0).rgb * uExposure, vec3(0.0));
+    vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+    vec3 s = sqrt(m);
+    outColor = vec4(clamp(mix(s, sqrt(s), 0.182), 0.0, 1.0), 1.0);
+}
+)GLSL");
 }
 
 // ---- Math helpers ----
@@ -3198,10 +3269,15 @@ bool TexturedWorldRenderer::create_shaders() {
     if (!op_fx_prog_) return false;
     load_wu(op_fx_prog_, op_fx_u_);
 
-    const std::string op_bal = build_world_opaque_bal_fs();
-    op_bal_prog_ = gl::build_or_load_cached_program("tworld_op_bal_v1", kWorldOpaqueVS, op_bal.c_str());
+    const std::string op_bal = build_world_opaque_bal_fs(false);
+    op_bal_prog_ = gl::build_or_load_cached_program("tworld_op_bal_v2", kWorldOpaqueVS, op_bal.c_str());
     if (!op_bal_prog_) return false;
     load_wu(op_bal_prog_, op_bal_u_);
+
+    const std::string op_bal_dyn = build_world_opaque_bal_fs(true);
+    op_bal_dyn_prog_ = gl::build_or_load_cached_program("tworld_op_bal_dyn_v1", kWorldOpaqueVS, op_bal_dyn.c_str());
+    if (!op_bal_dyn_prog_) return false;
+    load_wu(op_bal_dyn_prog_, op_bal_dyn_u_);
 
     const std::string op_pvp = build_world_opaque_pvp_fs();
     op_pvp_prog_ = gl::build_or_load_cached_program("tworld_op_pvp_v2", kWorldOpaqueVS, op_pvp.c_str());
@@ -3285,7 +3361,11 @@ bool TexturedWorldRenderer::create_shaders() {
     r_fast_uw_ = gl::glGetUniformLocation(resolve_fast_prog_, "uUnderwater");
     r_fast_extra_ = gl::glGetUniformLocation(resolve_fast_prog_, "uExtraVig");
     r_fast_rcas_ = gl::glGetUniformLocation(resolve_fast_prog_, "uRcas");
-    r_fast_extra_ = gl::glGetUniformLocation(resolve_fast_prog_, "uExtraVig");
+
+    const std::string res_blit = build_resolve_blit_fs();
+    resolve_blit_prog_ = gl::build_or_load_cached_program("tworld_resolve_blit_v1", kResolveVS, res_blit.c_str());
+    if (!resolve_blit_prog_) return false;
+    r_blit_exposure_ = gl::glGetUniformLocation(resolve_blit_prog_, "uExposure");
     return true;
 }
 
@@ -4552,8 +4632,9 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
             for (uint32_t idx : op_fx_secs_) push_op_cmds(sections_[idx], fx_q);
             const uint32_t fx_cnt = mdi_cursor_ - fx_start;
             if (fx_cnt > 0u) {
-                gl::glUseProgram(op_fx_prog_);
-                bind_world_uniforms(op_fx_u_);
+                const bool use_bal_dyn = (!p.pbr_maps && !global_op_fx && op_bal_dyn_prog_ != 0u);
+                gl::glUseProgram(use_bal_dyn ? op_bal_dyn_prog_ : op_fx_prog_);
+                bind_world_uniforms(use_bal_dyn ? op_bal_dyn_u_ : op_fx_u_);
                 gl::glVertexArrayVertexBuffer(quad_vao_, 0, op_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
                 gl::glMultiDrawArraysIndirect(
                     GL_TRIANGLE_STRIP,
@@ -4832,14 +4913,21 @@ void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
             if (r_fxaa_rcas_ >= 0) gl::glUniform1f(r_fxaa_rcas_, rcas);
         }
     } else {
-        gl::glUseProgram(resolve_fast_prog_);
-        if (r_fast_inv_res_ >= 0) gl::glUniform2f(r_fast_inv_res_, inv_w, inv_h);
-        gl::glUniform1f(r_fast_exposure_, exposure);
-        gl::glUniform1i(r_fast_mood_, p.mood_id);
-        gl::glUniform1f(r_fast_vig_, p.hurt_vignette);
-        gl::glUniform1f(r_fast_uw_, p.underwater ? 1.0f : 0.0f);
-        if (r_fast_extra_ >= 0) gl::glUniform2f(r_fast_extra_, p.low_hp_vignette, p.on_fire_vignette);
-        if (r_fast_rcas_ >= 0) gl::glUniform1f(r_fast_rcas_, rcas);
+        const bool need_mood = (p.mood_id != 0 || p.hurt_vignette > 0.01f || p.low_hp_vignette > 0.01f ||
+                                p.on_fire_vignette > 0.01f || p.underwater || p.in_lava);
+        if (!need_mood && rcas <= 0.001f && resolve_blit_prog_ != 0u) {
+            gl::glUseProgram(resolve_blit_prog_);
+            if (r_blit_exposure_ >= 0) gl::glUniform1f(r_blit_exposure_, exposure);
+        } else {
+            gl::glUseProgram(resolve_fast_prog_);
+            if (r_fast_inv_res_ >= 0) gl::glUniform2f(r_fast_inv_res_, inv_w, inv_h);
+            gl::glUniform1f(r_fast_exposure_, exposure);
+            gl::glUniform1i(r_fast_mood_, p.mood_id);
+            gl::glUniform1f(r_fast_vig_, p.hurt_vignette);
+            gl::glUniform1f(r_fast_uw_, p.underwater ? 1.0f : 0.0f);
+            if (r_fast_extra_ >= 0) gl::glUniform2f(r_fast_extra_, p.low_hp_vignette, p.on_fire_vignette);
+            if (r_fast_rcas_ >= 0) gl::glUniform1f(r_fast_rcas_, rcas);
+        }
     }
     gl::glBindVertexArray(dummy_vao_);
     gl::glDrawArraysInstanced(GL_TRIANGLES, 0, 3, 1);
@@ -4888,6 +4976,7 @@ void TexturedWorldRenderer::destroy() {
     if (op_prog_) { gl::glDeleteProgram(op_prog_); op_prog_ = 0; }
     if (op_fx_prog_) { gl::glDeleteProgram(op_fx_prog_); op_fx_prog_ = 0; }
     if (op_bal_prog_) { gl::glDeleteProgram(op_bal_prog_); op_bal_prog_ = 0; }
+    if (op_bal_dyn_prog_) { gl::glDeleteProgram(op_bal_dyn_prog_); op_bal_dyn_prog_ = 0; }
     if (op_pvp_prog_) { gl::glDeleteProgram(op_pvp_prog_); op_pvp_prog_ = 0; }
     if (cu_prog_) { gl::glDeleteProgram(cu_prog_); cu_prog_ = 0; }
     if (tr_prog_) { gl::glDeleteProgram(tr_prog_); tr_prog_ = 0; }
@@ -4898,6 +4987,7 @@ void TexturedWorldRenderer::destroy() {
     if (resolve_fxaa_prog_) { gl::glDeleteProgram(resolve_fxaa_prog_); resolve_fxaa_prog_ = 0; }
     if (resolve_fxaa_mood_prog_) { gl::glDeleteProgram(resolve_fxaa_mood_prog_); resolve_fxaa_mood_prog_ = 0; }
     if (resolve_fast_prog_) { gl::glDeleteProgram(resolve_fast_prog_); resolve_fast_prog_ = 0; }
+    if (resolve_blit_prog_) { gl::glDeleteProgram(resolve_blit_prog_); resolve_blit_prog_ = 0; }
 }
 
 }  // namespace ss

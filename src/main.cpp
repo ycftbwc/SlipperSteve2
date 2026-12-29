@@ -615,7 +615,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         fp.fast_pvp = (cfg.quality == "pvp" || cfg.quality == "low");
         fp.occlusion_culling = cfg.occlusion_culling;
         fp.spherical_culling = cfg.spherical_culling;
-        fp.rcas_sharpen = cfg.rcas_sharpen || (fp.render_scale < 0.99f);
+        fp.rcas_sharpen = cfg.rcas_sharpen;
         fp.rcas_strength = cfg.rcas_strength;
         fp.pbr_maps = cfg.pbr_maps;
         fp.season_tint = season_tint_for(cfg.season);
@@ -2159,14 +2159,22 @@ int main(int argc, char** argv) {
                     ++adapt_slow_frames;
                     adapt_fast_frames = 0;
                     if (adapt_slow_frames >= 20) {
-                        adaptive_scale = std::max(0.55f, adaptive_scale - 0.08f);
+                        if (adaptive_scale >= 0.99f) {
+                            adaptive_scale = 0.72f;
+                        } else {
+                            adaptive_scale = std::max(0.55f, adaptive_scale - 0.06f);
+                        }
                         adapt_slow_frames = 0;
                     }
                 } else if (ewma_gpu_ms < 8.5) {
                     ++adapt_fast_frames;
                     adapt_slow_frames = 0;
                     if (adapt_fast_frames >= 60) {
-                        adaptive_scale = std::min(1.0f, adaptive_scale + 0.04f);
+                        if (adaptive_scale >= 0.78f) {
+                            adaptive_scale = 1.0f;
+                        } else {
+                            adaptive_scale = std::min(1.0f, adaptive_scale + 0.06f);
+                        }
                         adapt_fast_frames = 0;
                     }
                 } else {
@@ -2180,7 +2188,7 @@ int main(int argc, char** argv) {
             fp.fast_pvp = (cfg.quality == "pvp" || cfg.quality == "low");
             fp.occlusion_culling = cfg.occlusion_culling;
             fp.spherical_culling = cfg.spherical_culling;
-            fp.rcas_sharpen = cfg.rcas_sharpen || (fp.render_scale < 0.99f);
+            fp.rcas_sharpen = cfg.rcas_sharpen;
             fp.rcas_strength = cfg.rcas_strength;
             fp.pbr_maps = cfg.pbr_maps;
             tworld.set_target_fbo(window.target_fbo());
