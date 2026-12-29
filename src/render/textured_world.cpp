@@ -1358,6 +1358,16 @@ vec3 gradeMood(vec3 s, int mood, vec2 uv, float hurtVig, float uw, vec2 extraVig
     } else if (mood == 4) {
         col = mix(vec3(lum), col, 0.55) * vec3(0.84, 0.92, 1.06);
         col *= 1.0 - smoothstep(0.10, 0.55, r2) * 0.52;
+    } else if (mood == 5) {   // trailer: punchy teal/orange, soft vignette
+        col = mix(vec3(lum), col, 1.18);
+        col *= mix(vec3(0.90, 1.00, 1.08), vec3(1.10, 1.02, 0.90), smoothstep(0.15, 0.75, lum));
+        col = col * col * (3.0 - 2.0 * col) * 0.35 + col * 0.65;
+        col *= 1.0 - smoothstep(0.20, 0.70, r2) * 0.28;
+    } else if (mood == 6) {   // winter: cold, slightly desaturated, bright snow
+        col = mix(vec3(lum), col, 0.82) * vec3(0.93, 0.99, 1.10) + vec3(0.0, 0.008, 0.02);
+    } else if (mood == 7) {   // cozy: warm amber, gentle vignette
+        col = mix(vec3(lum), col, 1.05) * vec3(1.08, 1.00, 0.88);
+        col *= 1.0 - smoothstep(0.22, 0.72, r2) * 0.20;
     }
     if (uw > 0.5) {
         col = mix(col, col * vec3(0.58, 0.86, 1.06), 0.55);
@@ -3328,7 +3338,7 @@ bool TexturedWorldRenderer::create_shaders() {
     r_fxaa_rcas_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uRcas");
 
     const std::string res_fxaa_mood = build_resolve_fxaa_fs();
-    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v7", kResolveVS, res_fxaa_mood.c_str());
+    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v8", kResolveVS, res_fxaa_mood.c_str());
     if (!resolve_fxaa_mood_prog_) return false;
     r_fxaa_m_inv_res_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uInvRes");
     r_fxaa_m_exposure_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uExposure");
@@ -3339,7 +3349,7 @@ bool TexturedWorldRenderer::create_shaders() {
     r_fxaa_m_rcas_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uRcas");
 
     const std::string res_fast = build_resolve_fast_fs();
-    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v6", kResolveVS, res_fast.c_str());
+    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v7", kResolveVS, res_fast.c_str());
     if (!resolve_fast_prog_) return false;
     r_fast_inv_res_ = gl::glGetUniformLocation(resolve_fast_prog_, "uInvRes");
     r_fast_exposure_ = gl::glGetUniformLocation(resolve_fast_prog_, "uExposure");

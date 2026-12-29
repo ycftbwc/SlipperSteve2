@@ -2080,6 +2080,14 @@ int main(int argc, char** argv) {
                 uint16_t cue_bid = 0;
                 if (session.consume_block_cue_id(cue_bid)) {
                     audio.play(ss::dig_cue_for_block(cue_bid));
+                    if (use_textured_world && session.cue_is_break && cue_bid != 0) {
+                        const uint32_t c = palette.state_color[(cue_bid << 4) & 4095u];
+                        particles.spawn_block_break_debris(
+                            {static_cast<float>(session.cue_x) + 0.5f, static_cast<float>(session.cue_y) + 0.5f,
+                             static_cast<float>(session.cue_z) + 0.5f},
+                            {static_cast<float>(c & 0xFFu) / 255.0f, static_cast<float>((c >> 8u) & 0xFFu) / 255.0f,
+                             static_cast<float>((c >> 16u) & 0xFFu) / 255.0f}, 12);
+                    }
                 }
             }
             if (session.consume_hurt_cue()) {

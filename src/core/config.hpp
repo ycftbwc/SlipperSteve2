@@ -215,6 +215,9 @@ struct Config {
         if (mood == "cinematic") return 2;
         if (mood == "nostalgia") return 3;
         if (mood == "horror") return 4;
+        if (mood == "trailer") return 5;
+        if (mood == "winter") return 6;
+        if (mood == "cozy") return 7;
         return 0;
     }
 

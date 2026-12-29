@@ -39,6 +39,7 @@ public:
     uint32_t last_quad_count() const { return last_quad_count_; }
 
 private:
+    bool in_shadow_ = false;
     struct GlyphUV {
         uint32_t uv0;
         uint32_t uv1;

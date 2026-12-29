@@ -131,6 +131,10 @@ public:
     float thunder_strength = 0.0f;
     bool pending_hurt_cue = false;
     bool pending_block_cue = false;
+public:
+    bool cue_is_break = false;   // last block cue was a break (not a place)
+    int32_t cue_x = 0, cue_y = 0, cue_z = 0;
+private:
     uint16_t pending_block_id_ = 0;
     bool pending_hit_cue = false;
     bool pending_crit_cue = false;

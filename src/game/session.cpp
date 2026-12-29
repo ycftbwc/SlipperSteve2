@@ -243,6 +243,7 @@ bool GameSession::start_digging_block(const RaycastResult& hit, ChunkWorld& worl
     ++block_digs_sent;
 
     if (gamemode == 1) {
+        cue_is_break = true; cue_x = hit.bx; cue_y = hit.by; cue_z = hit.bz;
         pending_block_cue = true;
         pending_block_id_ = bid;
         is_digging = false;
@@ -254,6 +255,7 @@ bool GameSession::start_digging_block(const RaycastResult& hit, ChunkWorld& worl
         bid, inv.held_item(), physics.on_ground, physics.in_water,
         haste_amp, mining_fatigue_amp);
     if (dmg >= 1.0f) {
+        cue_is_break = true; cue_x = hit.bx; cue_y = hit.by; cue_z = hit.bz;
         pending_block_cue = true;
         pending_block_id_ = bid;
         is_digging = false;
@@ -566,6 +568,7 @@ RaycastResult GameSession::perform_right_click(
             ++swings_sent;
             ++block_places_sent;
             right_click_delay_ticks = 4;
+            cue_is_break = false;
             pending_block_cue = true;
             pending_block_id_ = static_cast<uint16_t>(held.id > 0 ? held.id : 0);
             if (is_block_item) {
@@ -1313,6 +1316,7 @@ void GameSession::update(uint64_t now_ns_val, const Config& cfg, const PlayerInp
                                     is_digging = false;
                                     dig_progress = 0.0f;
                                     dig_delay_ticks = 5;
+                                    cue_is_break = true; cue_x = dig_x; cue_y = dig_y; cue_z = dig_z;
                                     pending_block_cue = true;
                                     pending_block_id_ = bid;
                                 }

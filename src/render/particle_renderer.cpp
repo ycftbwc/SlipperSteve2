@@ -282,6 +282,27 @@ void ParticleRenderer::spawn_burst(const Vec3& pos, int count, float r, float g,
     }
 }
 
+void ParticleRenderer::spawn_block_break_debris(const Vec3& pos, const Vec3& color, int count) {
+    for (int i = 0; i < count && bursts_.size() < 256u; ++i) {
+        rng_state_ = hash_u32(rng_state_ + 0x7F4A7C15u + static_cast<uint32_t>(i));
+        const float a = static_cast<float>(rng_state_ & 0xFFFFu) / 65536.0f * 6.2831853f;
+        const float sp = 1.0f + 1.6f * hash_f01(rng_state_ ^ 0x5A5Au);
+        BurstParticle bp{};
+        bp.pos = {pos.x + (hash_f01(rng_state_ ^ 0x11u) - 0.5f) * 0.7f,
+                  pos.y + (hash_f01(rng_state_ ^ 0x22u) - 0.5f) * 0.7f,
+                  pos.z + (hash_f01(rng_state_ ^ 0x33u) - 0.5f) * 0.7f};
+        bp.vel = {std::cos(a) * sp, 1.2f + 1.4f * hash_f01(rng_state_ ^ 0x44u), std::sin(a) * sp};
+        bp.max_life = 0.5f + 0.4f * hash_f01(rng_state_ ^ 0x55u);
+        bp.size = 0.05f + 0.045f * hash_f01(rng_state_ ^ 0x66u);
+        const float shade = 0.75f + 0.25f * hash_f01(rng_state_ ^ 0x77u);
+        bp.r = static_cast<uint8_t>(std::clamp(color.x * shade, 0.0f, 1.0f) * 255.0f);
+        bp.g = static_cast<uint8_t>(std::clamp(color.y * shade, 0.0f, 1.0f) * 255.0f);
+        bp.b = static_cast<uint8_t>(std::clamp(color.z * shade, 0.0f, 1.0f) * 255.0f);
+        bp.additive = false;
+        bursts_.push_back(bp);
+    }
+}
+
 void ParticleRenderer::update_and_render(
     const Mat4& view_proj,
     const Vec3& eye,

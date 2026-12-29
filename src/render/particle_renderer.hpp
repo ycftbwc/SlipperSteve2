@@ -39,6 +39,9 @@ public:
     void spawn_burst(const Vec3& pos, int count, float r, float g, float b,
                      float speed = 3.2f, bool additive = true);
 
+    // Block-break debris chips (ANM-03/IMM-09): gravity-affected, non-additive, tinted by block colour.
+    void spawn_block_break_debris(const Vec3& pos, const Vec3& color, int count = 12);
+
     void update_and_render(
         const Mat4& view_proj,
         const Vec3& eye,

@@ -352,6 +352,17 @@ void HudRenderer::push_textured_rect(
 }
 
 void HudRenderer::push_text(float x, float y, float scale, uint32_t rgba, std::string_view text) {
+    // UI-01: 1px vanilla-style drop shadow (skipped for already-dark text and when the quad budget is tight).
+    if (!in_shadow_ && staging_.size() + text.size() * 2u < kMaxQuads) {
+        const uint32_t lum = (rgba & 0xFFu) + ((rgba >> 8u) & 0xFFu) + ((rgba >> 16u) & 0xFFu);
+        if (lum > 120u) {
+            const uint32_t a = (rgba >> 24u) & 0xFFu;
+            const uint32_t sh = ((a * 200u / 255u) << 24u) | ((rgba & 0xFEFEFEu) >> 2u);
+            in_shadow_ = true;
+            push_text(x + std::max(1.0f, scale * 0.5f), y + std::max(1.0f, scale * 0.5f), scale, sh, text);
+            in_shadow_ = false;
+        }
+    }
     const float adv = 8.0f * scale;
     const uint8_t cr = static_cast<uint8_t>(rgba & 0xFFu);
     const uint8_t cg = static_cast<uint8_t>((rgba >> 8u) & 0xFFu);
