@@ -1434,21 +1434,6 @@ void main() {
 )GLSL";
 }
 
-std::string build_resolve_blit_fs() {
-    return std::string(R"GLSL(#version 460 core
-layout(binding = 0) uniform sampler2D uHDR;
-uniform float uExposure;
-layout(location = 0) in vec2 vUV;
-layout(location = 0) out vec4 outColor;
-void main() {
-    vec3 x = max(textureLod(uHDR, vUV, 0.0).rgb * uExposure, vec3(0.0));
-    vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-    vec3 s = sqrt(m);
-    outColor = vec4(clamp(mix(s, sqrt(s), 0.182), 0.0, 1.0), 1.0);
-}
-)GLSL");
-}
-
 std::string build_resolve_fast_fs() {
     return std::string(R"GLSL(#version 460 core
 layout(binding = 0) uniform sampler2D uHDR;
