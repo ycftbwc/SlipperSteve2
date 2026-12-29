@@ -279,7 +279,10 @@ void collect_dyn_lights(
         float lr = 0.0f, li = 0.0f;
         if (is_emissive_item(e.equipment_id[0], lc, lr, li)) {
             const ss::Vec3 ep = e.interpolated_pos(alpha);
-            push_l({ep.x, ep.y + 1.25f, ep.z}, lr, lc, li);
+            const float dx = ep.x - eye.x, dy = (ep.y + 1.25f) - eye.y, dz = ep.z - eye.z;
+            if (dx * dx + dy * dy + dz * dz <= 324.0f) {
+                push_l({ep.x, ep.y + 1.25f, ep.z}, lr, lc, li);
+            }
         }
     }
 }
@@ -609,6 +612,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         fp.wetness = (cfg.weather == "rain") ? 0.85f : 0.0f;
         fp.snow_amount = (cfg.weather == "snow") ? 0.85f : 0.0f;
         fp.render_scale = cfg.render_scale;
+        fp.fast_pvp = (cfg.quality == "pvp" || cfg.quality == "low");
         fp.season_tint = season_tint_for(cfg.season);
         fp.pbr_strength = cfg.pbr_strength;
         fp.wind_x = (cfg.weather == "rain") ? 1.85f : 1.0f;
@@ -941,8 +945,9 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
     }
 
     if (cfg.benchmark || cfg.auto_quit_seconds > 0.0) {
+        const uint64_t bench_start_ns = (online_mode && t_online_ready_ns != 0) ? t_online_ready_ns : t_loop_start;
         const double actual_elapsed_s = static_cast<double>(
-            std::max<int64_t>(1, static_cast<int64_t>(ss::now_ns() - t_loop_start - warmup_ns))) * 1e-9;
+            std::max<int64_t>(1, static_cast<int64_t>(ss::now_ns() - bench_start_ns - warmup_ns))) * 1e-9;
         const double rss_mib = static_cast<double>(ss::read_rss_kib()) / 1024.0;
         const ss::BenchStats stats = bench.finalize(
             actual_elapsed_s, launch_ms, rss_mib, last_draws, tworld.total_quads(), mesh_ms);
@@ -1369,6 +1374,8 @@ int main(int argc, char** argv) {
     uint64_t last_particle_scan_ns = 0;
     ss::Vec3 last_particle_scan_pos{0.0f, -1000.0f, 0.0f};
     uint64_t last_particle_scan_edit = UINT64_MAX;
+    uint64_t t_online_ready_ns = 0;
+    uint64_t online_ready_frames = 0;
     ss::TexturedMeshData tmd_scratch;
     ss::PlayerInput live_input{};
     double mouse_rem_x = 0.0;
@@ -1424,6 +1431,10 @@ int main(int argc, char** argv) {
         }
 
         if (cfg.auto_quit_seconds > 0.0 && (t_frame_start - t_loop_start) >= auto_quit_ns) {
+            break;
+        }
+        if (cfg.benchmark && !offline_bench && !capture_mode && cfg.auto_quit_seconds <= 0.0 &&
+            t_online_ready_ns != 0 && (t_frame_start - t_online_ready_ns) >= warmup_ns + bench_ns) {
             break;
         }
 
@@ -2112,6 +2123,7 @@ int main(int argc, char** argv) {
                 : 0.0f;
             fp.on_fire_vignette = 0.0f;
             fp.render_scale = cfg.render_scale;
+            fp.fast_pvp = (cfg.quality == "pvp" || cfg.quality == "low");
             fp.season_tint = season_tint_for(cfg.season);
             fp.pbr_strength = cfg.pbr_strength;
             fp.wind_x = (active_weather == "rain") ? 1.85f : 1.0f;
@@ -2782,8 +2794,15 @@ int main(int argc, char** argv) {
         }
 
         ++frame_counter;
+        const bool online_ready = !online_mode ||
+            (session.has_spawned && (use_textured_world ? tworld.total_quads() > 0u : renderer.total_quads() > 0u));
+        if (online_ready) {
+            if (t_online_ready_ns == 0) t_online_ready_ns = t_frame_start;
+            ++online_ready_frames;
+        }
         const bool need_screenshot = !cfg.screenshot_path.empty() && !screenshot_saved &&
-                                     frame_counter >= cfg.screenshot_frame;
+                                     (online_mode ? (online_ready_frames >= cfg.screenshot_frame)
+                                                  : (frame_counter >= cfg.screenshot_frame));
         const bool need_record_frame = recorder.is_active() && recorder.frames_written() < max_record_frames;
         if (need_screenshot || need_record_frame) {
             const uint32_t cw = window.width();
@@ -2903,7 +2922,10 @@ int main(int argc, char** argv) {
         }
 
         if (cfg.benchmark || cfg.auto_quit_seconds > 0.0) {
-            if ((t_frame_start - t_loop_start) >= warmup_ns) {
+            const bool bench_ready = online_mode
+                ? (t_online_ready_ns != 0 && (t_frame_start - t_online_ready_ns) >= warmup_ns)
+                : ((t_frame_start - t_loop_start) >= warmup_ns);
+            if (bench_ready) {
                 bench.record(frame_dt_ns, rm.cpu_submit_ns, swap_ns, rm.gpu_elapsed_ns,
                              rm.visible_sections, input_to_submit_ns);
             }
@@ -2984,8 +3006,9 @@ int main(int argc, char** argv) {
     }
 
     if (cfg.benchmark || cfg.auto_quit_seconds > 0.0) {
+        const uint64_t bench_start_ns = (online_mode && t_online_ready_ns != 0) ? t_online_ready_ns : t_loop_start;
         const double actual_elapsed_s = static_cast<double>(
-            std::max<int64_t>(1, static_cast<int64_t>(ss::now_ns() - t_loop_start - warmup_ns))) * 1e-9;
+            std::max<int64_t>(1, static_cast<int64_t>(ss::now_ns() - bench_start_ns - warmup_ns))) * 1e-9;
         const double rss_mib = static_cast<double>(ss::read_rss_kib()) / 1024.0;
         const uint64_t rep_quads = online_mode ? (use_textured_world ? tworld.total_quads() : renderer.total_quads()) : static_quads;
         const ss::BenchStats stats = bench.finalize(

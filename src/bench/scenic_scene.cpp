@@ -628,7 +628,7 @@ void build_scenic_showcase_world(ChunkWorld& world) {
         const uint32_t h = hash2i(i * 19, -i * 23);
         const int fx = -16 + static_cast<int>(h % 32u);
         const int fz = -18 + static_cast<int>((h >> 8u) % 24u);
-        if (fx >= -10 && fx <= 10 && fz >= -14 && fz <= 2) continue;
+        if (fx >= -10 && fx <= 10 && fz >= -16 && fz <= 2) continue;
         if (world.get_block_state(fx, 64, fz) == blk(2) && world.get_block_state(fx, 65, fz) == 0u) {
             world.set_block_state(fx, 65, fz, (i % 4 == 0) ? blk(38, 1 + (i % 8)) : ((i % 4 == 1) ? blk(37) : blk(31, 1)));
         }
@@ -636,7 +636,7 @@ void build_scenic_showcase_world(ChunkWorld& world) {
 
     // Phase 4 Non-Full Block & Animation Showcase Gallery (sunlit courtyard apron z=-11..-9)
     for (int gx = -9; gx <= 4; ++gx) {
-        for (int gz = -13; gz <= -9; ++gz) {
+        for (int gz = -15; gz <= -9; ++gz) {
             world.set_block_state(gx, 64, gz, blk(2));
             for (int gy = 65; gy <= 69; ++gy) world.set_block_state(gx, gy, gz, 0u);
         }

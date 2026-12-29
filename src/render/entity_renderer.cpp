@@ -343,6 +343,61 @@ void main() {
 }
 )GLSL";
 
+const char* kEntityPvpFS = R"GLSL(
+#version 460 core
+layout(binding = 0) uniform sampler2DArray uSkinArray;
+
+uniform vec3 uEyePos;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform vec3 uGroundBounce;
+uniform vec2 uFogParams;
+
+layout(location = 0) in vec3 vWorldPos;
+layout(location = 1) flat in vec3 vNorm;
+layout(location = 2) in vec3 vUVLayer;
+layout(location = 3) flat in vec3 vTintLin;
+layout(location = 4) flat in float vHurt;
+layout(location = 5) flat in uint vFlags;
+layout(location = 6) in vec3 vShadowPos;
+
+layout(location = 0) out vec4 fragColor;
+
+void main() {
+    vec3 col;
+    if ((vFlags & 4u) != 0u) {
+        col = vTintLin;
+    } else {
+        vec4 tex = texture(uSkinArray, vUVLayer);
+        if ((vFlags & 1u) != 0u && tex.a < 0.5) discard;
+        col = tex.rgb * vTintLin;
+    }
+    if ((vFlags & 8u) != 0u) {
+        fragColor = vec4(col * 2.2, 1.0);
+        return;
+    }
+    vec3 N = vNorm;
+    vec3 toEye = uEyePos - vWorldPos;
+    float dist2 = dot(toEye, toEye);
+    float invDist = inversesqrt(max(dist2, 1e-6));
+    float dist = dist2 * invDist;
+    vec3 V = toEye * invDist;
+    float hemi = N.y * 0.5 + 0.5;
+    vec3 skyAmb = mix(uGroundBounce * 1.05, uSkyZenith * 0.46 + uSkyHorizon * 0.48, 0.25 + 0.75 * hemi);
+    float wrapNdl = max(0.0, (dot(N, uSunDir) + 0.16) * 0.862);
+    vec3 lit = col * (skyAmb * 0.82 + vec3(0.018, 0.022, 0.032) + uSunColor * wrapNdl * 1.05);
+    float rf = 1.0 - max(dot(N, V), 0.0);
+    lit = mix(lit, vec3(1.15, 0.14, 0.12), vHurt * 0.62) + vec3(1.4, 0.25, 0.22) * (rf * rf * rf * vHurt);
+    if (uFogParams.x > 0.0) {
+        float fogFactor = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
+        lit = mix(lit, uSkyHorizon, fogFactor * fogFactor * (3.0 - 2.0 * fogFactor));
+    }
+    fragColor = vec4(lit, 1.0);
+}
+)GLSL";
+
 struct SkinCubeVert {
     float px, py, pz;
     float nx, ny, nz;
@@ -898,6 +953,16 @@ bool EntityRenderer::load_skin_array(const std::string& path) {
 bool EntityRenderer::init(const std::string& skin_pack_path) {
     program_ = gl::build_or_load_cached_program("entity_skinned_v6", kEntityVS, kEntityFS);
     if (!program_) return false;
+    pvp_program_ = gl::build_or_load_cached_program("entity_skinned_pvp_v1", kEntityVS, kEntityPvpFS);
+    if (!pvp_program_) return false;
+    pvp_vp_ = gl::glGetUniformLocation(pvp_program_, "uViewProj");
+    pvp_eye_ = gl::glGetUniformLocation(pvp_program_, "uEyePos");
+    pvp_sun_dir_ = gl::glGetUniformLocation(pvp_program_, "uSunDir");
+    pvp_sun_col_ = gl::glGetUniformLocation(pvp_program_, "uSunColor");
+    pvp_sky_zen_ = gl::glGetUniformLocation(pvp_program_, "uSkyZenith");
+    pvp_sky_hor_ = gl::glGetUniformLocation(pvp_program_, "uSkyHorizon");
+    pvp_ground_col_ = gl::glGetUniformLocation(pvp_program_, "uGroundBounce");
+    pvp_fog_params_ = gl::glGetUniformLocation(pvp_program_, "uFogParams");
     shadow_program_ = gl::build_or_load_cached_program("entity_shadow_v1", kEntityShadowVS, kEntityShadowFS);
     if (!shadow_program_) return false;
     hand_item_prog_ = gl::build_or_load_cached_program("entity_hand_item_v1", kHandItemVS, kHandItemFS);
@@ -1009,6 +1074,7 @@ void EntityRenderer::destroy() {
     if (skin_tex_) { gl::glDeleteTextures(1, &skin_tex_); skin_tex_ = 0; }
     if (hand_item_prog_) { gl::glDeleteProgram(hand_item_prog_); hand_item_prog_ = 0; }
     if (shadow_program_) { gl::glDeleteProgram(shadow_program_); shadow_program_ = 0; }
+    if (pvp_program_) { gl::glDeleteProgram(pvp_program_); pvp_program_ = 0; }
     if (program_) { gl::glDeleteProgram(program_); program_ = 0; }
 }
 
@@ -1162,34 +1228,47 @@ void EntityRenderer::draw_prepared(
     gl::glCullFace(GL_BACK);
     gl::glFrontFace(GL_CCW);
 
-    gl::glUseProgram(program_);
-    gl::glUniformMatrix4fv(u_view_proj_loc_, 1, GL_FALSE, view_proj.m);
-    gl::glUniformMatrix4fv(u_light_vp_loc_, 1, GL_FALSE, lp.light_vp.m);
-    gl::glUniform1f(u_shadow_en_loc_, (lp.shadows_active && lp.shadow_tex != 0u) ? 1.0f : 0.0f);
-    gl::glUniform3f(u_eye_loc_, eye.x, eye.y, eye.z);
-    gl::glUniform3f(u_sun_dir_loc_, lp.sun_dir.x, lp.sun_dir.y, lp.sun_dir.z);
-    gl::glUniform3f(u_sun_col_loc_, lp.sun_col.x, lp.sun_col.y, lp.sun_col.z);
-    gl::glUniform3f(u_sky_zen_loc_, lp.sky_zen.x, lp.sky_zen.y, lp.sky_zen.z);
-    gl::glUniform3f(u_sky_hor_loc_, lp.sky_hor.x, lp.sky_hor.y, lp.sky_hor.z);
-    gl::glUniform3f(u_ground_col_loc_, lp.ground_col.x, lp.ground_col.y, lp.ground_col.z);
-    gl::glUniform2f(u_fog_params_loc_, lp.fog_inv, lp.fog_bias);
+    const bool use_pvp_prog = (!lp.shadows_active || lp.shadow_tex == 0u) && lp.dyn_light_count == 0 && pvp_program_ != 0u;
+    if (use_pvp_prog) {
+        gl::glUseProgram(pvp_program_);
+        gl::glUniformMatrix4fv(pvp_vp_, 1, GL_FALSE, view_proj.m);
+        gl::glUniform3f(pvp_eye_, eye.x, eye.y, eye.z);
+        gl::glUniform3f(pvp_sun_dir_, lp.sun_dir.x, lp.sun_dir.y, lp.sun_dir.z);
+        gl::glUniform3f(pvp_sun_col_, lp.sun_col.x, lp.sun_col.y, lp.sun_col.z);
+        gl::glUniform3f(pvp_sky_zen_, lp.sky_zen.x, lp.sky_zen.y, lp.sky_zen.z);
+        gl::glUniform3f(pvp_sky_hor_, lp.sky_hor.x, lp.sky_hor.y, lp.sky_hor.z);
+        gl::glUniform3f(pvp_ground_col_, lp.ground_col.x, lp.ground_col.y, lp.ground_col.z);
+        gl::glUniform2f(pvp_fog_params_, lp.fog_inv, lp.fog_bias);
+    } else {
+        gl::glUseProgram(program_);
+        gl::glUniformMatrix4fv(u_view_proj_loc_, 1, GL_FALSE, view_proj.m);
+        gl::glUniformMatrix4fv(u_light_vp_loc_, 1, GL_FALSE, lp.light_vp.m);
+        gl::glUniform1f(u_shadow_en_loc_, (lp.shadows_active && lp.shadow_tex != 0u) ? 1.0f : 0.0f);
+        gl::glUniform3f(u_eye_loc_, eye.x, eye.y, eye.z);
+        gl::glUniform3f(u_sun_dir_loc_, lp.sun_dir.x, lp.sun_dir.y, lp.sun_dir.z);
+        gl::glUniform3f(u_sun_col_loc_, lp.sun_col.x, lp.sun_col.y, lp.sun_col.z);
+        gl::glUniform3f(u_sky_zen_loc_, lp.sky_zen.x, lp.sky_zen.y, lp.sky_zen.z);
+        gl::glUniform3f(u_sky_hor_loc_, lp.sky_hor.x, lp.sky_hor.y, lp.sky_hor.z);
+        gl::glUniform3f(u_ground_col_loc_, lp.ground_col.x, lp.ground_col.y, lp.ground_col.z);
+        gl::glUniform2f(u_fog_params_loc_, lp.fog_inv, lp.fog_bias);
 
-    const int n_lights = std::clamp(lp.dyn_light_count, 0, 4);
-    float pos_r[16]{};
-    float cols[16]{};
-    for (int i = 0; i < n_lights; ++i) {
-        pos_r[i * 4 + 0] = lp.dyn_lights[i].pos.x;
-        pos_r[i * 4 + 1] = lp.dyn_lights[i].pos.y;
-        pos_r[i * 4 + 2] = lp.dyn_lights[i].pos.z;
-        pos_r[i * 4 + 3] = 1.0f / std::max(0.25f, lp.dyn_lights[i].radius * lp.dyn_lights[i].radius);
-        cols[i * 4 + 0] = lp.dyn_lights[i].color.x;
-        cols[i * 4 + 1] = lp.dyn_lights[i].color.y;
-        cols[i * 4 + 2] = lp.dyn_lights[i].color.z;
-        cols[i * 4 + 3] = lp.dyn_lights[i].intensity;
+        const int n_lights = std::clamp(lp.dyn_light_count, 0, 4);
+        float pos_r[16]{};
+        float cols[16]{};
+        for (int i = 0; i < n_lights; ++i) {
+            pos_r[i * 4 + 0] = lp.dyn_lights[i].pos.x;
+            pos_r[i * 4 + 1] = lp.dyn_lights[i].pos.y;
+            pos_r[i * 4 + 2] = lp.dyn_lights[i].pos.z;
+            pos_r[i * 4 + 3] = 1.0f / std::max(0.25f, lp.dyn_lights[i].radius * lp.dyn_lights[i].radius);
+            cols[i * 4 + 0] = lp.dyn_lights[i].color.x;
+            cols[i * 4 + 1] = lp.dyn_lights[i].color.y;
+            cols[i * 4 + 2] = lp.dyn_lights[i].color.z;
+            cols[i * 4 + 3] = lp.dyn_lights[i].intensity;
+        }
+        gl::glUniform1i(u_dyn_count_loc_, n_lights);
+        gl::glUniform4fv(u_dyn_pos_r_loc_, 4, pos_r);
+        gl::glUniform4fv(u_dyn_col_loc_, 4, cols);
     }
-    gl::glUniform1i(u_dyn_count_loc_, n_lights);
-    gl::glUniform4fv(u_dyn_pos_r_loc_, 4, pos_r);
-    gl::glUniform4fv(u_dyn_col_loc_, 4, cols);
 
     gl::glBindTextureUnit(0, skin_tex_);
     if (lp.shadows_active && lp.shadow_tex != 0u) {

@@ -291,7 +291,14 @@ def compute_real_lighting(blocks: bytearray):
     return blk_light, sky_light
 
 
+_BULK_CACHE: dict[tuple[int, bool, bool], bytes] = {}
+
+
 def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_stress: bool = False) -> bytes:
+    cache_key = (radius, demo_blocks, lobby_stress)
+    cached = _BULK_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     cols = []
     data_buf = bytearray()
     for cz in range(-radius, radius + 1):
@@ -303,15 +310,16 @@ def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_s
             col_blk_l = bytearray()
             col_sky_l = bytearray()
             for bit, sec in ((3, sec3), (4, sec4)):
-                if any(sec) or (bit == 3 and bitmask == 0):
+                non_empty = any(sec)
+                if non_empty or (bit == 3 and bitmask == 0):
                     bitmask |= (1 << bit)
                     col_blocks.extend(sec)
-                    if lobby_stress:
+                    if lobby_stress and non_empty:
                         bl, sl = compute_real_lighting(sec)
                         col_blk_l.extend(bl)
                         col_sky_l.extend(sl)
                     else:
-                        col_blk_l.extend(b"\xFF" * 2048)
+                        col_blk_l.extend(b"\x00" * 2048 if lobby_stress else b"\xFF" * 2048)
                         col_sky_l.extend(b"\xFF" * 2048)
             cols.append((cx, cz, bitmask))
             data_buf.extend(col_blocks)
@@ -325,7 +333,9 @@ def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_s
     for cx, cz, bm in cols:
         out.extend(struct.pack(">iiH", cx, cz, bm))
     out.extend(data_buf)
-    return bytes(out)
+    result = bytes(out)
+    _BULK_CACHE[cache_key] = result
+    return result
 
 
 class ClientSession:
@@ -617,6 +627,8 @@ def main():
     ap.add_argument("--once", action="store_true")
     args = ap.parse_args()
 
+    if args.lobby_stress:
+        build_map_chunk_bulk_payload(args.chunks, args.demo_blocks, True)
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((args.host, args.port))

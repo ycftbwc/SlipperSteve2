@@ -346,7 +346,7 @@ void main() {
     float sss = 0.0;
     float emissive = isEmissiveFlag ? (uTorchFlicker * 0.55) : 0.0;
 
-    if (dist2 < 144.0) {
+    if (dist2 < 81.0) {
         vec4 nrmTex = texture(uNormalArray, uvL);
         vec4 spcTex = texture(uSpecArray, uvL);
         float nFade = clamp(1.0 - (dist - 4.0) * 0.125, 0.0, 1.0) * uPbrStrength;
@@ -455,6 +455,55 @@ void main() {
 }
 )GLSL";
     return s;
+}
+
+std::string build_world_opaque_pvp_fs() {
+    return R"GLSL(#version 460 core
+layout(binding = 0) uniform sampler2DArray uAlbedoArray;
+
+uniform vec3 uEyePos;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyHorizon;
+uniform vec2 uFogParams;
+uniform float uTorchFlicker;
+
+layout(location = 0) in vec3 vPos;
+layout(location = 1) in vec3 vUVLayer;
+layout(location = 2) in vec3 vAmb;
+layout(location = 3) flat in uint vFlags;
+layout(location = 4) flat in vec3 vTintLin;
+layout(location = 5) flat in vec3 vN;
+layout(location = 6) flat in vec3 vT;
+layout(location = 7) in vec2 vBlkSun;
+layout(location = 8) in vec3 vShadowPos;
+
+layout(location = 0) out vec4 outColor;
+
+void main() {
+    vec4 alb = texture(uAlbedoArray, vUVLayer);
+    uint flags = vFlags;
+    if ((flags & 2u) != 0u) {
+        float lum = dot(alb.rgb, vec3(0.299, 0.587, 0.114));
+        alb.rgb = mix(alb.rgb, vec3(lum) * vTintLin * 1.95, clamp(alb.a, 0.0, 1.0));
+    } else if ((flags & 1u) != 0u) {
+        float sat = max(max(alb.r, alb.g), alb.b) - min(min(alb.r, alb.g), alb.b);
+        if (sat < 0.08) alb.rgb *= vTintLin * 1.35;
+        else if (alb.g < alb.r * 1.15) alb.rgb *= mix(vec3(1.0), vTintLin * 1.35, 0.55);
+    }
+    float ndl = max(dot(vN, uSunDir), 0.0);
+    vec3 blockCol = vec3(1.0, 0.56, 0.22) * vBlkSun.x;
+    vec3 lit = alb.rgb * (vAmb + uSunColor * (vBlkSun.y * ndl * 1.28) + blockCol);
+    if ((flags & 4u) != 0u) lit += alb.rgb * (uTorchFlicker * 2.09);
+    if (uFogParams.x > 0.0) {
+        vec3 toEye = uEyePos - vPos;
+        float dist = length(toEye);
+        float ff = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
+        lit = mix(lit, uSkyHorizon, ff * ff * (3.0 - 2.0 * ff));
+    }
+    outColor = vec4(lit, 1.0);
+}
+)GLSL";
 }
 
 // ---- Cutout Foliage & Alpha-Masked Shader ----
@@ -1044,6 +1093,51 @@ void main() {
 }
 )GLSL";
 
+const char* kSkyDayFS = R"GLSL(#version 460 core
+layout(binding = 3) uniform sampler2D uCloudTex;
+
+uniform vec3 uSunDir;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform float uTime;
+uniform float uDayFactor;
+uniform float uCloudsEnabled;
+uniform float uWetness;
+
+layout(location = 0) in vec3 vRayDir;
+layout(location = 0) out vec4 outColor;
+
+void main() {
+    vec3 dir = normalize(vRayDir);
+    float grad = sqrt(clamp(dir.y, 0.0, 1.0));
+    vec3 col = mix(uSkyHorizon, uSkyZenith, grad);
+    float sunDot = max(dot(dir, uSunDir), 0.0);
+    float s2 = sunDot * sunDot;
+    float s4 = s2 * s2;
+    float s8 = s4 * s4;
+    float s16 = s8 * s8;
+    float s32 = s16 * s16;
+    float sunClear = 1.0 - uWetness * 0.90;
+    col += vec3(1.0, 0.46, 0.16) * (s2 * sunDot * 0.25 * sunClear);
+    col += vec3(1.0, 0.85, 0.65) * (s32 * 0.85 * uDayFactor * sunClear);
+    col += vec3(11.0, 8.5, 5.8) * smoothstep(0.9988, 0.99945, sunDot) * sunClear;
+    if (uCloudsEnabled > 0.5 && dir.y > 0.02) {
+        vec2 uv1 = dir.xz / (dir.y + 0.18) * 0.24 + vec2(uTime * 0.0045, uTime * 0.0018);
+        vec4 c1 = texture(uCloudTex, uv1);
+        float cLo = mix(0.42, 0.22, uWetness);
+        float cHi = mix(0.76, 0.62, uWetness);
+        float density = smoothstep(cLo, cHi, c1.r);
+        float litTop = clamp(0.60 - dot(c1.gb * 2.0 - 1.0, uSunDir.xz) * 1.55, 0.0, 1.0);
+        vec3 shadowCol = mix(uSkyHorizon * 0.78, uSkyZenith * 0.72 + uSkyHorizon * 0.40, 0.35);
+        shadowCol = mix(shadowCol, vec3(0.08, 0.10, 0.13) * (0.30 + 0.70 * uDayFactor), uWetness * 0.82);
+        vec3 brightCol = mix(vec3(1.0, 0.96, 0.91) * (0.12 + 1.15 * uDayFactor), uSkyHorizon * 0.72, uWetness * 0.78);
+        vec3 cloudCol = mix(shadowCol, brightCol, litTop);
+        col = mix(col, cloudCol, density * smoothstep(0.02, 0.25, dir.y) * mix(0.82, 0.95, uWetness));
+    }
+    outColor = vec4(col, 1.0);
+}
+)GLSL";
+
 // ---- ACES Filmic Resolve + Mood Color Grading + Vignette ----
 const char* kResolveVS = R"GLSL(#version 460 core
 layout(location = 0) out vec2 vUV;
@@ -1116,8 +1210,6 @@ void main() {
     vec3 outHdr = hM;
     if (range >= max(0.04, lMax * 0.12)) {
         outHdr = mix(hM, (hN + hS + hE + hW) * 0.25, clamp((range - 0.04) * 2.0, 0.0, 0.5));
-    } else if (range > 0.005) {
-        outHdr = max(vec3(0.0), hM + (hM - (hN + hS + hE + hW) * 0.25) * 0.14);
     }
     vec3 x = max(outHdr * uExposure, vec3(0.0));
     vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -2517,9 +2609,36 @@ void build_textured_section_mesh(
                         }
                         break;
                     }
-                    case SHAPE_POT:
+                    case SHAPE_POT: {
                         emit_full_box(out, kind, st, fx + 0.3125f, fy, fz + 0.3125f, fx + 0.6875f, fy + 0.375f, fz + 0.6875f, pal, lp, at, false);
+                        if (meta > 0) {
+                            const uint16_t fl_st = static_cast<uint16_t>(38u << 4);
+                            const uint16_t fl_l = pal.layer_for_face(fl_st, FACE_POS_Z);
+                            if (fl_l != 0xFFFFu) {
+                                const uint16_t fl_f = pal.flags_for_face(fl_st, FACE_POS_Z);
+                                const uint32_t lf = pack_layer_flags(fl_l, fl_f, FACE_POS_Z, false, true, false);
+                                const uint32_t fl_at = uniform_ao_tint(3, 0xFFFFFFu);
+                                const float cx0 = fx + 0.26f, cx1 = fx + 0.74f;
+                                const float cz0 = fz + 0.26f, cz1 = fz + 0.74f;
+                                const float yb = fy + 0.32f, yt = fy + 0.88f;
+                                TexturedQuad q1{};
+                                q1.p0[0] = cx0; q1.p0[1] = yt; q1.p0[2] = cz0;
+                                q1.du[0] = cx1 - cx0; q1.du[2] = cz1 - cz0;
+                                q1.dv[1] = -(yt - yb);
+                                q1.layer_flags = lf; q1.sky_blk = lp; q1.ao_tint = fl_at;
+                                q1.uv0[0] = 0; q1.uv0[1] = 0; q1.uv_size[0] = 1; q1.uv_size[1] = 1;
+                                out.cutout.push_back(q1);
+                                TexturedQuad q2{};
+                                q2.p0[0] = cx1; q2.p0[1] = yt; q2.p0[2] = cz0;
+                                q2.du[0] = cx0 - cx1; q2.du[2] = cz1 - cz0;
+                                q2.dv[1] = -(yt - yb);
+                                q2.layer_flags = lf; q2.sky_blk = lp; q2.ao_tint = fl_at;
+                                q2.uv0[0] = 0; q2.uv0[1] = 0; q2.uv_size[0] = 1; q2.uv_size[1] = 1;
+                                out.cutout.push_back(q2);
+                            }
+                        }
                         break;
+                    }
                     case SHAPE_LEVER: {
                         const int dir = meta & 7;
                         emit_full_box(out, kind, (4u << 4), fx + 0.34f, fy, fz + 0.34f, fx + 0.66f, fy + 0.1875f, fz + 0.66f, pal, lp, at);
@@ -2765,14 +2884,19 @@ bool TexturedWorldRenderer::create_shaders() {
     };
 
     const std::string op_lean = build_world_opaque_fs(false);
-    op_prog_ = gl::build_or_load_cached_program("tworld_op_v10", kWorldOpaqueVS, op_lean.c_str());
+    op_prog_ = gl::build_or_load_cached_program("tworld_op_v11", kWorldOpaqueVS, op_lean.c_str());
     if (!op_prog_) return false;
     load_wu(op_prog_, op_u_);
 
     const std::string op_fx = build_world_opaque_fs(true);
-    op_fx_prog_ = gl::build_or_load_cached_program("tworld_op_fx_v10", kWorldOpaqueVS, op_fx.c_str());
+    op_fx_prog_ = gl::build_or_load_cached_program("tworld_op_fx_v11", kWorldOpaqueVS, op_fx.c_str());
     if (!op_fx_prog_) return false;
     load_wu(op_fx_prog_, op_fx_u_);
+
+    const std::string op_pvp = build_world_opaque_pvp_fs();
+    op_pvp_prog_ = gl::build_or_load_cached_program("tworld_op_pvp_v1", kWorldOpaqueVS, op_pvp.c_str());
+    if (!op_pvp_prog_) return false;
+    load_wu(op_pvp_prog_, op_pvp_u_);
 
     cu_prog_ = gl::build_or_load_cached_program("tworld_cu_v8", kWorldCutoutVS, kWorldCutoutFS);
     if (!cu_prog_) return false;
@@ -2809,8 +2933,19 @@ bool TexturedWorldRenderer::create_shaders() {
     s_u_underwater_ = gl::glGetUniformLocation(sky_prog_, "uUnderwater");
     s_u_in_lava_ = gl::glGetUniformLocation(sky_prog_, "uInLava");
 
+    sky_day_prog_ = gl::build_or_load_cached_program("tworld_sky_day_v1", kSkyVS, kSkyDayFS);
+    if (!sky_day_prog_) return false;
+    s_d_inv_vp_ = gl::glGetUniformLocation(sky_day_prog_, "uInvVP");
+    s_d_sun_dir_ = gl::glGetUniformLocation(sky_day_prog_, "uSunDir");
+    s_d_zen_ = gl::glGetUniformLocation(sky_day_prog_, "uSkyZenith");
+    s_d_hor_ = gl::glGetUniformLocation(sky_day_prog_, "uSkyHorizon");
+    s_d_time_ = gl::glGetUniformLocation(sky_day_prog_, "uTime");
+    s_d_day_ = gl::glGetUniformLocation(sky_day_prog_, "uDayFactor");
+    s_d_clouds_ = gl::glGetUniformLocation(sky_day_prog_, "uCloudsEnabled");
+    s_d_wetness_ = gl::glGetUniformLocation(sky_day_prog_, "uWetness");
+
     const std::string res_fxaa_fast = build_resolve_fxaa_fast_fs();
-    resolve_fxaa_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_v5", kResolveVS, res_fxaa_fast.c_str());
+    resolve_fxaa_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_v6", kResolveVS, res_fxaa_fast.c_str());
     if (!resolve_fxaa_prog_) return false;
     r_fxaa_inv_res_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uInvRes");
     r_fxaa_exposure_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uExposure");
@@ -3756,8 +3891,9 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
 
     if (op_vbo_ && op_count_ > 0u) {
         const bool need_op_fx = (last_light_.dyn_light_count > 0 || p.wetness > 0.01f || p.underwater || p.in_lava);
-        const WorldUniforms& ou = need_op_fx ? op_fx_u_ : op_u_;
-        gl::glUseProgram(need_op_fx ? op_fx_prog_ : op_prog_);
+        const bool use_op_pvp = (p.fast_pvp && !need_op_fx && op_pvp_prog_ != 0u);
+        const WorldUniforms& ou = use_op_pvp ? op_pvp_u_ : (need_op_fx ? op_fx_u_ : op_u_);
+        gl::glUseProgram(use_op_pvp ? op_pvp_prog_ : (need_op_fx ? op_fx_prog_ : op_prog_));
         bind_world_uniforms(ou);
         gl::glVertexArrayVertexBuffer(quad_vao_, 0, op_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
         float last_fade = 1.0f;
@@ -3817,25 +3953,38 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         gl::glDepthMask(GL_FALSE);
         gl::glDisable(GL_CULL_FACE);
         gl::glBindTextureUnit(3, cloud_tex_);
-        gl::glUseProgram(sky_prog_);
-        gl::glUniformMatrix4fv(s_u_inv_vp_, 1, GL_FALSE, inv_vp.m);
-        gl::glUniform3f(s_u_eye_, p.eye.x, p.eye.y, p.eye.z);
-        gl::glUniform3f(s_u_sun_dir_, sun_dir.x, sun_dir.y, sun_dir.z);
-        if (s_u_moon_right_ >= 0) {
-            const Vec3 m_dir{-sun_dir.x, -sun_dir.y, -sun_dir.z};
-            const Vec3 mr = normalize(vcross({0.0f, 1.0f, 0.0f}, m_dir) + Vec3{1e-4f, 0.0f, 0.0f});
-            gl::glUniform3f(s_u_moon_right_, mr.x, mr.y, mr.z);
+        const bool use_sky_day = (p.dimension == 0 && day_factor > 0.35f && !p.underwater && !p.in_lava && sky_day_prog_ != 0u);
+        if (use_sky_day) {
+            gl::glUseProgram(sky_day_prog_);
+            gl::glUniformMatrix4fv(s_d_inv_vp_, 1, GL_FALSE, inv_vp.m);
+            gl::glUniform3f(s_d_sun_dir_, sun_dir.x, sun_dir.y, sun_dir.z);
+            gl::glUniform3f(s_d_zen_, sky_zen.x, sky_zen.y, sky_zen.z);
+            gl::glUniform3f(s_d_hor_, sky_hor.x, sky_hor.y, sky_hor.z);
+            gl::glUniform1f(s_d_time_, p.time_sec);
+            gl::glUniform1f(s_d_day_, day_factor);
+            gl::glUniform1f(s_d_clouds_, p.clouds_enabled ? 1.0f : 0.0f);
+            gl::glUniform1f(s_d_wetness_, p.wetness);
+        } else {
+            gl::glUseProgram(sky_prog_);
+            gl::glUniformMatrix4fv(s_u_inv_vp_, 1, GL_FALSE, inv_vp.m);
+            gl::glUniform3f(s_u_eye_, p.eye.x, p.eye.y, p.eye.z);
+            gl::glUniform3f(s_u_sun_dir_, sun_dir.x, sun_dir.y, sun_dir.z);
+            if (s_u_moon_right_ >= 0) {
+                const Vec3 m_dir{-sun_dir.x, -sun_dir.y, -sun_dir.z};
+                const Vec3 mr = normalize(vcross({0.0f, 1.0f, 0.0f}, m_dir) + Vec3{1e-4f, 0.0f, 0.0f});
+                gl::glUniform3f(s_u_moon_right_, mr.x, mr.y, mr.z);
+            }
+            gl::glUniform3f(s_u_zen_, sky_zen.x, sky_zen.y, sky_zen.z);
+            gl::glUniform3f(s_u_hor_, sky_hor.x, sky_hor.y, sky_hor.z);
+            gl::glUniform1f(s_u_time_, p.time_sec);
+            gl::glUniform1f(s_u_tod_, p.time_of_day);
+            gl::glUniform1f(s_u_day_, day_factor);
+            gl::glUniform1f(s_u_clouds_, p.clouds_enabled ? 1.0f : 0.0f);
+            if (s_u_wetness_ >= 0) gl::glUniform1f(s_u_wetness_, p.wetness);
+            gl::glUniform1i(s_u_dim_, p.dimension);
+            gl::glUniform1f(s_u_underwater_, p.underwater ? 1.0f : 0.0f);
+            if (s_u_in_lava_ >= 0) gl::glUniform1f(s_u_in_lava_, p.in_lava ? 1.0f : 0.0f);
         }
-        gl::glUniform3f(s_u_zen_, sky_zen.x, sky_zen.y, sky_zen.z);
-        gl::glUniform3f(s_u_hor_, sky_hor.x, sky_hor.y, sky_hor.z);
-        gl::glUniform1f(s_u_time_, p.time_sec);
-        gl::glUniform1f(s_u_tod_, p.time_of_day);
-        gl::glUniform1f(s_u_day_, day_factor);
-        gl::glUniform1f(s_u_clouds_, p.clouds_enabled ? 1.0f : 0.0f);
-        if (s_u_wetness_ >= 0) gl::glUniform1f(s_u_wetness_, p.wetness);
-        gl::glUniform1i(s_u_dim_, p.dimension);
-        gl::glUniform1f(s_u_underwater_, p.underwater ? 1.0f : 0.0f);
-        if (s_u_in_lava_ >= 0) gl::glUniform1f(s_u_in_lava_, p.in_lava ? 1.0f : 0.0f);
         gl::glBindVertexArray(dummy_vao_);
         gl::glDrawArraysInstanced(GL_TRIANGLES, 0, 3, 1);
         ++stats.draw_calls;
@@ -3991,9 +4140,11 @@ void TexturedWorldRenderer::destroy() {
     destroy_hdr_fbo();
     if (op_prog_) { gl::glDeleteProgram(op_prog_); op_prog_ = 0; }
     if (op_fx_prog_) { gl::glDeleteProgram(op_fx_prog_); op_fx_prog_ = 0; }
+    if (op_pvp_prog_) { gl::glDeleteProgram(op_pvp_prog_); op_pvp_prog_ = 0; }
     if (cu_prog_) { gl::glDeleteProgram(cu_prog_); cu_prog_ = 0; }
     if (tr_prog_) { gl::glDeleteProgram(tr_prog_); tr_prog_ = 0; }
     if (sky_prog_) { gl::glDeleteProgram(sky_prog_); sky_prog_ = 0; }
+    if (sky_day_prog_) { gl::glDeleteProgram(sky_day_prog_); sky_day_prog_ = 0; }
     if (shadow_op_prog_) { gl::glDeleteProgram(shadow_op_prog_); shadow_op_prog_ = 0; }
     if (shadow_cu_prog_) { gl::glDeleteProgram(shadow_cu_prog_); shadow_cu_prog_ = 0; }
     if (resolve_fxaa_prog_) { gl::glDeleteProgram(resolve_fxaa_prog_); resolve_fxaa_prog_ = 0; }

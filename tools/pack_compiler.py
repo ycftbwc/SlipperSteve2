@@ -482,11 +482,11 @@ def block_face_specs(bid: int, meta: int) -> tuple[FaceSpec, ...]:
         return all6(FaceSpec(_c(f"{WOOD_MOD[w]}_planks", f"planks_{WOOD_18[w]}"), 0, "wood"))
     if bid == 139:
         return all6(FaceSpec(_c("mossy_cobblestone", "cobblestone_mossy") if meta == 1 else _c("cobblestone"), 0, "stone"))
-    if bid == 140:  # flower_pot
+    if bid == 140:  # flower_pot (crop opaque terracotta wall so borders never render black)
         return top_bot_side(
             FaceSpec(_c("dirt"), 0, "dirt"),
-            FaceSpec(_c("flower_pot"), 0, "stone"),
-            FaceSpec(_c("flower_pot"), 0, "stone"),
+            FaceSpec(_c("__flower_pot_wall__", "flower_pot"), 0, "stone"),
+            FaceSpec(_c("__flower_pot_wall__", "flower_pot"), 0, "stone"),
         )
     if bid == 141:
         st = min(3, meta >> 1)
@@ -728,6 +728,12 @@ class ZipPackIndex:
             virt["__skull_front__"] = np.array(sk.crop((8 * s, 8 * s, 16 * s, 16 * s)), dtype=np.uint8, copy=True)
             virt["__skull_side__"] = np.array(sk.crop((0 * s, 8 * s, 8 * s, 16 * s)), dtype=np.uint8, copy=True)
             virt["__skull_top__"] = np.array(sk.crop((8 * s, 0 * s, 16 * s, 8 * s)), dtype=np.uint8, copy=True)
+        fp_m = self.by_stem.get("flower_pot")
+        if fp_m:
+            with self.zf.open(fp_m, "r") as fp:
+                pot = Image.open(fp).convert("RGBA")
+            s = max(1, pot.width // 64)
+            virt["__flower_pot_wall__"] = np.array(pot.crop((20 * s, 40 * s, 44 * s, 64 * s)), dtype=np.uint8, copy=True)
         return virt
 
 
