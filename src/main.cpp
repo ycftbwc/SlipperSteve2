@@ -615,8 +615,9 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         fp.fast_pvp = (cfg.quality == "pvp" || cfg.quality == "low");
         fp.occlusion_culling = cfg.occlusion_culling;
         fp.spherical_culling = cfg.spherical_culling;
-        fp.rcas_sharpen = cfg.rcas_sharpen && !fp.fast_pvp;
+        fp.rcas_sharpen = cfg.rcas_sharpen || (fp.render_scale < 0.99f);
         fp.rcas_strength = cfg.rcas_strength;
+        fp.pbr_maps = cfg.pbr_maps;
         fp.season_tint = season_tint_for(cfg.season);
         fp.pbr_strength = cfg.pbr_strength;
         fp.wind_x = (cfg.weather == "rain") ? 1.85f : 1.0f;
@@ -2179,8 +2180,9 @@ int main(int argc, char** argv) {
             fp.fast_pvp = (cfg.quality == "pvp" || cfg.quality == "low");
             fp.occlusion_culling = cfg.occlusion_culling;
             fp.spherical_culling = cfg.spherical_culling;
-            fp.rcas_sharpen = cfg.rcas_sharpen && !fp.fast_pvp;
+            fp.rcas_sharpen = cfg.rcas_sharpen || (fp.render_scale < 0.99f);
             fp.rcas_strength = cfg.rcas_strength;
+            fp.pbr_maps = cfg.pbr_maps;
             tworld.set_target_fbo(window.target_fbo());
             fp.season_tint = season_tint_for(cfg.season);
             fp.pbr_strength = cfg.pbr_strength;
@@ -2270,7 +2272,7 @@ int main(int argc, char** argv) {
             hud_2d_state = renderer.end_world_pass(rm, world_pass_t0, draw_hud, window.target_fbo());
             last_vis_sections = rm.visible_sections;
         }
-        if (rm.draw_calls > last_draw_calls) last_draw_calls = rm.draw_calls;
+        last_draw_calls = rm.draw_calls;
         if (rm.gpu_elapsed_ns > 0) {
             live_gpu_ms = static_cast<double>(rm.gpu_elapsed_ns) * 1e-6;
         }

@@ -149,7 +149,7 @@ struct Config {
     bool showcase = false;
     std::string preset = "overview";            // overview | village | cave | water | combat
     bool combat_stress = false;
-    bool fxaa = true;
+    bool fxaa = false;
     float time_of_day = 1800.0f;                // MC ticks 0..24000 (1800 = golden morning)
     bool has_camera = false;
     float cam_x = 0.0f, cam_y = 75.0f, cam_z = -28.0f;
@@ -167,7 +167,7 @@ struct Config {
     std::string quality = "balanced";           // low | balanced | high | ultra | pvp
     std::string mood = "natural";               // natural | vibrant | cinematic | nostalgia | horror
     std::string weather = "clear";              // clear | rain | snow
-    std::string particles = "all";              // all | decreased | minimal | off
+    std::string particles = "decreased";        // all | decreased | minimal | off
     int shadow_res = -1;                        // -1 = auto from quality (0, 512, 768, 1024)
     bool shadows = true;
     bool dynamic_lights = true;
@@ -180,19 +180,16 @@ struct Config {
     bool connected_textures = true;
     std::string season = "default";             // default | spring | summer | autumn | winter
     float pbr_strength = 1.0f;                  // 0.25 .. 1.0
+    bool pbr_maps = false;                      // LabPBR normal/spec fetches (default on in high/ultra)
     bool show_f3 = false;
     bool show_fps_corner = false;
     bool cinematic_camera = false;
     float zoom_factor = 3.5f;
-    bool rcas_sharpen = true;
+    bool rcas_sharpen = false;
     float rcas_strength = 0.25f;
     bool adaptive_fps = false;
 
-    float effective_render_scale(uint32_t win_w, uint32_t win_h) const {
-        if (render_scale_explicit) return render_scale;
-        if (quality == "balanced" && static_cast<uint64_t>(win_w) * win_h > 1366ULL * 768ULL) {
-            return 0.75f;
-        }
+    float effective_render_scale(uint32_t /*win_w*/, uint32_t /*win_h*/) const {
         return render_scale;
     }
 
@@ -371,6 +368,8 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
         {"--cinematic", &Config::cinematic_camera, true},
         {"--rcas", &Config::rcas_sharpen, true},
         {"--no-rcas", &Config::rcas_sharpen, false},
+        {"--pbr", &Config::pbr_maps, true},
+        {"--no-pbr", &Config::pbr_maps, false},
         {"--adaptive-fps", &Config::adaptive_fps, true},
         {"--no-adaptive-fps", &Config::adaptive_fps, false},
     };
@@ -379,6 +378,9 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
     bool shadows_explicit = false;
     bool dyn_lights_explicit = false;
     bool particles_explicit = false;
+    bool fxaa_explicit = false;
+    bool rcas_explicit = false;
+    bool pbr_explicit = false;
     for (int i = 1; i < argc; ++i) {
         const char* raw_a = argv[i];
         const char* eq = (std::strncmp(raw_a, "--", 2) == 0) ? std::strchr(raw_a, '=') : nullptr;
@@ -511,6 +513,9 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 cfg.*(bf.member) = bf.value;
                 if (bf.member == &Config::shadows) shadows_explicit = true;
                 if (bf.member == &Config::dynamic_lights) dyn_lights_explicit = true;
+                if (bf.member == &Config::fxaa) fxaa_explicit = true;
+                if (bf.member == &Config::rcas_sharpen) rcas_explicit = true;
+                if (bf.member == &Config::pbr_maps) pbr_explicit = true;
                 matched_bool = true;
                 break;
             }
@@ -734,10 +739,22 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             return CliParseStatus::Error;
         }
     }
-    if (cfg.quality == "pvp") {
+    if (cfg.quality == "pvp" || cfg.quality == "low") {
         if (!shadows_explicit) cfg.shadows = false;
         if (!dyn_lights_explicit) cfg.dynamic_lights = false;
         if (!particles_explicit) cfg.particles = "minimal";
+        if (!fxaa_explicit) cfg.fxaa = false;
+        if (!rcas_explicit) cfg.rcas_sharpen = false;
+        if (!pbr_explicit) cfg.pbr_maps = false;
+    } else if (cfg.quality == "high" || cfg.quality == "ultra") {
+        if (!particles_explicit) cfg.particles = "all";
+        if (!fxaa_explicit) cfg.fxaa = true;
+        if (!pbr_explicit) cfg.pbr_maps = true;
+    } else {
+        if (!particles_explicit) cfg.particles = "decreased";
+        if (!fxaa_explicit) cfg.fxaa = false;
+        if (!rcas_explicit) cfg.rcas_sharpen = false;
+        if (!pbr_explicit) cfg.pbr_maps = false;
     }
     if (cfg.low_latency) {
         cfg.disable_glthread = true;

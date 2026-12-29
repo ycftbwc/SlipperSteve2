@@ -267,6 +267,7 @@ uniform float uTorchFlicker;
 uniform float uShadowEnabled;
 uniform float uPbrStrength;
 uniform float uTime;
+uniform float uDirectExp;
 )GLSL";
     if (with_fx) {
         s += R"GLSL(
@@ -350,7 +351,7 @@ void main() {
     float sss = 0.0;
     float emissive = isEmissiveFlag ? (uTorchFlicker * 0.55) : 0.0;
 
-    if (dist2 < 81.0) {
+    if (uPbrStrength > 0.01 && dist2 < 81.0) {
         vec4 nrmTex = texture(uNormalArray, uvL);
         vec4 spcTex = texture(uSpecArray, uvL);
         float nFade = clamp(1.0 - (dist - 4.0) * 0.125, 0.0, 1.0) * uPbrStrength;
@@ -455,10 +456,88 @@ void main() {
         lit = mix(lit, fogCol, fogFactor);
     }
 
+    if (uDirectExp > 0.0) {
+        vec3 x = max(lit * uDirectExp, vec3(0.0));
+        vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+        vec3 s = sqrt(m);
+        lit = mix(s, sqrt(s), 0.182);
+    }
+
     outColor = vec4(lit, 1.0);
 }
 )GLSL";
     return s;
+}
+
+std::string build_world_opaque_bal_fs() {
+    return R"GLSL(#version 460 core
+layout(binding = 0) uniform sampler2DArray uAlbedoArray;
+layout(binding = 4) uniform sampler2DShadow uShadowMap;
+
+uniform vec3 uEyePos;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyHorizon;
+uniform vec2 uFogParams;
+uniform float uTorchFlicker;
+uniform float uShadowEnabled;
+uniform float uDirectExp;
+
+layout(location = 0) in vec3 vPos;
+layout(location = 1) in vec3 vUVLayer;
+layout(location = 2) in vec3 vAmb;
+layout(location = 3) flat in uint vFlags;
+layout(location = 4) flat in vec3 vTintLin;
+layout(location = 5) flat in vec3 vN;
+layout(location = 6) flat in vec3 vT;
+layout(location = 7) in vec2 vBlkSun;
+layout(location = 8) in vec3 vShadowPos;
+
+layout(location = 0) out vec4 outColor;
+
+void main() {
+    vec4 alb = texture(uAlbedoArray, vUVLayer);
+    uint flags = vFlags;
+    if ((flags & 2u) != 0u) {
+        float lum = dot(alb.rgb, vec3(0.299, 0.587, 0.114));
+        alb.rgb = mix(alb.rgb, vec3(lum) * vTintLin * 1.95, clamp(alb.a, 0.0, 1.0));
+    } else if ((flags & 1u) != 0u) {
+        float sat = max(max(alb.r, alb.g), alb.b) - min(min(alb.r, alb.g), alb.b);
+        if (sat < 0.08) alb.rgb *= vTintLin * 1.35;
+        else if (alb.g < alb.r * 1.15) alb.rgb *= mix(vec3(1.0), vTintLin * 1.35, 0.55);
+    }
+    vec3 toEye = uEyePos - vPos;
+    float dist2 = dot(toEye, toEye);
+    float skySun = vBlkSun.y;
+    float shadow = 1.0;
+    if (uShadowEnabled > 0.5 && dist2 < 784.0 && skySun > 0.02 && dot(vN, uSunDir) > -0.15) {
+        float dist = sqrt(max(dist2, 1e-6));
+        float sh = texture(uShadowMap, vShadowPos);
+        shadow = mix(sh, 1.0, clamp((dist - 22.0) * 0.166667, 0.0, 1.0));
+    }
+    float ndl = max(dot(vN, uSunDir), 0.0);
+    vec3 blockCol = vec3(1.0, 0.56, 0.22) * vBlkSun.x;
+    vec3 lit = alb.rgb * (vAmb + uSunColor * (skySun * shadow * ndl * 1.28) + blockCol);
+    if ((flags & 4u) != 0u) lit += alb.rgb * (uTorchFlicker * 2.09);
+    if (uFogParams.x > 0.0) {
+        float invDist = inversesqrt(max(dist2, 1e-6));
+        float dist = dist2 * invDist;
+        float ff = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
+        ff = ff * ff * (3.0 - 2.0 * ff);
+        float m1 = max(dot(-(toEye * invDist), uSunDir), 0.0);
+        float m2 = m1 * m1;
+        vec3 fogCol = mix(uSkyHorizon, uSunColor * 0.95, m2 * m2 * m2 * 0.28);
+        lit = mix(lit, fogCol, ff);
+    }
+    if (uDirectExp > 0.0) {
+        vec3 x = max(lit * uDirectExp, vec3(0.0));
+        vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+        vec3 s = sqrt(m);
+        lit = mix(s, sqrt(s), 0.182);
+    }
+    outColor = vec4(lit, 1.0);
+}
+)GLSL";
 }
 
 std::string build_world_opaque_pvp_fs() {
@@ -3111,14 +3190,19 @@ bool TexturedWorldRenderer::create_shaders() {
     };
 
     const std::string op_lean = build_world_opaque_fs(false);
-    op_prog_ = gl::build_or_load_cached_program("tworld_op_v11", kWorldOpaqueVS, op_lean.c_str());
+    op_prog_ = gl::build_or_load_cached_program("tworld_op_v12", kWorldOpaqueVS, op_lean.c_str());
     if (!op_prog_) return false;
     load_wu(op_prog_, op_u_);
 
     const std::string op_fx = build_world_opaque_fs(true);
-    op_fx_prog_ = gl::build_or_load_cached_program("tworld_op_fx_v11", kWorldOpaqueVS, op_fx.c_str());
+    op_fx_prog_ = gl::build_or_load_cached_program("tworld_op_fx_v12", kWorldOpaqueVS, op_fx.c_str());
     if (!op_fx_prog_) return false;
     load_wu(op_fx_prog_, op_fx_u_);
+
+    const std::string op_bal = build_world_opaque_bal_fs();
+    op_bal_prog_ = gl::build_or_load_cached_program("tworld_op_bal_v1", kWorldOpaqueVS, op_bal.c_str());
+    if (!op_bal_prog_) return false;
+    load_wu(op_bal_prog_, op_bal_u_);
 
     const std::string op_pvp = build_world_opaque_pvp_fs();
     op_pvp_prog_ = gl::build_or_load_cached_program("tworld_op_pvp_v2", kWorldOpaqueVS, op_pvp.c_str());
@@ -3681,9 +3765,9 @@ void TexturedWorldRenderer::free_section_allocs(TexturedSectionMesh& sm) {
 }
 
 bool TexturedWorldRenderer::use_direct_pvp(const TexturedFrameParams& p) const {
-    return p.fast_pvp && !p.bloom_enabled && !p.rcas_sharpen && p.mood_id == 0 &&
-           p.render_scale >= 0.99f && !p.underwater && !p.in_lava &&
-           p.dyn_light_count == 0 && p.wetness <= 0.01f &&
+    return !p.fxaa && !p.rcas_sharpen && !p.bloom_enabled &&
+           p.render_scale >= 0.99f && p.mood_id == 0 &&
+           !p.underwater && !p.in_lava &&
            p.hurt_vignette <= 0.01f && p.low_hp_vignette <= 0.01f && p.on_fire_vignette <= 0.01f &&
            op_pvp_prog_ != 0u;
 }
@@ -4302,7 +4386,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         if (u.wind_vec >= 0) gl::glUniform2f(u.wind_vec, p.wind_x, p.wind_z);
         if (u.player_pos >= 0) gl::glUniform3f(u.player_pos, p.player_pos.x, p.player_pos.y, p.player_pos.z);
         if (u.season_tint >= 0) gl::glUniform3f(u.season_tint, p.season_tint.x, p.season_tint.y, p.season_tint.z);
-        if (u.pbr_strength >= 0) gl::glUniform1f(u.pbr_strength, p.pbr_strength);
+        if (u.pbr_strength >= 0) gl::glUniform1f(u.pbr_strength, p.pbr_maps ? p.pbr_strength : 0.0f);
         if (u.mood_id >= 0) gl::glUniform1i(u.mood_id, p.mood_id);
         if (u.direct_exp >= 0) gl::glUniform1f(u.direct_exp, direct_exp_u);
     };
@@ -4425,7 +4509,12 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
 
     if (op_vbo_ && op_count_ > 0u && mdi_ptr_) {
         const bool global_op_fx = (p.wetness > 0.01f || p.underwater || p.in_lava);
-        const bool use_op_pvp = (p.fast_pvp && !global_op_fx && op_pvp_prog_ != 0u);
+        const uint32_t lean_prog = (!p.pbr_maps && !shadows_active && op_pvp_prog_ != 0u) ? op_pvp_prog_
+                                 : (!p.pbr_maps && op_bal_prog_ != 0u) ? op_bal_prog_
+                                 : op_prog_;
+        const WorldUniforms& lean_u = (lean_prog == op_pvp_prog_) ? op_pvp_u_
+                                    : (lean_prog == op_bal_prog_) ? op_bal_u_
+                                    : op_u_;
         op_fx_secs_.clear();
         op_fade_secs_.clear();
 
@@ -4447,8 +4536,8 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         }
         const uint32_t lean_cnt = mdi_cursor_ - lean_start;
         if (lean_cnt > 0u) {
-            gl::glUseProgram(use_op_pvp ? op_pvp_prog_ : op_prog_);
-            bind_world_uniforms(use_op_pvp ? op_pvp_u_ : op_u_);
+            gl::glUseProgram(lean_prog);
+            bind_world_uniforms(lean_u);
             gl::glVertexArrayVertexBuffer(quad_vao_, 0, op_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
             gl::glMultiDrawArraysIndirect(
                 GL_TRIANGLE_STRIP,
@@ -4477,8 +4566,8 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
 
         // Fallback loop only for briefly fading-in newly streamed sections (<0.35s)
         if (!op_fade_secs_.empty()) {
-            gl::glUseProgram(use_op_pvp ? op_pvp_prog_ : op_prog_);
-            const WorldUniforms& ou = use_op_pvp ? op_pvp_u_ : op_u_;
+            gl::glUseProgram(lean_prog);
+            const WorldUniforms& ou = lean_u;
             bind_world_uniforms(ou);
             gl::glVertexArrayVertexBuffer(quad_vao_, 0, op_vbo_, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
             for (uint32_t idx : op_fade_secs_) {
@@ -4799,6 +4888,7 @@ void TexturedWorldRenderer::destroy() {
     destroy_hdr_fbo();
     if (op_prog_) { gl::glDeleteProgram(op_prog_); op_prog_ = 0; }
     if (op_fx_prog_) { gl::glDeleteProgram(op_fx_prog_); op_fx_prog_ = 0; }
+    if (op_bal_prog_) { gl::glDeleteProgram(op_bal_prog_); op_bal_prog_ = 0; }
     if (op_pvp_prog_) { gl::glDeleteProgram(op_pvp_prog_); op_pvp_prog_ = 0; }
     if (cu_prog_) { gl::glDeleteProgram(cu_prog_); cu_prog_ = 0; }
     if (tr_prog_) { gl::glDeleteProgram(tr_prog_); tr_prog_ = 0; }

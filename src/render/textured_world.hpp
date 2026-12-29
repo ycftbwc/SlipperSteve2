@@ -217,6 +217,7 @@ struct TexturedFrameParams {
     bool underwater = false;
     bool in_lava = false;
     float pbr_strength = 1.0f; // 0.35 (vanilla-preserving) .. 1.0 (full LabPBR)
+    bool pbr_maps = false;     // normal/spec array fetches (default off in balanced/pvp, on in high/ultra)
     float exposure_bias = 1.0f;
     float render_scale = 1.0f;
     bool fast_pvp = false;
@@ -325,6 +326,7 @@ private:
     bool streaming_ = false;
     uint32_t op_prog_ = 0;
     uint32_t op_fx_prog_ = 0;
+    uint32_t op_bal_prog_ = 0;
     uint32_t op_pvp_prog_ = 0;
     uint32_t cu_prog_ = 0;
     uint32_t tr_prog_ = 0;
@@ -417,7 +419,7 @@ private:
         int32_t wind_vec = -1, player_pos = -1, season_tint = -1;
         int32_t pbr_strength = -1, mood_id = -1, direct_exp = -1;
     };
-    WorldUniforms op_u_{}, op_fx_u_{}, op_pvp_u_{}, cu_u_{}, tr_u_{};
+    WorldUniforms op_u_{}, op_fx_u_{}, op_bal_u_{}, op_pvp_u_{}, cu_u_{}, tr_u_{};
     int32_t tr_u_wave_cs_ = -1;
     int32_t sh_op_vp_ = -1, sh_cu_vp_ = -1, sh_cu_time_ = -1;
     int32_t s_u_inv_vp_ = -1, s_u_eye_ = -1, s_u_sun_dir_ = -1, s_u_time_ = -1;
