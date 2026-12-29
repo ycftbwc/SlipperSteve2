@@ -24,6 +24,7 @@ namespace ss::gl {
     X(PFNGLGETPROGRAMBINARYPROC, glGetProgramBinary) \
     X(PFNGLPROGRAMBINARYPROC, glProgramBinary) \
     X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) \
+    X(PFNGLUNIFORMMATRIX3FVPROC, glUniformMatrix3fv) \
     X(PFNGLUNIFORMMATRIX4FVPROC, glUniformMatrix4fv) \
     X(PFNGLUNIFORM2FPROC, glUniform2f) \
     X(PFNGLUNIFORM1IPROC, glUniform1i) \
