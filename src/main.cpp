@@ -1867,21 +1867,15 @@ int main(int argc, char** argv) {
                 for (auto& snap : dirty_tex_snaps) {
                     tmesher.enqueue(std::move(snap), mopts);
                 }
-                tmesher.drain_completed(initial_load ? 48u : 8u, done_tex_meshes);
                 const uint32_t cur_gen = world.generation();
                 const float now_s = static_cast<float>(static_cast<double>(t_frame_start - t_loop_start) * 1e-9);
-                for (size_t i = 0; i < done_tex_meshes.size(); ++i) {
-                    const auto& cm = done_tex_meshes[i];
+                const size_t max_uploads = initial_load ? 48u : 8u;
+                ss::CompletedTexturedMesh cm;
+                for (size_t uploaded = 0; uploaded < max_uploads; ++uploaded) {
+                    if (!tmesher.try_pop_completed(cm)) break;
                     if (cm.generation != cur_gen) continue;
                     tworld.upsert_section(cm.key, cm.data, now_s);
-                    if (i + 1u < done_tex_meshes.size() && (ss::now_ns() - stream_t0) >= stream_budget_ns) {
-                        for (size_t j = i + 1u; j < done_tex_meshes.size(); ++j) {
-                            if (done_tex_meshes[j].generation == cur_gen) {
-                                tworld.upsert_section(done_tex_meshes[j].key, done_tex_meshes[j].data, now_s);
-                            }
-                        }
-                        break;
-                    }
+                    if ((ss::now_ns() - stream_t0) >= stream_budget_ns) break;
                 }
                 if (session.has_spawned) {
                     const float p_dx = eye.x - last_particle_scan_pos.x;

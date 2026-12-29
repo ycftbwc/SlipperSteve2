@@ -109,6 +109,7 @@ uniform vec3 uSunColor;
 uniform vec3 uAmbient;
 uniform float uEnchanted;
 uniform float uTime;
+uniform float uDirectExp;
 
 layout(location = 0) in vec2 vUV;
 layout(location = 1) flat in vec3 vNorm;
@@ -134,6 +135,12 @@ void main() {
     if (uEnchanted > 0.5) {
         float g = sin((vUV.x * 16.0 + vUV.y * 10.0) - uTime * 3.5) * 0.5 + 0.5;
         lit += vec3(0.38, 0.14, 0.62) * (g * g * 0.45);
+    }
+    if (uDirectExp > 0.0) {
+        vec3 x = max(lit * uDirectExp, vec3(0.0));
+        vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+        vec3 s = sqrt(m);
+        lit = mix(s, sqrt(s), 0.182);
     }
     fragColor = vec4(lit, 1.0);
 }
@@ -981,7 +988,7 @@ bool EntityRenderer::init(const std::string& skin_pack_path) {
     pvp_direct_exp_ = gl::glGetUniformLocation(pvp_program_, "uDirectExp");
     shadow_program_ = gl::build_or_load_cached_program("entity_shadow_v1", kEntityShadowVS, kEntityShadowFS);
     if (!shadow_program_) return false;
-    hand_item_prog_ = gl::build_or_load_cached_program("entity_hand_item_v2", kHandItemVS, kHandItemFS);
+    hand_item_prog_ = gl::build_or_load_cached_program("entity_hand_item_v3", kHandItemVS, kHandItemFS);
     if (!hand_item_prog_) return false;
     hi_vp_ = gl::glGetUniformLocation(hand_item_prog_, "uViewProj");
     hi_piv_ = gl::glGetUniformLocation(hand_item_prog_, "uPivot");
@@ -995,6 +1002,7 @@ bool EntityRenderer::init(const std::string& skin_pack_path) {
     hi_amb_ = gl::glGetUniformLocation(hand_item_prog_, "uAmbient");
     hi_enc_ = gl::glGetUniformLocation(hand_item_prog_, "uEnchanted");
     hi_time_ = gl::glGetUniformLocation(hand_item_prog_, "uTime");
+    hi_direct_exp_ = gl::glGetUniformLocation(hand_item_prog_, "uDirectExp");
     gl::glCreateVertexArrays(1, &hand_item_vao_);
 
     u_view_proj_loc_ = gl::glGetUniformLocation(program_, "uViewProj");
@@ -1400,6 +1408,7 @@ void EntityRenderer::render_first_person_hand(
     gl::glUniform3f(u_sky_hor_loc_, lp.sky_hor.x, lp.sky_hor.y, lp.sky_hor.z);
     gl::glUniform3f(u_ground_col_loc_, lp.ground_col.x, lp.ground_col.y, lp.ground_col.z);
     gl::glUniform2f(u_fog_params_loc_, 0.0f, 0.0f);
+    if (u_direct_exp_loc_ >= 0) gl::glUniform1f(u_direct_exp_loc_, lp.direct_exp);
     gl::glUniform1i(u_dyn_count_loc_, held_item_id == 50 ? 1 : 0);
     if (held_item_id == 50) {
         float pr[16] = {arm_x - 0.14f, arm_y + 0.36f, arm_z - 0.24f, 1.0f / (4.0f * 4.0f)};
@@ -1439,6 +1448,7 @@ void EntityRenderer::render_first_person_hand(
         gl::glUniform3f(hi_tint_, tr, tg, tb);
         gl::glUniform1f(hi_enc_, enchanted ? 1.0f : 0.0f);
         gl::glUniform1f(hi_time_, anim_time_sec);
+        if (hi_direct_exp_ >= 0) gl::glUniform1f(hi_direct_exp_, lp.direct_exp);
         gl::glBindVertexArray(hand_item_vao_);
 
         if (can_draw_block_tex) {

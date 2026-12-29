@@ -128,7 +128,7 @@ private:
     uint32_t hand_item_prog_ = 0;
     uint32_t skin_tex_ = 0;
     int32_t hi_vp_ = -1, hi_piv_ = -1, hi_ypr_ = -1, hi_scale_ = -1;
-    int32_t hi_mode_ = -1, hi_uv_ = -1, hi_layers_ = -1, hi_tint_ = -1, hi_sun_ = -1, hi_amb_ = -1, hi_enc_ = -1, hi_time_ = -1;
+    int32_t hi_mode_ = -1, hi_uv_ = -1, hi_layers_ = -1, hi_tint_ = -1, hi_sun_ = -1, hi_amb_ = -1, hi_enc_ = -1, hi_time_ = -1, hi_direct_exp_ = -1;
     int32_t u_view_proj_loc_ = -1;
     int32_t u_light_vp_loc_ = -1;
     int32_t u_shadow_en_loc_ = -1;

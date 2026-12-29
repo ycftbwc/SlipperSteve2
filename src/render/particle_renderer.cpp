@@ -296,7 +296,8 @@ void ParticleRenderer::update_and_render(
     uint32_t frame_slot,
     float wind_x_in,
     float wind_z_in,
-    bool underwater) {
+    bool underwater,
+    float direct_exp) {
     last_count_ = 0;
     staging_.clear();
     if (!ring_ptr_ || particle_level <= 0) return;

@@ -166,6 +166,7 @@ public:
     void enqueue(ChunkWorld::DirtyTexturedSnapshot&& snap, const TexturedMeshOptions& opts);
     void clear_queues();
     void drain_completed(size_t max_count, std::vector<CompletedTexturedMesh>& out);
+    bool try_pop_completed(CompletedTexturedMesh& out);
     size_t pending_jobs() const;
 
 private:

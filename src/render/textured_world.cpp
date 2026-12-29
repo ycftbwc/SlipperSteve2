@@ -1192,7 +1192,13 @@ void main() {
 )GLSL";
 
 const char* kResolveCommon = R"GLSL(
-// Exact AMD FSR 1.0 5-tap RCAS sharpening (adapted from Fsr.js / FsrRcasF)
+vec3 toPerceptual(vec3 hdr, float exposure) {
+    vec3 x = max(hdr * exposure, vec3(0.0));
+    vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+    return sqrt(m);
+}
+
+// Exact AMD FSR 1.0 5-tap RCAS sharpening in perceptual [0,1] space (adapted from Fsr.js / FsrRcasF)
 vec3 applyRcas(vec3 b, vec3 d, vec3 e, vec3 f, vec3 h, float sharpAmt) {
     if (sharpAmt <= 0.001) return e;
     const float FSR_RCAS_LIMIT = 0.25 - (1.0 / 16.0);
@@ -1203,22 +1209,19 @@ vec3 applyRcas(vec3 b, vec3 d, vec3 e, vec3 f, vec3 h, float sharpAmt) {
     float hL = h.b * 0.5 + (h.r * 0.5 + h.g);
     float nz = 0.25 * (bL + dL + fL + hL) - eL;
     float rng = max(max(max(bL, dL), max(eL, fL)), hL) - min(min(min(bL, dL), min(eL, fL)), hL);
-    nz = clamp(abs(nz) / max(rng, 1e-4), 0.0, 1.0);
+    nz = clamp(abs(nz) / max(rng, 1e-6), 0.0, 1.0);
     nz = -0.5 * nz + 1.0;
 
     vec3 mn = min(min(b, d), min(f, h));
     vec3 mx = max(max(b, d), max(f, h));
-    vec3 hitMin = min(mn, e) / max(4.0 * mx, vec3(1e-4));
-    vec3 hitMax = (1.0 - max(mx, e)) / max(4.0 * mn - 4.0, vec3(-1e-4));
+    vec3 hitMin = min(mn, e) / max(4.0 * mx, vec3(1e-6));
+    vec3 hitMax = (1.0 - max(mx, e)) / min(4.0 * mn - 4.0, vec3(-1e-6));
     vec3 lobeRGB = max(-hitMin, hitMax);
     float lobe = max(-FSR_RCAS_LIMIT, min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0)) * sharpAmt * nz;
-    return clamp((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 0.0, 100.0);
+    return clamp((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 0.0, 1.0);
 }
 
-vec3 toneMapMood(vec3 hdr, float exposure, int mood, vec2 uv, float hurtVig, float uw, vec2 extraVig) {
-    vec3 x = max(hdr * exposure, vec3(0.0));
-    vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-    vec3 s = sqrt(m);
+vec3 gradeMood(vec3 s, int mood, vec2 uv, float hurtVig, float uw, vec2 extraVig) {
     vec3 col = mix(s, sqrt(s), 0.182);
 
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
@@ -1261,26 +1264,19 @@ layout(location = 0) out vec4 outColor;
 )GLSL") + kResolveCommon + R"GLSL(
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 void main() {
-    vec3 hM = textureLod(uHDR, vUV, 0.0).rgb;
-    vec3 hN = textureLod(uHDR, vUV + vec2(0.0, uInvRes.y), 0.0).rgb;
-    vec3 hS = textureLod(uHDR, vUV - vec2(0.0, uInvRes.y), 0.0).rgb;
-    vec3 hE = textureLod(uHDR, vUV + vec2(uInvRes.x, 0.0), 0.0).rgb;
-    vec3 hW = textureLod(uHDR, vUV - vec2(uInvRes.x, 0.0), 0.0).rgb;
-    float lM = luma(hM); lM = lM / (1.0 + lM);
-    float lN = luma(hN); lN = lN / (1.0 + lN);
-    float lS = luma(hS); lS = lS / (1.0 + lS);
-    float lE = luma(hE); lE = lE / (1.0 + lE);
-    float lW = luma(hW); lW = lW / (1.0 + lW);
+    vec3 pM = toPerceptual(textureLod(uHDR, vUV, 0.0).rgb, uExposure);
+    vec3 pN = toPerceptual(textureLod(uHDR, vUV + vec2(0.0, uInvRes.y), 0.0).rgb, uExposure);
+    vec3 pS = toPerceptual(textureLod(uHDR, vUV - vec2(0.0, uInvRes.y), 0.0).rgb, uExposure);
+    vec3 pE = toPerceptual(textureLod(uHDR, vUV + vec2(uInvRes.x, 0.0), 0.0).rgb, uExposure);
+    vec3 pW = toPerceptual(textureLod(uHDR, vUV - vec2(uInvRes.x, 0.0), 0.0).rgb, uExposure);
+    float lM = luma(pM), lN = luma(pN), lS = luma(pS), lE = luma(pE), lW = luma(pW);
     float lMin = min(lM, min(min(lN, lS), min(lE, lW)));
     float lMax = max(lM, max(max(lN, lS), max(lE, lW)));
     float range = lMax - lMin;
-    vec3 outHdr = applyRcas(hN, hW, hM, hE, hS, uRcas);
+    vec3 s = applyRcas(pN, pW, pM, pE, pS, uRcas);
     if (range >= max(0.04, lMax * 0.12)) {
-        outHdr = mix(outHdr, (hN + hS + hE + hW) * 0.25, clamp((range - 0.04) * 2.0, 0.0, 0.45));
+        s = mix(s, (pN + pS + pE + pW) * 0.25, clamp((range - 0.04) * 2.0, 0.0, 0.45));
     }
-    vec3 x = max(outHdr * uExposure, vec3(0.0));
-    vec3 m = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-    vec3 s = sqrt(m);
     outColor = vec4(clamp(mix(s, sqrt(s), 0.182), 0.0, 1.0), 1.0);
 }
 )GLSL";
@@ -1301,26 +1297,20 @@ layout(location = 0) out vec4 outColor;
 )GLSL") + kResolveCommon + R"GLSL(
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 void main() {
-    vec3 hM = textureLod(uHDR, vUV, 0.0).rgb;
-    vec3 hN = textureLod(uHDR, vUV + vec2(0.0, uInvRes.y), 0.0).rgb;
-    vec3 hS = textureLod(uHDR, vUV - vec2(0.0, uInvRes.y), 0.0).rgb;
-    vec3 hE = textureLod(uHDR, vUV + vec2(uInvRes.x, 0.0), 0.0).rgb;
-    vec3 hW = textureLod(uHDR, vUV - vec2(uInvRes.x, 0.0), 0.0).rgb;
-    float lM = luma(hM); lM = lM / (1.0 + lM);
-    float lN = luma(hN); lN = lN / (1.0 + lN);
-    float lS = luma(hS); lS = lS / (1.0 + lS);
-    float lE = luma(hE); lE = lE / (1.0 + lE);
-    float lW = luma(hW); lW = lW / (1.0 + lW);
+    vec3 pM = toPerceptual(textureLod(uHDR, vUV, 0.0).rgb, uExposure);
+    vec3 pN = toPerceptual(textureLod(uHDR, vUV + vec2(0.0, uInvRes.y), 0.0).rgb, uExposure);
+    vec3 pS = toPerceptual(textureLod(uHDR, vUV - vec2(0.0, uInvRes.y), 0.0).rgb, uExposure);
+    vec3 pE = toPerceptual(textureLod(uHDR, vUV + vec2(uInvRes.x, 0.0), 0.0).rgb, uExposure);
+    vec3 pW = toPerceptual(textureLod(uHDR, vUV - vec2(uInvRes.x, 0.0), 0.0).rgb, uExposure);
+    float lM = luma(pM), lN = luma(pN), lS = luma(pS), lE = luma(pE), lW = luma(pW);
     float lMin = min(lM, min(min(lN, lS), min(lE, lW)));
     float lMax = max(lM, max(max(lN, lS), max(lE, lW)));
     float range = lMax - lMin;
-    vec3 outHdr = applyRcas(hN, hW, hM, hE, hS, uRcas);
+    vec3 s = applyRcas(pN, pW, pM, pE, pS, uRcas);
     if (range >= max(0.04, lMax * 0.12)) {
-        vec3 avg = (hN + hS + hE + hW) * 0.25;
-        float blend = clamp((range - 0.04) * 2.0, 0.0, 0.45);
-        outHdr = mix(outHdr, avg, blend);
+        s = mix(s, (pN + pS + pE + pW) * 0.25, clamp((range - 0.04) * 2.0, 0.0, 0.45));
     }
-    outColor = vec4(toneMapMood(outHdr, uExposure, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
+    outColor = vec4(gradeMood(s, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
 }
 )GLSL";
 }
@@ -1339,15 +1329,15 @@ layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 )GLSL") + kResolveCommon + R"GLSL(
 void main() {
-    vec3 hM = textureLod(uHDR, vUV, 0.0).rgb;
+    vec3 s = toPerceptual(textureLod(uHDR, vUV, 0.0).rgb, uExposure);
     if (uRcas > 0.001) {
-        vec3 hN = textureLod(uHDR, vUV + vec2(0.0, uInvRes.y), 0.0).rgb;
-        vec3 hS = textureLod(uHDR, vUV - vec2(0.0, uInvRes.y), 0.0).rgb;
-        vec3 hE = textureLod(uHDR, vUV + vec2(uInvRes.x, 0.0), 0.0).rgb;
-        vec3 hW = textureLod(uHDR, vUV - vec2(uInvRes.x, 0.0), 0.0).rgb;
-        hM = applyRcas(hN, hW, hM, hE, hS, uRcas);
+        vec3 pN = toPerceptual(textureLod(uHDR, vUV + vec2(0.0, uInvRes.y), 0.0).rgb, uExposure);
+        vec3 pS = toPerceptual(textureLod(uHDR, vUV - vec2(0.0, uInvRes.y), 0.0).rgb, uExposure);
+        vec3 pE = toPerceptual(textureLod(uHDR, vUV + vec2(uInvRes.x, 0.0), 0.0).rgb, uExposure);
+        vec3 pW = toPerceptual(textureLod(uHDR, vUV - vec2(uInvRes.x, 0.0), 0.0).rgb, uExposure);
+        s = applyRcas(pN, pW, s, pE, pS, uRcas);
     }
-    outColor = vec4(toneMapMood(hM, uExposure, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
+    outColor = vec4(gradeMood(s, uMood, vUV, uVignette, uUnderwater, uExtraVig), 1.0);
 }
 )GLSL";
 }
@@ -3041,6 +3031,14 @@ void TexturedMesherPool::drain_completed(size_t max_count, std::vector<Completed
     }
 }
 
+bool TexturedMesherPool::try_pop_completed(CompletedTexturedMesh& out) {
+    std::lock_guard<std::mutex> lk(done_mu_);
+    if (done_queue_.empty()) return false;
+    out = std::move(done_queue_.front());
+    done_queue_.pop_front();
+    return true;
+}
+
 size_t TexturedMesherPool::pending_jobs() const {
     std::lock_guard<std::mutex> lk(job_mu_);
     return job_queue_.size();
@@ -3177,14 +3175,14 @@ bool TexturedWorldRenderer::create_shaders() {
     s_d_direct_exp_ = gl::glGetUniformLocation(sky_day_prog_, "uDirectExp");
 
     const std::string res_fxaa_fast = build_resolve_fxaa_fast_fs();
-    resolve_fxaa_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_v7", kResolveVS, res_fxaa_fast.c_str());
+    resolve_fxaa_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_v8", kResolveVS, res_fxaa_fast.c_str());
     if (!resolve_fxaa_prog_) return false;
     r_fxaa_inv_res_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uInvRes");
     r_fxaa_exposure_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uExposure");
     r_fxaa_rcas_ = gl::glGetUniformLocation(resolve_fxaa_prog_, "uRcas");
 
     const std::string res_fxaa_mood = build_resolve_fxaa_fs();
-    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v6", kResolveVS, res_fxaa_mood.c_str());
+    resolve_fxaa_mood_prog_ = gl::build_or_load_cached_program("tworld_resolve_fxaa_mood_v7", kResolveVS, res_fxaa_mood.c_str());
     if (!resolve_fxaa_mood_prog_) return false;
     r_fxaa_m_inv_res_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uInvRes");
     r_fxaa_m_exposure_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uExposure");
@@ -3195,7 +3193,7 @@ bool TexturedWorldRenderer::create_shaders() {
     r_fxaa_m_rcas_ = gl::glGetUniformLocation(resolve_fxaa_mood_prog_, "uRcas");
 
     const std::string res_fast = build_resolve_fast_fs();
-    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v5", kResolveVS, res_fast.c_str());
+    resolve_fast_prog_ = gl::build_or_load_cached_program("tworld_resolve_fast_v6", kResolveVS, res_fast.c_str());
     if (!resolve_fast_prog_) return false;
     r_fast_inv_res_ = gl::glGetUniformLocation(resolve_fast_prog_, "uInvRes");
     r_fast_exposure_ = gl::glGetUniformLocation(resolve_fast_prog_, "uExposure");
