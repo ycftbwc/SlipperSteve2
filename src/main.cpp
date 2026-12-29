@@ -2075,15 +2075,6 @@ int main(int argc, char** argv) {
                 const int iy = static_cast<int>(std::floor(session.physics.pos_y));
                 const int iz = static_cast<int>(std::floor(session.physics.pos_z));
                 const uint8_t sl = world.get_sky_light(ix, iy + 1, iz);
-                static constexpr int kEnc[6][3] = {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
-                int solid_sides = 0;
-                for (int d = 0; d < 6; ++d) {
-                    if (palette.occludes_for_state(world.get_block_state(ix + kEnc[d][0] * 2, iy + 1 + kEnc[d][1] * 2, iz + kEnc[d][2] * 2))) {
-                        ++solid_sides;
-                    }
-                }
-                const float sky_rev = (sl <= 5u) ? (1.0f - static_cast<float>(sl) / 5.0f) * 0.65f : 0.0f;
-                const float enc_rev = (solid_sides >= 4) ? static_cast<float>(solid_sides - 3) * 0.12f : 0.0f;
                 static ss::AcousticsProbe s_acoustics{};
                 static uint32_t s_acoustics_tick = 0;
                 if ((s_acoustics_tick++ % 6u) == 0u) {
@@ -2523,7 +2514,7 @@ int main(int argc, char** argv) {
                     const float k_ai = 1.0f - std::exp(-sdt * 12.0f);
                     const float k_by = 1.0f - std::exp(-sdt * 11.0f);
                     const float mv = static_cast<float>(std::hypot(session.physics.motion_x, session.physics.motion_z));
-                    const bool sprinting_now = ((live_input.sprint || (toggle_sprint && live_input.forward && mv > 0.16f)) && !live_input.sneak && mv > 0.12f);
+                    const bool sprinting_now = ((live_input.sprint_hold || (toggle_sprint && live_input.forward && mv > 0.16f)) && !live_input.sneak && mv > 0.12f);
                     const bool airborne = (!session.physics.on_ground && std::fabs(session.physics.motion_y) > 0.03);
                     auto wrap_d = [](float d) {
                         while (d < -180.0f) d += 360.0f;
