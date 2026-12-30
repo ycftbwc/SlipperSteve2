@@ -60,9 +60,8 @@ bool map_mc189_sound_name(std::string_view name, SoundCue& out_cue);
 /// Maps a broken/placed Minecraft 1.8.9 block ID to its authentic material dig sound cue.
 SoundCue dig_cue_for_block(uint16_t block_id);
 
-/// Asynchronous 16-voice polyphonic 48 kHz stereo audio mixer with Schroeder cave reverb,
-/// underwater muffled low-pass, PipeWire idle wake lead-in, and pa_simple_drain.
-/// Strict no-op under --no-audio / --headless.
+/// 16-voice 48 kHz stereo mixer for the vanilla sound clips. No reverb and no synthetic background noise: what plays is
+/// what vanilla plays, panned to where it happens. Does nothing under --no-audio and --headless.
 class SoundCueEngine {
 public:
     SoundCueEngine() = default;
@@ -74,14 +73,11 @@ public:
     bool init(bool enabled);
     void destroy();
 
-    void play(SoundCue cue, float volume = 1.0f, float pitch = 1.0f);
+    void play(SoundCue cue, float volume = 1.0f, float pitch = 1.0f, float pan = 0.0f);  // pan: -1 left .. 1 right
     void set_master_volume(float vol_01);  // 0.0 (mute) .. 1.0 (full), default 0.30
     float master_volume() const { return master_volume_.load(std::memory_order_relaxed); }
     static bool is_ui_cue(SoundCue cue);
-    void set_cave_reverb(float amount);  // 0.0 (open sky) .. 1.0 (deep cave echo)
     void set_underwater(bool uw);
-    // AUD-02 / AUD-05: layered ambience beds + horror ducking/stingers (no-op when disabled / --no-audio).
-    void set_ambience(float rain, float wind, float water_near, float cave_depth, bool horror_mode);
     bool is_ready() const { return ready_.load(std::memory_order_acquire); }
 
 private:
@@ -93,13 +89,7 @@ private:
     std::atomic<bool> ready_{false};
     std::atomic<bool> stop_{false};
     std::atomic<float> master_volume_{0.30f};
-    std::atomic<float> cave_reverb_{0.0f};
     std::atomic<bool> underwater_{false};
-    std::atomic<float> amb_rain_{0.0f};
-    std::atomic<float> amb_wind_{0.0f};
-    std::atomic<float> amb_water_{0.0f};
-    std::atomic<float> amb_cave_{0.0f};
-    std::atomic<bool> amb_horror_{false};
     std::atomic<uint32_t> write_idx_{0};
     std::atomic<uint32_t> read_idx_{0};
     std::atomic<uint32_t> ring_[kRingSize]{};

@@ -286,7 +286,6 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
             }
             Entity& e = entities[eid];
             e = Entity{};
-            e.object_data = obj_data;
             e.id = eid;
             e.kind = Entity::Kind::PLAYER;
             std::memcpy(e.uuid, uuid, 16u);
@@ -347,6 +346,7 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
             }
             Entity& e = entities[eid];
             e = Entity{};
+            e.object_data = obj_data;
             e.id = eid;
             e.mob_type = static_cast<uint8_t>(type);
             init_entity_fixed_pos(e, x, y, z);

@@ -186,7 +186,6 @@ private:
     std::vector<std::pair<float, const Entity*>> dropped_;  // squared distance
     std::vector<const Entity*> visible_nametags_;
     std::vector<std::pair<float, const Entity*>> tag_candidates_;  // squared distance
-    std::vector<std::pair<float, const Entity*>> tag_candidates_;  // squared distance
     uint32_t last_box_count_ = 0;
     uint32_t last_opaque_box_count_ = 0;
     uint32_t last_shadow_box_count_ = 0;

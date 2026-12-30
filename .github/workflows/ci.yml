@@ -26,7 +26,7 @@ jobs:
             -DSLIPPERSTEVE2_BUILD_TESTS=ON \
             -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
-          cmake --build build-test
+          cmake --build build-test -- -k 0
           ./build-test/slippersteve2_tests
 
   build-release:
@@ -51,7 +51,7 @@ jobs:
             -DCMAKE_C_FLAGS_RELEASE="-O3 -march=goldmont-plus -mtune=goldmont-plus -flto=full -fno-plt -fomit-frame-pointer -fno-math-errno -fno-trapping-math -ffunction-sections -fdata-sections -DNDEBUG" \
             -DCMAKE_CXX_FLAGS_RELEASE="-O3 -march=goldmont-plus -mtune=goldmont-plus -flto=full -fno-plt -fomit-frame-pointer -fno-math-errno -fno-trapping-math -ffunction-sections -fdata-sections -DNDEBUG" \
             -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld -flto=full -Wl,--gc-sections -Wl,--icf=safe -Wl,--as-needed -Wl,--strip-all"
-          cmake --build build
+          cmake --build build -- -k 0
           ./build/slippersteve2_tests
 
       - name: Verify runtime ABI and absence of AVX instructions

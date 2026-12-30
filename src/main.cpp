@@ -2155,35 +2155,9 @@ int main(int argc, char** argv) {
             }
 
             if (session.has_spawned) {
-                // Material footstep cues + 6-direction enclosure cave echo reverb
                 const int ix = static_cast<int>(std::floor(session.physics.pos_x));
                 const int iy = static_cast<int>(std::floor(session.physics.pos_y));
                 const int iz = static_cast<int>(std::floor(session.physics.pos_z));
-                const uint8_t sl = world.get_sky_light(ix, iy + 1, iz);
-                static ss::AcousticsProbe s_acoustics{};
-                static uint32_t s_acoustics_tick = 0;
-                if ((s_acoustics_tick++ % 6u) == 0u) {
-                    s_acoustics = ss::probe_acoustics(world, palette,
-                        {static_cast<float>(session.physics.pos_x), static_cast<float>(session.physics.pos_y) + 1.62f,
-                         static_cast<float>(session.physics.pos_z)});
-                }
-                const bool in_cave = (sl <= 4u && s_acoustics.open_fraction < 0.20f);
-                const float cave_rev = in_cave
-                    ? std::clamp(std::max((1.0f - static_cast<float>(sl) / 4.0f) * 0.55f, s_acoustics.reverb_wet * 0.55f), 0.0f, 0.55f)
-                    : 0.0f;
-                audio.set_cave_reverb(cave_rev);
-                if ((s_acoustics_tick % 6u) == 1u) {
-                    int w_hits = 0;
-                    static constexpr int kWp[5][2] = {{0,0},{4,0},{-4,0},{0,4},{0,-4}};
-                    for (const auto& wp : kWp) {
-                        const int wid = world.get_block_state(ix + wp[0], iy - 1, iz + wp[1]) >> 4;
-                        if (wid == 8 || wid == 9) ++w_hits;
-                    }
-                    const float rain_a = (cfg.weather == "rain" || session.rain_strength > 0.1f) ? std::max(0.65f, session.rain_strength) : 0.0f;
-                    const float wind_a = (sl >= 12u) ? (0.35f + (iy > 78 ? 0.35f : 0.0f)) : 0.05f;
-                    const float cave_d = (sl <= 4u) ? (1.0f - static_cast<float>(sl) / 4.0f) : 0.0f;
-                    audio.set_ambience(rain_a, wind_a, static_cast<float>(w_hits) / 5.0f, cave_d, cfg.mood == "horror");
-                }
                 if (has_prev_step) {
                     const double dstep = std::hypot(session.physics.pos_x - prev_step_x,
                                                     session.physics.pos_z - prev_step_z);
@@ -2194,11 +2168,11 @@ int main(int argc, char** argv) {
                             step_dist_accum = 0.0f;
                             const int bid = world.get_block_state(ix, iy - 1, iz) >> 4;
                             const int at = world.get_block_state(ix, iy, iz) >> 4;
-                            if (at == 8 || at == 9) audio.play(ss::SoundCue::StepWater);
-                            else if (bid == 2 || bid == 3 || bid == 18) audio.play(ss::SoundCue::StepGrass);
-                            else if (bid == 5 || bid == 17 || bid == 53 || bid == 126 || bid == 134) audio.play(ss::SoundCue::StepWood);
-                            else if (bid == 12 || bid == 13 || bid == 80) audio.play(ss::SoundCue::StepSand);
-                            else audio.play(ss::SoundCue::StepStone);
+                            if (at == 8 || at == 9) audio.play(ss::SoundCue::StepWater, 0.3f);
+                            else if (bid == 2 || bid == 3 || bid == 18) audio.play(ss::SoundCue::StepGrass, 0.3f);
+                            else if (bid == 5 || bid == 17 || bid == 53 || bid == 126 || bid == 134) audio.play(ss::SoundCue::StepWood, 0.3f);
+                            else if (bid == 12 || bid == 13 || bid == 80) audio.play(ss::SoundCue::StepSand, 0.3f);
+                            else audio.play(ss::SoundCue::StepStone, 0.3f);
                             if (use_textured_world && (bid == 2 || bid == 3 || bid == 12 || bid == 13 || bid == 78 || bid == 80 || bid == 88)) {
                                 static float s_foot_side = 1.0f;
                                 s_foot_side = -s_foot_side;
@@ -2341,15 +2315,27 @@ int main(int argc, char** argv) {
                 }
             }
 
+            // Hits, own damage and block edits play at once. The server reports the same event again one round trip later,
+            // and hearing both is an echo, so that copy is dropped.
+            struct Heard {
+                ss::SoundCue cue;
+                uint64_t until_ns;
+            };
+            static std::vector<Heard> heard;
+            std::erase_if(heard, [&](const Heard& h) { return h.until_ns < t_frame_start; });
+            auto play_now = [&](ss::SoundCue cue, ss::SoundCue server_cue) {
+                audio.play(cue);
+                heard.push_back({server_cue, t_frame_start + 600'000'000ULL});
+            };
             if (session.consume_crit_cue()) {
-                audio.play(ss::SoundCue::Crit);
+                play_now(ss::SoundCue::Crit, ss::SoundCue::Hurt);
                 hit_flash_until_ns = t_frame_start + 100000000ULL;
                 if (use_textured_world) {
                     const ss::Vec3 sp = eye + ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg)) * 2.2f;
                     particles.spawn_burst(sp, 14, 1.0f, 0.85f, 0.25f, 3.8f, true);
                 }
             } else if (session.consume_hit_cue()) {
-                audio.play(ss::SoundCue::Hit);
+                play_now(ss::SoundCue::Hit, ss::SoundCue::Hurt);
                 hit_flash_until_ns = t_frame_start + 100000000ULL;
                 if (use_textured_world) {
                     const ss::Vec3 sp = eye + ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg)) * 2.2f;
@@ -2359,7 +2345,7 @@ int main(int argc, char** argv) {
             {
                 uint16_t cue_bid = 0;
                 if (session.consume_block_cue_id(cue_bid)) {
-                    audio.play(ss::dig_cue_for_block(cue_bid));
+                    play_now(ss::dig_cue_for_block(cue_bid), ss::dig_cue_for_block(cue_bid));
                     if (use_textured_world && session.cue_is_break && cue_bid != 0) {
                         const uint32_t c = palette.state_color[(cue_bid << 4) & 4095u];
                         particles.spawn_block_break_debris(
@@ -2371,19 +2357,28 @@ int main(int argc, char** argv) {
                 }
             }
             if (session.consume_hurt_cue()) {
-                audio.play(ss::SoundCue::Hurt);
+                play_now(ss::SoundCue::Hurt, ss::SoundCue::Hurt);
                 hurt_flash_until_ns = t_frame_start + 140000000ULL;
             }
             {
                 std::vector<ss::GameSession::PendingServerSound> srv_sounds;
                 session.drain_server_sounds(srv_sounds);
                 for (const auto& sc : srv_sounds) {
-                    float vol = sc.volume;
+                    float vol = sc.volume, pan = 0.0f;
                     if (sc.has_pos) {
+                        const float dx = sc.x - eye.x, dy = sc.y - eye.y, dz = sc.z - eye.z;
+                        const float dist2 = dx * dx + dy * dy + dz * dz;
+                        const auto it = std::find_if(heard.begin(), heard.end(), [&](const Heard& h) { return h.cue == sc.cue; });
+                        if (it != heard.end() && dist2 < 49.0f) {
+                            heard.erase(it);
+                            continue;
+                        }
+                        const ss::Vec3 right = mc_look_right(yaw_deg);
+                        pan = (dx * right.x + dz * right.z) / std::max(1.5f, std::sqrt(dist2));
                         const float cut = ss::acoustic_direct_cutoff(world, palette, eye, {sc.x, sc.y, sc.z});
                         vol *= std::clamp(cut, 0.18f, 1.0f);
                     }
-                    audio.play(sc.cue, vol, sc.pitch);
+                    audio.play(sc.cue, vol, sc.pitch, pan);
                 }
             }
 
