@@ -3,6 +3,7 @@
 #include "core/bench.hpp"
 #include "core/config.hpp"
 #include "core/disk_cache.hpp"
+#include "core/vblank_pacer.hpp"
 #include "core/types.hpp"
 #include "game/combat.hpp"
 #include "game/entities.hpp"
@@ -22,11 +23,14 @@
 #include "render/item_atlas.hpp"
 #include "render/quad_pool.hpp"
 #include "render/textured_world.hpp"
+#include "render/section_cover.hpp"
+#include "render/sky_tiles.hpp"
 #include "world/block_palette.hpp"
 #include "world/chunk_mesher.hpp"
 #include "world/chunk_world.hpp"
 #include "world/zip_png.hpp"
 
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -137,6 +141,30 @@ void test_frustum() {
     const ss::Mat4 proj = ss::mat4_perspective_reversed_z(90.0f * kDegToRad, 1.0f, 0.1f, 500.0f);
     const ss::Mat4 view = ss::mat4_look_mc({0.0f, 0.0f, 0.0f}, 0.0f, 0.0f);  // Looking +Z
     const ss::Frustum f = ss::Frustum::from_view_proj(ss::mat4_mul(proj, view));
+    // The 4-wide tests agree with the plane-by-plane definition
+    uint32_t rs = 7u;
+    auto rf = [&](float lo, float hi) {
+        rs = rs * 1664525u + 1013904223u;
+        return lo + (hi - lo) * (static_cast<float>(rs >> 8) / 16777216.0f);
+    };
+    int classes[3]{};
+    for (int i = 0; i < 20000; ++i) {
+        const float c[3] = {rf(-90, 90), rf(-20, 140), rf(-90, 90)};
+        const float e[3] = {rf(0, 9), rf(0, 9), rf(0, 9)};
+        int want = 2;
+        for (const ss::Plane& p : f.planes) {
+            const float d = p.a * c[0] + p.b * c[1] + p.c * c[2] + p.d;
+            const float r = p.abs_a * e[0] + p.abs_b * e[1] + p.abs_c * e[2];
+            if (d + r < -1e-3f) want = 0;
+            else if (d + r < 1e-3f || std::abs(d - r) < 1e-3f) { want = -1; break; }  // too close to call
+            else if (d - r < 0.0f && want == 2) want = 1;
+            if (want == 0) break;
+        }
+        if (want < 0) continue;
+        SS_CHECK(f.classify_aabb_center_extent(c[0], c[1], c[2], e[0], e[1], e[2]) == want);
+        ++classes[want];
+    }
+    SS_CHECK(classes[0] > 100 && classes[1] > 100 && classes[2] > 100);
 
     SS_CHECK(f.aabb_visible(-1.0f, -1.0f, 10.0f, 1.0f, 1.0f, 12.0f));
     SS_CHECK(!f.aabb_visible(-1.0f, -1.0f, -20.0f, 1.0f, 1.0f, -10.0f));
@@ -203,7 +231,7 @@ void test_config_and_bench() {
     }
     {
         ss::Config cl_def;
-        SS_CHECK(cl_def.effective_max_in_flight() == 3u);
+        SS_CHECK(cl_def.effective_max_in_flight() == 2u);
         ss::Config cl_vs;
         SS_CHECK(run_cli({"slippersteve", "--vsync"}, cl_vs) == ss::CliParseStatus::Ok);
         SS_CHECK(cl_vs.effective_max_in_flight() == 1u);
@@ -605,7 +633,7 @@ void test_physics_and_collisions() {
     p.reset_spawn(8.5, 64.0, 14.2, 0.0f, 0.0f);
     p.on_ground = true;
     for (int t = 0; t < 15; ++t) p.tick(in, world);
-    SS_CHECK(p.pos_z < 15.0 && p.pos_y < 64.1);
+    SS_CHECK(std::abs(p.pos_z - (15.375 - 0.3)) < 1e-6 && p.pos_y < 64.1);  // post only: fences do not join slabs
 
     // 4. Sneak edge-clamp prevents falling off chunk edge at z=16
     p.reset_spawn(8.5, 64.0, 15.5, 0.0f, 0.0f);
@@ -1157,14 +1185,14 @@ void test_entities_and_combat() {
     SS_CHECK(mgr.handle_packet(0x0C, sp_neg.buf.data(), sp_neg.buf.size()));
     SS_CHECK(std::abs(mgr.find(203)->pitch - (-90.0f)) < 1e-4f);
 
-    // Cobweb (30) non-collidable & ladder (65) collidable (0.125 AABB), both targetable by raycast_world_block
+    // Cobweb (30) is targetable but not solid; ladder (65) is both, as a 0.125 plate
     SS_CHECK(pillar_w.set_block_state(0, 65, 2, 30 << 4));
     SS_CHECK(pillar_w.set_block_state(0, 66, 2, (65 << 4) | 2));
     ss::SmallBoxList phys_empty;
     ss::get_block_collision_boxes_fast(0, 65, 2, 30 << 4, &pillar_w, phys_empty);
     SS_CHECK(phys_empty.empty());
     ss::get_block_collision_boxes_fast(0, 66, 2, (65 << 4) | 2, &pillar_w, phys_empty);
-    SS_CHECK(phys_empty.count == 1u && std::fabs((phys_empty.data[0].max_z - phys_empty.data[0].min_z) - 0.125) < 1e-6);
+    SS_CHECK(phys_empty.count == 1u && std::abs(phys_empty.data[0].min_z - 2.875) < 1e-9);
     ss::RaycastResult web_hit{}, lad_hit{};
     SS_CHECK(ss::raycast_world_block(ss::Vec3{0.5f, 65.5f, 0.0f}, ss::Vec3{0.0f, 0.0f, 1.0f}, 4.5, pillar_w, web_hit));
     SS_CHECK(web_hit.kind == ss::RaycastResult::Kind::BLOCK && web_hit.bx == 0 && web_hit.by == 65 && web_hit.bz == 2);
@@ -1628,7 +1656,7 @@ void test_hud_state_and_audio() {
     // 5. Simple ItemTextureAtlas procedural fallbacks + Config UX defaults
     ss::ItemTextureAtlas atlas;
     atlas.init_fallbacks();
-    SS_CHECK(atlas.pixels.size() == 1024u * 512u * 4u);
+    SS_CHECK(atlas.pixels.size() == 2048u * 1024u * 4u);
     const ss::IconUV uv_sw = atlas.lookup(276, 0);   // Diamond sword -> kFbSword (no tint_fallback)
     const ss::IconUV uv_cp = atlas.lookup(345, 0);   // Compass -> kFbCompass
     const ss::IconUV uv_bw = atlas.lookup(261, 0);   // Bow -> kFbCompass fallback
@@ -1758,7 +1786,7 @@ void test_hud_state_and_audio() {
 
         unlink(zip_path.c_str());
         unlink((tmp_cache + "/slippersteve2/palette_v2.bin").c_str());
-        unlink((tmp_cache + "/slippersteve2/item_atlas_v3.bin").c_str());
+        unlink((tmp_cache + "/slippersteve2/item_atlas_v4.bin").c_str());
         rmdir((tmp_cache + "/slippersteve2").c_str());
         rmdir(tmp_cache.c_str());
         rmdir(tmp_packs.c_str());
@@ -1813,31 +1841,71 @@ void test_optimizations_and_autotool() {
                 }
             }
         }
-        uint32_t ref_area[6]{};
         static constexpr int kDx[6] = {1, -1, 0, 0, 0, 0};
         static constexpr int kDy[6] = {0, 0, 1, -1, 0, 0};
         static constexpr int kDz[6] = {0, 0, 0, 0, 1, -1};
-        for (int y = 0; y < 16; ++y) {
-            for (int z = 0; z < 16; ++z) {
-                for (int x = 0; x < 16; ++x) {
-                    if (psec.get_local(x, y, z) == 0u) continue;
-                    for (int f = 0; f < 6; ++f) {
-                        if (psec.blocks[ss::PaddedSection::index(x + 1 + kDx[f], y + 1 + kDy[f], z + 1 + kDz[f])] == 0u) {
-                            ++ref_area[f];
+        // Each exposed face must be covered exactly once in its own color. Any other covered cell must
+        // sit behind an opaque block, where the quad cannot be seen.
+        auto check_cover = [&](const std::vector<ss::PackedQuad>& quads, const ss::PaddedSection& sec,
+                               auto&& color_of, auto&& exposed, auto&& opaque) {
+            std::vector<uint8_t> hits(6u * 4096u, 0u);
+            for (const auto& q : quads) {
+                const ss::SectionCover::Box b = ss::quad_local_box(q);
+                const uint32_t f = ss::quad_face(q);
+                const int axis = static_cast<int>(f / 2u);
+                int lo[3], hi[3];
+                for (int a = 0; a < 3; ++a) { lo[a] = b.lo[a]; hi[a] = b.hi[a]; }
+                if ((f & 1u) == 0u) --lo[axis];
+                hi[axis] = lo[axis] + 1;
+                for (int y = lo[1]; y < hi[1]; ++y) {
+                    for (int z = lo[2]; z < hi[2]; ++z) {
+                        for (int x = lo[0]; x < hi[0]; ++x) {
+                            const uint16_t st = sec.get_local(x, y, z);
+                            const uint16_t nst = sec.blocks[ss::PaddedSection::index(x + 1 + kDx[f], y + 1 + kDy[f], z + 1 + kDz[f])];
+                            if (exposed(st, nst)) {
+                                SS_CHECK(color_of(st) == q.word1);
+                                ++hits[f * 4096u + static_cast<uint32_t>((y * 16 + z) * 16 + x)];
+                            } else {
+                                SS_CHECK(opaque(nst));
+                            }
                         }
                     }
                 }
             }
-        }
+            for (uint32_t f = 0; f < 6u; ++f) {
+                for (int y = 0; y < 16; ++y) {
+                    for (int z = 0; z < 16; ++z) {
+                        for (int x = 0; x < 16; ++x) {
+                            const uint16_t st = sec.get_local(x, y, z);
+                            const uint16_t nst = sec.blocks[ss::PaddedSection::index(x + 1 + kDx[f], y + 1 + kDy[f], z + 1 + kDz[f])];
+                            const uint8_t h = hits[f * 4096u + static_cast<uint32_t>((y * 16 + z) * 16 + x)];
+                            SS_CHECK(h == (exposed(st, nst) ? 1u : 0u));
+                        }
+                    }
+                }
+            }
+        };
         std::vector<ss::PackedQuad> quads;
         ss::greedy_mesh_section(psec, kTestPalette, 4, quads);
-        uint32_t got_area[6]{};
+        check_cover(quads, psec,
+                    [&](uint16_t st) { return kTestPalette[st]; },
+                    [](uint16_t st, uint16_t nst) { return st != 0u && nst == 0u; },
+                    [](uint16_t nst) { return nst != 0u; });
+
+        // A floor split by a one-block-wide wall merges into one top quad running under the wall
+        ss::PaddedSection wall;
+        wall.clear();
+        for (int z = 0; z < 16; ++z) {
+            for (int x = 0; x < 16; ++x) wall.set_local(x, 0, z, 1);
+            wall.set_local(8, 1, z, 2);
+        }
+        quads.clear();
+        ss::greedy_mesh_section(wall, kTestPalette, 4, quads);
+        uint32_t floor_tops = 0;
         for (const auto& q : quads) {
-            got_area[ss::quad_face(q)] += ss::quad_w(q) * ss::quad_h(q);
+            if (ss::quad_face(q) == ss::FACE_POS_Y && ss::quad_y(q) == 0u) ++floor_tops;
         }
-        for (int f = 0; f < 6; ++f) {
-            SS_CHECK(got_area[f] == ref_area[f]);
-        }
+        SS_CHECK(floor_tops == 1u);
 
         ss::BlockPalette pal;
         pal.init_defaults(true);
@@ -1856,35 +1924,49 @@ void test_optimizations_and_autotool() {
                 }
             }
         }
-        uint32_t ref_op[6]{}, ref_tr[6]{};
-        for (int y = 0; y < 16; ++y) {
-            for (int z = 0; z < 16; ++z) {
-                for (int x = 0; x < 16; ++x) {
-                    const uint16_t st = wsec.get_local(x, y, z);
-                    const uint8_t k = pal.kind_for_state(st);
-                    if (k == ss::BLK_KIND_AIR) continue;
-                    for (int f = 0; f < 6; ++f) {
-                        const uint16_t nst = wsec.blocks[ss::PaddedSection::index(x + 1 + kDx[f], y + 1 + kDy[f], z + 1 + kDz[f])];
+        std::vector<ss::PackedQuad> op_q, tr_q;
+        ss::greedy_mesh_section_world(wsec, pal, op_q, tr_q);
+        auto color = [&](uint16_t st) { return pal.color_for_state(st); };
+        auto is_opaque = [&](uint16_t st) { return pal.kind_for_state(st) == ss::BLK_KIND_OPAQUE; };
+        check_cover(op_q, wsec, color,
+                    [&](uint16_t st, uint16_t nst) { return is_opaque(st) && !is_opaque(nst) && color(st) != 0u; },
+                    is_opaque);
+        check_cover(tr_q, wsec, color,
+                    [&](uint16_t st, uint16_t nst) {
                         const uint8_t nk = pal.kind_for_state(nst);
-                        if (k == ss::BLK_KIND_OPAQUE) {
-                            if (nk != ss::BLK_KIND_OPAQUE && pal.color_for_state(st) != 0u) ++ref_op[f];
-                        } else if ((nk == ss::BLK_KIND_AIR || (nk == ss::BLK_KIND_TRANSLUCENT && (st >> 4) != (nst >> 4))) &&
-                                   pal.color_for_state(st) != 0u) {
-                            ++ref_tr[f];
-                        }
-                    }
+                        return pal.kind_for_state(st) == ss::BLK_KIND_TRANSLUCENT && color(st) != 0u &&
+                               (nk == ss::BLK_KIND_AIR || (nk == ss::BLK_KIND_TRANSLUCENT && (st >> 4) != (nst >> 4)));
+                    },
+                    [](uint16_t) { return false; });
+
+        // Section cover boxes contain every quad, at any density
+        for (const auto* set : {&quads, &op_q, &tr_q}) {
+            for (size_t n : {size_t{1}, set->size() / 9u + 1u, set->size()}) {
+                ss::SectionCoverBuilder cb;
+                cb.add(set->data(), static_cast<uint32_t>(n));
+                const ss::SectionCover cover = cb.build();
+                SS_CHECK(cover.count >= 1u && cover.count <= ss::SectionCover::kMaxBoxes);
+                for (size_t i = 0; i < n; ++i) {
+                    const ss::SectionCover::Box q = ss::quad_local_box((*set)[i]);
+                    // Half-block samples across the quad, each inside at least one box
+                    for (int a2 = q.lo[0] * 2; a2 <= q.hi[0] * 2; ++a2)
+                        for (int b2 = q.lo[1] * 2; b2 <= q.hi[1] * 2; ++b2)
+                            for (int c2 = q.lo[2] * 2; c2 <= q.hi[2] * 2; ++c2) {
+                                bool in = false;
+                                for (uint32_t k = 0; k < cover.count && !in; ++k) {
+                                    const auto& b = cover.box[k];
+                                    in = a2 >= b.lo[0] * 2 && a2 <= b.hi[0] * 2 && b2 >= b.lo[1] * 2 &&
+                                         b2 <= b.hi[1] * 2 && c2 >= b.lo[2] * 2 && c2 <= b.hi[2] * 2;
+                                }
+                                SS_CHECK(in);
+                            }
                 }
             }
         }
-        std::vector<ss::PackedQuad> op_q, tr_q;
-        ss::greedy_mesh_section_world(wsec, pal, op_q, tr_q);
-        uint32_t got_op[6]{}, got_tr[6]{};
-        for (const auto& q : op_q) got_op[ss::quad_face(q)] += ss::quad_w(q) * ss::quad_h(q);
-        for (const auto& q : tr_q) got_tr[ss::quad_face(q)] += ss::quad_w(q) * ss::quad_h(q);
-        for (int f = 0; f < 6; ++f) {
-            SS_CHECK(got_op[f] == ref_op[f]);
-            SS_CHECK(got_tr[f] == ref_tr[f]);
-        }
+        ss::SectionCoverBuilder flat;
+        const ss::PackedQuad floor_q = ss::pack_quad(0, 0, 0, 16, 16, ss::FACE_POS_Y, 0, 0, 1u);
+        flat.add(&floor_q, 1u);
+        SS_CHECK(flat.build().count == 1u);
 
         // Fast visibility shortcuts
         ss::PaddedSection vsec;
@@ -2301,8 +2383,8 @@ void test_phase4_blocks_lighting_sounds_and_atlas() {
     // 4. ItemTextureAtlas 32x32 fallback sanity (1024x512)
     ss::ItemTextureAtlas atlas;
     atlas.init_fallbacks();
-    SS_CHECK(atlas.kTile == 32u && atlas.kAtlasW == 1024u && atlas.kAtlasH == 512u);
-    SS_CHECK(atlas.pixels.size() == static_cast<size_t>(1024u * 512u * 4u));
+    SS_CHECK(atlas.kTile == 64u && atlas.kAtlasW == 2048u && atlas.kAtlasH == 1024u);
+    SS_CHECK(atlas.pixels.size() == static_cast<size_t>(2048u * 1024u * 4u));
     const ss::IconUV sword_uv = atlas.lookup(276, 0);
     SS_CHECK(sword_uv.u1 > sword_uv.u0 && sword_uv.v1 > sword_uv.v0);
     SS_CHECK((sword_uv.u1 - sword_uv.u0) > 0.03f && (sword_uv.u1 - sword_uv.u0) < 0.032f);
@@ -2696,6 +2778,416 @@ void test_phase8_fresh_moves_and_sugarcane() {
     std::printf("[PASS] test_phase8_fresh_moves_and_sugarcane\n");
 }
 
+void test_sky_tiles() {
+    uint32_t seed = 12345u;
+    auto rnd = [&](float lo, float hi) {
+        seed = seed * 1664525u + 1013904223u;
+        return lo + (hi - lo) * (static_cast<float>(seed >> 8) / 16777216.0f);
+    };
+    auto tile_set = [](const ss::TileMask& m, uint32_t x, uint32_t y) { return ((m.row[y] >> x) & 1u) != 0u; };
+
+    // Every on-screen point of a marked box must land in a marked tile, including near-plane straddlers
+    const uint32_t sizes[4][2] = {{1024, 768}, {1366, 768}, {1920, 1080}, {640, 480}};
+    uint32_t points_on_screen = 0;
+    for (int iter = 0; iter < 4000; ++iter) {
+        const uint32_t w = sizes[iter % 4][0];
+        const uint32_t h = sizes[iter % 4][1];
+        ss::SkyTiles sky;
+        sky.configure(w, h);
+        SS_CHECK(sky.cols() <= 64u && sky.rows() <= 64u);
+        SS_CHECK(sky.cols() * sky.tile_w() >= w && sky.rows() * sky.tile_h() >= h);
+        const ss::Vec3 eye{rnd(-20, 20), rnd(60, 80), rnd(-20, 20)};
+        const ss::Mat4 vp = ss::mat4_mul(
+            ss::mat4_perspective_reversed_z(1.55f, static_cast<float>(w) / static_cast<float>(h), 0.05f, 2048.0f),
+            ss::mat4_look_mc(eye, rnd(-180, 180), rnd(-90, 90)));
+        const float ex = rnd(0.0f, 8.0f), ey = rnd(0.0f, 8.0f), ez = rnd(0.0f, 8.0f);
+        const float spread = (iter & 1) ? 10.0f : 90.0f;
+        const float cx = eye.x + rnd(-spread, spread), cy = eye.y + rnd(-spread, spread), cz = eye.z + rnd(-spread, spread);
+        sky.begin_frame(vp);
+        sky.mark_box(cx, cy, cz, ex, ey, ez);
+        for (int k = 0; k < 64; ++k) {
+            const float x = cx + rnd(-ex, ex), y = cy + rnd(-ey, ey), z = cz + rnd(-ez, ez);
+            const float cw = vp.m[3] * x + vp.m[7] * y + vp.m[11] * z + vp.m[15];
+            if (cw < 0.05f) continue;
+            const float nx = (vp.m[0] * x + vp.m[4] * y + vp.m[8] * z + vp.m[12]) / cw;
+            const float ny = (vp.m[1] * x + vp.m[5] * y + vp.m[9] * z + vp.m[13]) / cw;
+            if (nx <= -1.0f || nx >= 1.0f || ny <= -1.0f || ny >= 1.0f) continue;
+            const uint32_t tx = static_cast<uint32_t>((nx * 0.5f + 0.5f) * static_cast<float>(w)) / sky.tile_w();
+            const uint32_t ty = static_cast<uint32_t>((ny * 0.5f + 0.5f) * static_cast<float>(h)) / sky.tile_h();
+            SS_CHECK(tile_set(sky.touched(), std::min(tx, sky.cols() - 1u), std::min(ty, sky.rows() - 1u)));
+            ++points_on_screen;
+        }
+    }
+    SS_CHECK(points_on_screen > 10000u);
+
+    // A flat slab seen at an angle marks its outline, not its bounding rect
+    {
+        ss::SkyTiles t;
+        t.configure(1024, 768);
+        const ss::Mat4 vp = ss::mat4_mul(ss::mat4_perspective_reversed_z(1.55f, 4.0f / 3.0f, 0.05f, 2048.0f),
+                                         ss::mat4_look_mc({0.0f, 80.0f, 0.0f}, 45.0f, 60.0f));
+        t.begin_frame(vp);
+        t.mark_box(-8.0f, 64.0f, 8.0f, 8.0f, 0.0f, 8.0f);
+        uint32_t tiles = 0, rows = 0;
+        uint64_t cols = 0;
+        for (uint64_t r : t.touched().row) {
+            tiles += static_cast<uint32_t>(std::popcount(r));
+            rows += (r != 0u) ? 1u : 0u;
+            cols |= r;
+        }
+        const uint32_t rect = rows * static_cast<uint32_t>(std::popcount(cols));
+        SS_CHECK(tiles > 100u && tiles * 10u < rect * 7u);
+    }
+
+    ss::SkyTiles sky;
+    sky.configure(1024, 768);
+    SS_CHECK(sky.cols() == 64u && sky.rows() == 48u && sky.tile_w() == 16u && sky.tile_h() == 16u);
+
+    // Rects tile the mask exactly once
+    std::vector<ss::TileRect> rects(ss::SkyTiles::kMaxRects);
+    for (int iter = 0; iter < 200; ++iter) {
+        ss::TileMask m{};
+        for (uint32_t y = 0; y < sky.rows(); ++y) {
+            m.row[y] = (iter == 0) ? ~0ULL : (iter == 1) ? 0x5555555555555555ULL
+                     : (iter % 3 == 0 && y > 0) ? m.row[y - 1] : (static_cast<uint64_t>(rnd(0, 1) * 4294967040.0f) << 32) ^ static_cast<uint64_t>(rnd(0, 1) * 4294967040.0f);
+        }
+        const uint32_t n = sky.build_rects(m, rects.data());
+        SS_CHECK(n <= ss::SkyTiles::kMaxRects);
+        if (iter == 0) SS_CHECK(n == 1u);
+        ss::TileMask back{};
+        for (uint32_t i = 0; i < n; ++i) {
+            for (uint32_t y = rects[i].y0; y < rects[i].y1; ++y) {
+                for (uint32_t x = rects[i].x0; x < rects[i].x1; ++x) {
+                    SS_CHECK(!tile_set(back, x, y));
+                    back.row[y] |= 1ULL << x;
+                }
+            }
+        }
+        SS_CHECK(back == m);
+    }
+
+    // HUD rects use a top-left origin; off-screen rects mark nothing
+    sky.begin_frame();
+    sky.mark_rect_top_left(2.0f, 2.0f, 10.0f, 10.0f);
+    SS_CHECK(sky.touched().row[47] == 1u && sky.touched().row[0] == 0u);
+    sky.begin_frame();
+    sky.mark_rect_top_left(-50.0f, -50.0f, -10.0f, -10.0f);
+    sky.mark_rect_top_left(2000.0f, 10.0f, 2100.0f, 20.0f);
+    SS_CHECK(sky.touched() == ss::TileMask{});
+
+    // Buffer age lookup: age N is the frame swapped N frames ago; unknown contents are refused
+    ss::SkyTiles hist;
+    hist.configure(1024, 768);
+    ss::TileMask out{};
+    SS_CHECK(!hist.stale_tiles(1, out));
+    for (uint32_t f = 0; f < 12; ++f) {
+        hist.begin_frame();
+        hist.mark_rect_top_left(static_cast<float>(f) * 16.0f + 8.0f, 8.0f, static_cast<float>(f) * 16.0f + 9.0f, 9.0f);
+        hist.end_frame();
+    }
+    SS_CHECK(!hist.stale_tiles(0, out) && !hist.stale_tiles(9, out));
+    SS_CHECK(hist.stale_tiles(1, out) && out.row[47] == (1u << 11));
+    SS_CHECK(hist.stale_tiles(3, out) && out.row[47] == (1u << 9));
+    hist.end_untracked_frame();
+    SS_CHECK(!hist.stale_tiles(1, out));
+    SS_CHECK(hist.stale_tiles(2, out) && out.row[47] == (1u << 11));
+    hist.configure(800, 600);
+    SS_CHECK(!hist.stale_tiles(2, out));
+
+    ss::Config cfg;
+    const char* argv[] = {"slippersteve", "--no-sky-reuse", "--verify-sky"};
+    SS_CHECK(cfg.sky_reuse && !cfg.verify_sky);
+    SS_CHECK(ss::parse_cli(3, const_cast<char**>(argv), cfg) == ss::CliParseStatus::Ok);
+    SS_CHECK(!cfg.sky_reuse && cfg.verify_sky);
+}
+
+// Compositor model: a commit is latched at once when no flip is pending, else at the next refresh. A latched
+// frame is shown at the first refresh at least `cost` after the latch. A probe adds a repaint after that.
+void test_vblank_pacer() {
+    constexpr int64_t kPeriod = 12'997'000;       // what the output reports
+    constexpr int64_t kRealPeriod = 13'040'000;   // what it does (LG W1943 over HDMI)
+    auto simulate = [&](int64_t cost, int64_t stall_every, double& mean_ms, int& late) {
+        ss::VblankPacer p(kPeriod);
+        SS_CHECK(!p.locked());
+        const int64_t t0 = 5'000'000'000;
+        auto vblank_after = [&](int64_t t) { return t0 + ((t - t0) / kRealPeriod + 1) * kRealPeriod; };
+        int64_t now = t0 + 4'000'000;
+        int64_t busy_until = 0;
+        double sum = 0.0;
+        late = 0;
+        constexpr int kFrames = 6000, kWarm = 1000;
+        for (int i = 0; i < kFrames; ++i) {
+            const int64_t submit = now;
+            const int64_t latch = (busy_until > submit) ? busy_until + 60'000 : submit + 200'000;
+            const int64_t shown = vblank_after(latch + cost);
+            busy_until = shown;
+            p.on_submit(submit);
+            const int64_t latch_cb = latch + 50'000 + (i * 7919) % 90'000;
+            int64_t probe_cb = INT64_MAX;
+            bool latched = false;
+            for (;;) {
+                const int64_t target = p.locked() ? p.next_submit(now) : submit + 40'000'000;
+                const int64_t next_ev = latched ? probe_cb : latch_cb;
+                if (next_ev >= target) {
+                    SS_CHECK(target >= now && target - now <= 3 * kPeriod + 40'000'000);
+                    now = target;
+                    break;
+                }
+                now = std::max(now, next_ev);
+                if (!latched) {
+                    latched = true;
+                    p.on_latch(now);
+                    if (p.wants_probe(now)) {
+                        probe_cb = shown + 80'000 + (i * 104729) % 200'000;
+                        busy_until = shown + kRealPeriod;
+                    }
+                } else {
+                    probe_cb = INT64_MAX;
+                    p.on_vblank(now);
+                }
+            }
+            if (stall_every > 0 && i % stall_every == stall_every - 1) now += 9'000'000;  // hitch
+            if (i >= kWarm) {
+                sum += static_cast<double>(shown - submit) * 1e-6;
+                late += (shown - submit > 9'000'000) ? 1 : 0;
+            }
+        }
+        mean_ms = sum / (kFrames - kWarm);
+        SS_CHECK(std::abs(p.period_ns() - kRealPeriod) < 2'000);
+        return p.margin_ns();
+    };
+    double ms = 0.0;
+    int n = 0;
+    // Fast frames: on screen a few ms after submission, with only rare probe or adaptation misses
+    int64_t margin = simulate(900'000, 0, ms, n);
+    SS_CHECK(ms < 2.8 && margin <= 2'600'000 && n < 50);
+    // Slow frames: the margin grows until they make their refresh
+    margin = simulate(4'000'000, 0, ms, n);
+    SS_CHECK(margin >= 3'500'000 && ms < 5.3 && n < 100);
+    // Hitches must not leave frames queued behind each other for good
+    simulate(900'000, 50, ms, n);
+    SS_CHECK(ms < 5.0 && n < 250);
+}
+
+// One empty chunk at (0, 0) whose section y=48..63 has a stone floor at y=63
+void load_flat_chunk(ss::ChunkWorld& w) {
+    ss::ByteWriter b;
+    b.write_i32(0);
+    b.write_i32(0);
+    b.write_bool(true);
+    b.write_u16(1u << 3);
+    b.write_varint(8192 + 2048 + 2048 + 256);
+    std::vector<uint8_t> sec(8192, 0);
+    for (size_t i = 0; i < 256u; ++i) sec[(15u * 256u + i) * 2u] = 1u << 4;
+    b.write_bytes(sec.data(), sec.size());
+    b.buf.resize(b.buf.size() + 2048 + 2048 + 256, 0xFFu);
+    SS_CHECK(w.apply_map_chunk(b.buf.data(), b.buf.size()));
+}
+
+void test_ladders_and_shapes() {
+    auto st = [](int id, int meta = 0) { return static_cast<uint16_t>((id << 4) | meta); };
+    constexpr double kMaxZ = 8.875 - 0.3;  // ladder plate front minus half a player
+
+    // Climbing: wall at z=9 from y=64..69, ladders on its north face (meta 2)
+    for (const int climbable : {65, 106}) {
+        ss::ChunkWorld w;
+        load_flat_chunk(w);
+        for (int y = 64; y < 70; ++y) {
+            SS_CHECK(w.set_block_state(8, y, 9, st(1)));
+            SS_CHECK(w.set_block_state(8, y, 8, climbable == 65 ? st(65, 2) : st(106, 1)));
+        }
+        const double stop_z = (climbable == 65) ? kMaxZ : 8.7;  // vines are not solid, the wall behind is
+        ss::PlayerPhysics p;
+        p.reset_spawn(8.5, 64.0, 7.5, 0.0f, 0.0f);
+        p.on_ground = true;
+        ss::PlayerInput in{};
+        in.forward = true;
+        for (int t = 0; t < 20; ++t) p.tick(in, w);
+        SS_CHECK(std::abs(p.pos_z - stop_z) < 1e-9);
+        SS_CHECK(p.pos_y > 64.5);
+        // Steady vanilla climb speed: (0.2 - 0.08) * 0.98
+        const double y0 = p.pos_y;
+        for (int t = 0; t < 10; ++t) p.tick(in, w);
+        SS_CHECK(std::abs((p.pos_y - y0) / 10.0 - 0.1176) < 1e-4);
+
+        // Sneaking holds still, letting go slides down at no more than 0.15 per tick
+        in = ss::PlayerInput{};
+        in.sneak = true;
+        for (int t = 0; t < 3; ++t) p.tick(in, w);
+        const double held = p.pos_y;
+        for (int t = 0; t < 10; ++t) p.tick(in, w);
+        SS_CHECK(std::abs(p.pos_y - held) < 1e-9);
+        in.sneak = false;
+        for (int t = 0; t < 8; ++t) {
+            const double before = p.pos_y;
+            p.tick(in, w);
+            SS_CHECK(before - p.pos_y <= 0.15 + 1e-9);
+        }
+        SS_CHECK(p.pos_y < held - 0.5);
+
+        // All the way up and onto the wall
+        in.forward = true;
+        for (int t = 0; t < 120 && !(p.on_ground && p.pos_y >= 70.0); ++t) p.tick(in, w);
+        SS_CHECK(p.pos_y >= 70.0 && p.on_ground);
+    }
+
+    // Only the block at the feet counts: a ladder at head height does not stop a fall
+    {
+        ss::ChunkWorld w;
+        load_flat_chunk(w);
+        SS_CHECK(w.set_block_state(8, 70, 8, st(65, 2)));
+        ss::PlayerPhysics p;
+        p.reset_spawn(8.5, 69.0, 8.3, 0.0f, 0.0f);
+        p.motion_y = -0.5;
+        p.tick(ss::PlayerInput{}, w);
+        SS_CHECK(p.pos_y < 68.6);
+    }
+
+    // Solid shapes
+    ss::ChunkWorld w;
+    load_flat_chunk(w);
+    ss::SmallBoxList b;
+    auto boxes_of = [&](int id, int meta) {
+        SS_CHECK(w.set_block_state(5, 64, 5, st(id, meta)));
+        ss::get_block_collision_boxes_fast(5, 64, 5, st(id, meta), &w, b);
+        return b.count;
+    };
+    SS_CHECK(boxes_of(60, 7) == 1 && b.data[0].max_y == 65.0);     // farmland is a full cube to walk on
+    SS_CHECK(boxes_of(154, 0) == 5);                                // hopper has walls
+    SS_CHECK(boxes_of(140, 0) == 1 && b.data[0].max_y == 64.375);   // flower pot
+    SS_CHECK(boxes_of(144, 3) == 1 && b.data[0].max_z == 5.5);      // skull on a wall
+    SS_CHECK(boxes_of(34, 1) == 2);                                 // piston head and arm
+    SS_CHECK(boxes_of(77, 1) == 0 && boxes_of(68, 2) == 0 && boxes_of(106, 1) == 0);
+
+    // Fences join cubes, gates and their own kind, not chests, glass, ladders or the other fence material
+    auto fence_width = [&](int neighbor) {
+        SS_CHECK(w.set_block_state(6, 64, 5, neighbor < 0 ? uint16_t{0} : st(neighbor)));
+        boxes_of(85, 0);
+        return b.data[b.count - 1u].max_x;
+    };
+    for (const int joins : {1, 5, 85, 107, 188, 52, 165}) SS_CHECK(fence_width(joins) == 6.0);
+    for (const int apart : {-1, 20, 54, 65, 44, 53, 86, 113, 139, 166, 18}) SS_CHECK(fence_width(apart) == 5.625);
+    // Wall between two walls is one 1.5 tall box
+    SS_CHECK(w.set_block_state(6, 64, 5, st(139)) && w.set_block_state(4, 64, 5, st(139)));
+    SS_CHECK(boxes_of(139, 0) == 1 && b.data[0].min_x == 5.0 && b.data[0].max_x == 6.0 &&
+             b.data[0].min_z == 5.3125 && b.data[0].max_y == 65.5);
+    // Pane with one neighbor reaches exactly to the middle
+    SS_CHECK(w.set_block_state(4, 64, 5, 0));
+    SS_CHECK(w.set_block_state(6, 64, 5, st(1)));
+    SS_CHECK(boxes_of(102, 0) == 1 && b.data[0].min_x == 5.5 && b.data[0].max_x == 6.0);
+    // Stairs: straight, outer corner (step shrinks to a quarter), inner corner (extra quarter)
+    SS_CHECK(w.set_block_state(6, 64, 5, 0));
+    SS_CHECK(boxes_of(53, 0) == 2 && b.data[1].min_x == 5.5 && b.data[1].max_z == 6.0);
+    SS_CHECK(w.set_block_state(6, 64, 5, st(53, 3)));  // north-facing stair ahead of an east-facing one
+    SS_CHECK(boxes_of(53, 0) == 2 && b.data[1].min_x == 5.5 && b.data[1].max_z == 5.5);
+    SS_CHECK(w.set_block_state(6, 64, 5, 0) && w.set_block_state(4, 64, 5, st(53, 3)));
+    SS_CHECK(boxes_of(53, 0) == 3 && b.data[2].max_x == 5.5 && b.data[2].max_z == 5.5);
+}
+
+void test_reach() {
+    auto st = [](int id, int meta = 0) { return static_cast<uint16_t>((id << 4) | meta); };
+    ss::ChunkWorld w;
+    load_flat_chunk(w);
+
+    // Every targetable block has a selection shape the ray through its center line can hit, inside its own cell
+    for (int id = 1; id < 198; ++id) {
+        const bool never = (id >= 8 && id <= 11) || id == 36 || id == 51;
+        for (int meta = 0; meta < 16; ++meta) {
+            SS_CHECK(w.set_block_state(5, 65, 5, st(id, meta)));
+            ss::SmallBoxList b;
+            ss::get_block_selection_boxes(5, 65, 5, st(id, meta), &w, b);
+            if (never) {
+                SS_CHECK(b.empty());
+                continue;
+            }
+            if (id == 106 && meta == 0) continue;  // vine attached to nothing
+            if (id == 92 && meta > 6) continue;    // cakes have six bites
+            SS_CHECK(!b.empty());
+            for (const ss::AABB& box : b) {
+                SS_CHECK(box.min_x >= 5.0 && box.max_x <= 6.0 && box.min_y >= 65.0 && box.max_y <= 66.0 &&
+                         box.min_z >= 5.0 && box.max_z <= 6.0);
+                SS_CHECK(box.min_x < box.max_x && box.min_y < box.max_y && box.min_z < box.max_z);
+                // Aim straight down at the middle of each box
+                const double cx = (box.min_x + box.max_x) * 0.5, cz = (box.min_z + box.max_z) * 0.5;
+                ss::RaycastResult r{};
+                SS_CHECK(ss::raycast_world_block_d(cx, 68.0, cz, 0.0, -1.0, 0.0, 4.5, w, r));
+                SS_CHECK(r.bx == 5 && r.by == 65 && r.bz == 5 && r.face == 1);
+            }
+        }
+    }
+    SS_CHECK(w.set_block_state(5, 65, 5, 0));
+
+    // Button on a wall: hit when aimed at, and the wall beside it otherwise
+    SS_CHECK(w.set_block_state(5, 65, 6, st(1)) && w.set_block_state(5, 65, 5, st(77, 4)));
+    ss::RaycastResult r{};
+    SS_CHECK(ss::raycast_world_block_d(5.5, 65.5, 2.0, 0.0, 0.0, 1.0, 4.5, w, r) && r.bz == 5 && r.face == 2);
+    SS_CHECK(ss::raycast_world_block_d(5.1, 65.5, 2.0, 0.0, 0.0, 1.0, 4.5, w, r) && r.bz == 6);
+    // From inside a shape the ray hits its far side
+    SS_CHECK(w.set_block_state(5, 65, 5, st(30)));
+    SS_CHECK(ss::raycast_world_block_d(5.5, 65.5, 5.25, 0.0, 0.0, 1.0, 4.5, w, r));
+    SS_CHECK(r.bz == 5 && r.face == 3 && std::abs(r.dist - 0.75) < 1e-9);
+    // 4.5 block reach is inclusive to the last bit and not beyond
+    SS_CHECK(w.set_block_state(5, 65, 5, 0));
+    SS_CHECK(ss::raycast_world_block_d(5.5, 65.5, 1.501, 0.0, 0.0, 1.0, 4.5, w, r) && r.bz == 6);
+    SS_CHECK(!ss::raycast_world_block_d(5.5, 65.5, 1.499, 0.0, 0.0, 1.0, 4.5, w, r));
+
+    // A miss blocks clicks only while the button stays down
+    ss::CombatTracker ct;
+    ct.on_miss(false);
+    ct.end_tick(true);
+    SS_CHECK(!ct.can_left_click(false));
+    ct.end_tick(false);
+    SS_CHECK(ct.can_left_click(false));
+
+    // Objects: what can be targeted, with vanilla sizes
+    ss::ChunkWorld air;
+    ss::EntityManager mgr;
+    auto spawn_object = [&](int32_t eid, int8_t type, double z, int32_t data = 0) {
+        ss::ByteWriter o;
+        o.write_varint(eid);
+        o.write_i8(type);
+        o.write_i32(16);
+        o.write_i32(64 * 32);
+        o.write_i32(static_cast<int32_t>(z * 32.0));
+        o.write_i8(0);
+        o.write_i8(0);
+        o.write_i32(data);
+        if (data != 0) { o.write_i16(0); o.write_i16(0); o.write_i16(0); }
+        SS_CHECK(mgr.handle_packet(0x0E, o.buf.data(), o.buf.size()));
+    };
+    auto look = [&](double eye_y, double reach_e = 3.0) {
+        return ss::raycast_combat_d(0.5, eye_y, 0.0, 0.0f, 0.0f, reach_e > 3.0 ? 5.0 : 4.5, reach_e, 1, air, mgr);
+    };
+    for (const int8_t type : {int8_t{1}, int8_t{10}, int8_t{50}, int8_t{51}, int8_t{63}, int8_t{70}}) {
+        mgr.clear();
+        spawn_object(7, type, 2.5);
+        SS_CHECK(look(64.3).entity_id == 7);
+    }
+    for (const int8_t type : {int8_t{2}, int8_t{60}, int8_t{61}, int8_t{64}, int8_t{65}, int8_t{66}}) {
+        mgr.clear();
+        spawn_object(7, type, 2.0);
+        SS_CHECK(look(64.1).kind == ss::RaycastResult::Kind::MISS);
+    }
+    // Item frame in block z=2 hanging on the south wall, facing north: plate at z=2.9375..3.0
+    mgr.clear();
+    spawn_object(8, 71, 2.0, 2);
+    const ss::AABB fb = mgr.find(8)->bounding_box();
+    SS_CHECK(std::abs(fb.min_z - 2.9375) < 1e-6 && std::abs(fb.max_z - 3.0) < 1e-6);
+    SS_CHECK(std::abs(fb.min_y - 64.125) < 1e-6 && std::abs(fb.max_x - 0.875) < 1e-6);
+    SS_CHECK(look(64.5).entity_id == 8 && look(64.05).kind == ss::RaycastResult::Kind::MISS);
+
+    // Entity reach: 3.0 in survival, 6.0 in creative
+    mgr.clear();
+    ss::ByteWriter sp;
+    sp.write_varint(9);
+    for (int i = 0; i < 16; ++i) sp.write_u8(9);
+    sp.write_i32(16); sp.write_i32(64 * 32); sp.write_i32(5 * 32);
+    sp.write_i8(0); sp.write_i8(0); sp.write_i16(-1); sp.write_u8(0x7F);
+    SS_CHECK(mgr.handle_packet(0x0C, sp.buf.data(), sp.buf.size()));
+    SS_CHECK(look(65.0).kind == ss::RaycastResult::Kind::MISS);
+    SS_CHECK(look(65.0, 6.0).entity_id == 9);
+}
+
 }  // namespace
 
 int main() {
@@ -2719,6 +3211,10 @@ int main() {
     test_phase6_ladder_and_hud_fixes();
     test_phase7_audio_and_smooth_anim();
     test_phase8_fresh_moves_and_sugarcane();
+    test_sky_tiles();
+    test_vblank_pacer();
+    test_ladders_and_shapes();
+    test_reach();
     std::printf("All SlipperSteve2 tests passed.\n");
     return 0;
 }

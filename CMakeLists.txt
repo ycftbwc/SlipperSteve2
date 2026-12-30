@@ -32,6 +32,7 @@ if(SLIPPERSTEVE2_BUILD_TESTS)
         src/game/combat.cpp
         src/game/hud_state.cpp
         src/audio/sound_cues.cpp
+        src/render/gui_assets.cpp
         src/render/item_atlas.cpp
     )
     target_include_directories(slippersteve2_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -106,6 +107,7 @@ if(SLIPPERSTEVE2_BUILD_CLIENT)
         src/render/world_renderer.cpp
         src/render/entity_renderer.cpp
         src/render/hud_renderer.cpp
+        src/render/gui_assets.cpp
         src/render/item_atlas.cpp
         src/render/particle_renderer.cpp
         src/render/textured_world.cpp

@@ -226,6 +226,55 @@ All 3 tests loaded `faithful_64_skins.bin` (`128x128x12`) cleanly in online mode
 - **Unit tests & E2E (`b1a3977`):** `test_phase6_ladder_and_hud_fixes` PASS under ASan/UBSan; Protocol 47 `auto_walk` (`setbacks=0`, `pos=(5.98,64.00,-6.24)`, `2,638` quads), `auto_combat` **PASS**, `auto_menu` **PASS**.
 - **Visual audit (`captures/p6/*.png`):** Confirmed crisp dark drop-shadow HUD text (`pika_balanced_hud.png`), authentic diagonal Steve bare arm (`hand_empty.png`), shadow-receiving/matched cross grass (`grass_lighting.png`), cool sharper shadows + 4-segment curved capes (`pika_balanced_hud.png`), subtle depth-occluded anamorphic sun flare (`sun_flare.png`), aurora/night lighting (`night_moon_rays.png`), and clean rain (`rain_droplets.png`). Pre-existing showcase scene note: shallow lake sand stairsteps and dark midnight hill sides match Phase 3 captures identically.
 
+### Sky Reuse, Hidden-Face Quad Merging & 2-Frame Queue (`16aa0ad`, CI `52744086453`, `657,736` B)
+- **Corrections to earlier entries**:
+  - The "single fullscreen quad = hardware wall" conclusion was wrong for scenes with visible sky. `GL_TIME_ELAPSED` stops before the CCS resolve at swap, so the color clear's real cost was invisible. i915 `fdinfo` (`drm-engine-render`) shows an empty `--chunks 0` frame kept the GPU busy `0.463 ms` while the query reported `0.018 ms`. Use `fdinfo` for GPU cost, not the query.
+  - "Sky draw instead of clear" was ruled out earlier because it repainted every sky pixel. Not repainting them is what wins.
+  - `dwlnext` uses 0% GPU while the client is fullscreen: direct scanout already works, there is no compositor tax to remove.
+  - `norm500` clock normalization is unreliable: part of the frame time does not scale with GPU clock (server scene: `0.65 ms` at `504 MHz`, `0.89 ms` at `212 MHz`). Compare raw FPS on a quiet machine.
+- **Implemented**:
+  - **Sky reuse** (`src/render/sky_tiles.hpp`, `src/render/world_renderer.cpp`): `EGL_EXT_buffer_age` tells which past frame a back buffer holds. A 64x48 tile mask records what each frame drew (world, translucents, entities, HUD). Only tiles drawn now or in that old frame get sky pixels, drawn at the far plane after opaque geometry. Unknown age, resize or `--render-scale` fall back to a full clear. `--no-sky-reuse` disables it.
+  - **Section cover boxes** (`src/render/section_cover.hpp`): up to 8 tight boxes per section, projected as outlines when large on screen, bounding rects below 30 tiles (threshold picked by sweep).
+  - **`--verify-sky`**: reads frames back and exits with code 3 if any uncovered pixel is not exactly sky-colored. Run it after touching anything that draws. New draw code must mark `renderer.sky_tiles()`.
+  - **Greedy merge across hidden cells** (`src/render/greedy_emit.hpp`, shared by both meshers): quads may run under opaque blocks where the plane is invisible. `chunks 8` `14,764 -> 11,647` quads, `chunks 12` `20,620 -> 16,103`. Tested against an exact per-cell coverage oracle.
+  - **2 frames in flight by default** (was 3): same FPS, one less queued frame. The back buffer is acquired before input is sampled.
+- **Results (old `fe9af6a` vs new, 4 interleaved runs, median FPS)**:
+  - `chunks 8`: `1109 -> 1526` (old runs were disturbed by a background build; its undisturbed level is ~`1175`, so about **+30%**). GPU `0.881 -> 0.647 ms/frame`.
+  - `chunks 8 --hud`: `1145 -> 1472` (**+29%**), 1% low `538 -> 634`, p50 `0.827 -> 0.665 ms`.
+  - `chunks 12`: `1127 -> 1345` (one new run disturbed; undisturbed ~`1430`, **+27%**).
+  - Live `play.pika-network.net` join lobby (mostly sky, 2 runs each): `1902 -> 4295` (**2.26x**), latency p50 `0.115 -> 0.070 ms`, setbacks 0.
+  - **No gain** on the mock server view (standing on an island, 73% of the screen is close-up blocks): ~`1100 FPS` both. That view is limited by pixel fill.
+  - `--verify-sky`: 0 bad pixels in 4 bench configurations, 4 mock E2E runs and live Pika.
+- **Ruled out**: `mesa_glthread` on/off (identical), CPU pinning to 0 or 2 (identical), RGB565 (+3%), D16 (+4%, would z-fight at range), `noccs`/`norbc`/forced SIMD32 (equal or slower), expanded or SSBO-pulled vertices (equal), 16-bit fragment output (Mesa emits the same payload), depth bias for HiZ (no change).
+- **Largest remaining lever is power, not code**: i915 requests `750 MHz` constantly but the chip delivers `~210 MHz`. Each busy CPU core lowers it further (`208 -> 140 -> 100 MHz` with 1 and 2 busy cores, temperature flat at `40 C`). `/home/user/,,` pins all cores to 2.7 GHz and the kernel command line has `intel_idle.max_cstate=1`, so idle cores never power down. Lowering the CPU clock while playing is untested because it needs root.
+
+### Refresh-Timed `--vsync` & the Tearing Finding (`6014bca`)
+- **Tearing has never worked on this setup.** `tearing=1 (active=1)` only means the hint was sent. A timestamping Wayland proxy shows buffers stay on screen for whole refreshes in every mode. Two independent causes, confirmed in source:
+  - i915 rejects async flips of `Y_TILED_CCS` buffers on Gen9/GLK (`skl_plane_can_async_flip`), and Mesa picks that modifier.
+  - wlroots `atomic_connector_add()` puts the cursor plane in every commit, even when hidden. i915 rejects async flips that contain any other plane (`intel_async_flip_check_uapi`). `INTEL_DEBUG=noccs` alone therefore does not help (and costs ~20% FPS).
+- **Consequence**: `dwlnext` latches the first frame after a refresh and shows it one refresh later. Submit-to-screen was `13.6 ms` uncapped (at any FPS), `14.1 ms` with `--low-latency` and `26.1 ms` with the previous paced `--vsync`, which submitted just after the refresh.
+- **Fix** (`src/core/vblank_pacer.hpp`): `--vsync` now submits one frame just before each refresh. Refresh times come from rare probes (a frame callback on an empty commit; frequent probes make the compositor repaint and block the next frame). The period is learned, because the LG W1943 really runs at ~`76.7 Hz` while advertising `76.94`. A late pickup means a missed refresh: the margin grows and one refresh is skipped.
+- **Measured submit-to-screen p50 on the real display**: `26.1 -> 2.6 ms` (p90 `3.0`), `--hud` `2.2 ms`, `--chunks 12` `3.4 ms`. Uncapped is unchanged at `13.6 ms`.
+- **Ruled out for close-up fill cost**: packed `R32UI`/`R32F` render targets (same speed as RGBA8), overdraw (painted = visible = `73.1%` in the server scene).
+- **Open**: real tearing needs a small wlroots patch (leave the cursor plane out of async commits when it is hidden) plus non-CCS buffers in the client. Not applied, it touches the user's compositor.
+
+### Vanilla Ladders, Reach & Shapes, Big Lobbies (`61377cb`)
+- **Method**: compared collision, selection, `getMouseOver`, `clickMouse`, `rightClickMouse` and `moveEntity` with decompiled 1.8.9 (reference only).
+- **Ladders**: were not solid and counted at head height. Now a `0.125` plate, feet block only. Tests climb, hold with sneak, slide and step off the top, for ladders and vines. Steady climb `0.1176` blocks/tick.
+- **Reach**:
+  - One missed swing blocked every click for 10 ticks. Vanilla clears that as soon as the button is up at the end of a tick (`sendClickBlockToController(false)`).
+  - The crosshair used solid shapes, so buttons, levers, signs, plates, torches, rails, vines and plants could not be targeted. `get_block_selection_boxes()` now has every vanilla shape, tested for all ids and metas.
+  - Boats, minecarts, primed TNT, falling blocks and item frames can be targeted and are drawn. Small fireballs cannot (vanilla). Mob sizes corrected. Creative entity reach is `6.0`.
+  - Right-clicking any block sends its C08 before the held item is used. Join signs and skull menus need it.
+  - The targeted block is outlined.
+  - **Vanilla side effects**: tall grass and flowers are hidden by our renderer but block hits as in vanilla (the outline shows them); right-clicking a fence swings instead of sword-blocking.
+- **Shapes**: farmland, hopper, wall, pane, corner stairs, cocoa, flower pot, skull, piston head, slime walking, fence/pane attachment rules, and the second step-up attempt.
+- **Big lobbies** (`tools/mock_server_189.py --lobby 120`: `94,101` quads, 120 walking players, GPU at `200 MHz`): `510 -> 526 FPS`, CPU per frame `0.71 -> 0.58 ms`, p99 `2.21 -> 2.11 ms`. World pass CPU `241 -> 175 us` without players. Under `--vsync` it holds `76-77 FPS`.
+- **Tried and removed**:
+  - Same-frame GPU occlusion tests (conditional rendering on section cover boxes). 58% of drawn quads are in fully hidden sections, but skipping them gave erratic FPS (`584-832` vs a steady `615`) and 97% of groups had to be drawn while walking.
+  - Meshing each slice in both directions: 1% fewer quads for twice the work.
+- Not targetable: paintings (`S10` is not parsed).
+
 ---
 
 ## Phase 7 & 7b — 30% Audio + Damped Reverb, Fresh Moves Anims, Full GPU/CPU Opt Stack, Curve & Bloom Fix (`18845f3`..`8c5d21a`)

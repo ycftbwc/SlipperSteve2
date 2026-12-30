@@ -79,6 +79,7 @@ namespace ss::gl {
     X(PFNGLBLENDFUNCSEPARATEPROC, glBlendFuncSeparate) \
     X(PFNGLCOLORMASKPROC, glColorMask) \
     X(PFNGLVIEWPORTPROC, glViewport) \
+    X(PFNGLREADPIXELSPROC, glReadPixels) \
     X(PFNGLCLEARCOLORPROC, glClearColor) \
     X(PFNGLCLEARDEPTHPROC, glClearDepth) \
     X(PFNGLCLEARPROC, glClear) \
@@ -91,6 +92,7 @@ namespace ss::gl {
     X(PFNGLCULLFACEPROC, glCullFace) \
     X(PFNGLFRONTFACEPROC, glFrontFace) \
     X(PFNGLPOLYGONOFFSETPROC, glPolygonOffset) \
+    X(PFNGLLINEWIDTHPROC, glLineWidth) \
     X(PFNGLDEPTHFUNCPROC, glDepthFunc) \
     X(PFNGLDEPTHMASKPROC, glDepthMask) \
     X(PFNGLCLIPCONTROLPROC, glClipControl) \

@@ -105,18 +105,20 @@ struct Config {
     // Performance, culling & frame pacing
     bool spherical_culling = true;             // Circular horizontal + vertical chunk culling (--no-spherical-cull)
     bool entity_culling = true;                // Voxel DDA entity & nametag occlusion culling (--no-entity-cull)
+    bool sky_reuse = true;                     // Keep sky pixels already in the back buffer (--no-sky-reuse)
+    bool verify_sky = false;                   // Debug readback check for --sky-reuse (--verify-sky)
     bool dynamic_fps = true;                   // Throttle render rate when window is unfocused (--no-dynamic-fps)
     int unfocused_fps = 15;                    // Target FPS when unfocused (1..60)
     int fps_limit = 0;                         // Optional focused FPS cap (0 = uncapped, 1..1000)
     bool low_latency = false;                  // Minimize GPU queue depth (max_in_flight=1, disable glthread buffering)
-    int max_in_flight = 0;                     // 0 = auto (3 uncapped, 1 on --vsync or --low-latency), or explicit 1..3
-    bool vsync_pace = true;                    // Reflex-style JIT VSync frame pacer (--no-vsync-pace to disable)
+    int max_in_flight = 0;                     // 0 = auto (2 uncapped, 1 on --vsync or --low-latency), or explicit 1..3
+    bool vsync_pace = true;                    // Submit just before each refresh under --vsync (--no-vsync-pace to disable)
     OutputModeSpec output_mode{};              // Opt-in wlr-output-management mode (--output-mode WxH[@Hz]|list)
 
     uint32_t effective_max_in_flight() const {
         if (max_in_flight >= 1 && max_in_flight <= 3) return static_cast<uint32_t>(max_in_flight);
         if (low_latency || vsync) return 1u;
-        return 3u;
+        return 2u;
     }
 
     // Offline identity & connection (Q4: randomized default)
@@ -199,7 +201,8 @@ struct Config {
     bool bendy_limbs = true;
     bool smooth_terrain = false;
     bool opaque_ice = false;
-    std::string hud_theme = "dark";  // dark|classic|minimal
+    std::string hud_theme = "vanilla";  // vanilla|dark|classic|minimal
+    int gui_scale = 2;                  // Screen pixels per vanilla HUD pixel (1..3)
     std::string debug_hand_pose;
 
     float effective_render_scale(uint32_t win_w, uint32_t win_h) const {
@@ -352,6 +355,9 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
         {"--no-spherical-cull", &Config::spherical_culling, false},
         {"--entity-cull", &Config::entity_culling, true},
         {"--no-entity-cull", &Config::entity_culling, false},
+        {"--sky-reuse", &Config::sky_reuse, true},
+        {"--no-sky-reuse", &Config::sky_reuse, false},
+        {"--verify-sky", &Config::verify_sky, true},
         {"--dynamic-fps", &Config::dynamic_fps, true},
         {"--no-dynamic-fps", &Config::dynamic_fps, false},
         {"--low-latency", &Config::low_latency, true},
@@ -476,7 +482,7 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 "  --chunks N              Chunk radius 0..16 (--render-distance, default 8)\n"
                 "  --fov DEG               Static FOV in degrees (default 89.0)\n"
                 "  --sens F                Mouse sensitivity 0.0..2.0 (--sensitivity, default 1.0)\n"
-                "  --vsync / --no-vsync    Enable or disable VSync\n"
+                "  --vsync / --no-vsync    One frame per refresh, submitted just before it: lowest latency without tearing\n"
                 "  --tearing / --no-tearing Wayland async tearing hint (default on)\n"
                 "  --glthread / --no-glthread Toggle mesa_glthread before EGL init\n"
                 "  --hit-delay-fix         Enable 1.7-style hit delay fix (default off)\n"
@@ -499,6 +505,8 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 "  --pack-dir PATH         Directory with local resource packs\n"
                 "  --jar-path PATH         Path to local 1.8.9 client jar\n"
                 "  --no-occlusion          Disable section BFS occlusion culling\n"
+                "  --no-sky-reuse          Repaint the whole sky every frame (default: only where it changed)\n"
+                "  --verify-sky            Debug: read frames back and fail on stale sky pixels\n"
                 "  --no-spherical-cull     Disable circular horizontal/vertical chunk culling\n"
                 "  --no-entity-cull        Disable voxel DDA entity/nametag occlusion culling\n"
                 "  --no-dynamic-fps        Disable unfocused window FPS throttling\n"
@@ -506,7 +514,7 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 "  --fps-limit N           Optional focused FPS cap 0..1000 (default 0 = uncapped)\n"
                 "  --low-latency           Minimize GPU queue depth (max-in-flight=1, no-glthread)\n"
                 "  --max-in-flight N       Explicit GPU frames-in-flight 1..3 (default auto)\n"
-                "  --vsync-pace / --no-vsync-pace Toggle JIT VSync input pacing (default on)\n"
+                "  --no-vsync-pace         Plain EGL vsync instead of refresh-timed submission\n"
                 "  --output-mode WxH[@Hz]|list Switch display mode for run and restore on exit\n"
                 "  --cmd STRING            Send chat/command after joining (repeatable)\n"
                 "  --auto-quit N           Exit cleanly after N seconds\n"
@@ -624,6 +632,10 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;
             cfg.fps_limit = std::clamp(static_cast<int>(std::strtol(v, nullptr, 10)), 0, 1000);
+        } else if (key == "--gui-scale") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.gui_scale = std::clamp(static_cast<int>(std::strtol(v, nullptr, 10)), 1, 3);
         } else if (key == "--volume") {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;

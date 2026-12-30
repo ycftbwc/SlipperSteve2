@@ -154,9 +154,8 @@ void draw_item_tile(
     if (st.count > 1) {
         char cb[8];
         std::snprintf(cb, sizeof(cb), "%d", static_cast<int>(st.count));
-        const float tx = x + sz - 3.0f - static_cast<float>(std::strlen(cb)) * 8.0f;
-        hud.push_text(tx + 1.0f, y + sz - 10.0f, 1.0f, 0xCC000000u, cb);
-        hud.push_text(tx, y + sz - 11.0f, 1.0f, 0xFF88FFFFu, cb);
+        const float tx = x + sz - 3.0f - hud.text_width(cb);
+        hud.push_text(tx, y + sz - 10.0f, 1.0f, 0xFFFFFFFFu, cb);
     }
 }
 
@@ -219,7 +218,7 @@ int total_armor_points(const ss::InventoryState& inv) {
 
 void draw_key_box(ss::HudRenderer& hud, float x, float y, float w, float h, bool down, std::string_view label) {
     hud.push_rect(x, y, w, h, down ? 0xDDFFFFFFu : 0x88141414u);
-    const float tx = x + std::floor((w - static_cast<float>(label.size()) * 8.0f) * 0.5f);
+    const float tx = x + std::floor((w - hud.text_width(label)) * 0.5f);
     const float ty = y + std::floor((h - 8.0f) * 0.5f);
     hud.push_text(tx, ty, 1.0f, down ? 0xFF111111u : 0xFFEEEEEEu, label);
 }
@@ -329,6 +328,66 @@ void draw_chat_head(ss::HudRenderer& hud, float x, float y, std::string_view lin
     hud.push_rect(x, y, 8.0f, 2.5f, hair);
     hud.push_rect(x + 1.5f, y + 3.5f, 1.5f, 1.5f, 0xFF202020u);
     hud.push_rect(x + 5.0f, y + 3.5f, 1.5f, 1.5f, 0xFF202020u);
+}
+
+/// GuiIngame.renderTooltip/renderPlayerStats from 1.8.9: hotbar, experience, hearts, armor and food, `s` screen pixels per GUI pixel.
+void draw_vanilla_hud(ss::HudRenderer& hud, const ss::ItemTextureAtlas& atlas, const ss::InventoryState& inv,
+                      float health, int food, int xp_level, float xp_progress, int armor_points,
+                      bool survival, uint32_t win_w, uint32_t win_h, uint32_t s, uint64_t tick) {
+    using G = ss::GuiAssets;
+    const float k = static_cast<float>(s);
+    const float cx = std::floor(static_cast<float>(win_w) * 0.5f);
+    const float bottom = static_cast<float>(win_h);
+    const float left = cx - 91.0f * k, right = cx + 91.0f * k;
+
+    hud.push_sprite(G::HOTBAR, left, bottom - 22.0f * k, s);
+    hud.push_sprite(G::HOTBAR_SEL, cx + (static_cast<float>(inv.selected_hotbar) * 20.0f - 92.0f) * k, bottom - 23.0f * k, s);
+    for (int i = 0; i < 9; ++i) {
+        const ss::ItemStack& st = inv.player_slots[static_cast<size_t>(36 + i)];
+        if (st.empty()) continue;
+        // draw_item_tile insets the icon by 3 px, a vanilla icon is 16x16 GUI pixels
+        draw_item_tile(hud, atlas, cx + (static_cast<float>(i) * 20.0f - 88.0f) * k - 3.0f, bottom - 19.0f * k - 3.0f, 16.0f * k + 6.0f, st);
+    }
+    if (!survival) return;
+
+    hud.push_sprite(G::XP_BG, left, bottom - 29.0f * k, s);
+    hud.push_sprite(G::XP_FILL, left, bottom - 29.0f * k, s, xp_progress);
+    if (xp_level > 0) {
+        char lvl[16];
+        std::snprintf(lvl, sizeof(lvl), "%d", xp_level);
+        const float lx = std::floor(cx - hud.text_width(lvl, k) * 0.5f), ly = bottom - 35.0f * k;
+        constexpr float kOutline[4][2] = {{-1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, -1.0f}, {0.0f, 1.0f}};
+        for (const auto& o : kOutline) hud.push_text(lx + o[0] * k, ly + o[1] * k, k, 0xFF000000u, lvl);
+        hud.push_text(lx, ly, k, 0xFF20FF80u, lvl);
+    }
+
+    auto half_units = [](float v) { return static_cast<int>(std::ceil(std::max(v, 0.0f))); };
+    const int hp = half_units(std::min(health, 20.0f)), gold = std::min(half_units(health - 20.0f), 20);
+    const float row = bottom - 39.0f * k;
+    for (int i = 0; i < 10; ++i) {
+        const float x = left + static_cast<float>(i) * 8.0f * k;
+        // Nearly dead: hearts shake
+        const float y = row + ((hp <= 4 && ((tick / 2u + static_cast<uint64_t>(i) * 7u) % 3u) == 0u) ? k : 0.0f);
+        hud.push_sprite(G::HEART_BG, x, y, s);
+        if (hp > i * 2 + 1) hud.push_sprite(G::HEART_FULL, x, y, s);
+        else if (hp == i * 2 + 1) hud.push_sprite(G::HEART_HALF, x, y, s);
+
+        const float fx = right - static_cast<float>(i) * 8.0f * k - 9.0f * k;
+        hud.push_sprite(G::FOOD_BG, fx, row, s);
+        if (food > i * 2 + 1) hud.push_sprite(G::FOOD_FULL, fx, row, s);
+        else if (food == i * 2 + 1) hud.push_sprite(G::FOOD_HALF, fx, row, s);
+    }
+    float upper = row - 10.0f * k;
+    for (int i = 0; i * 2 < gold; ++i) {
+        const float x = left + static_cast<float>(i) * 8.0f * k;
+        hud.push_sprite(G::HEART_BG, x, upper, s);
+        hud.push_sprite(gold > i * 2 + 1 ? G::HEART_GOLD_FULL : G::HEART_GOLD_HALF, x, upper, s);
+    }
+    if (gold > 0) upper -= 10.0f * k;
+    for (int i = 0; armor_points > 0 && i < 10; ++i) {
+        const float x = left + static_cast<float>(i) * 8.0f * k;
+        hud.push_sprite(armor_points > i * 2 + 1 ? G::ARMOR_FULL : armor_points == i * 2 + 1 ? G::ARMOR_HALF : G::ARMOR_EMPTY, x, upper, s);
+    }
 }
 
 void draw_dynamic_crosshair(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
@@ -449,7 +508,7 @@ void cycle_gfx_option(ss::Config& cfg, int row, int dir, bool& combat_toggle, ss
         case 20: cfg.show_armor_hud = !cfg.show_armor_hud; break;
         case 21: cfg.show_coords = !cfg.show_coords; break;
         case 22: { static const char* kSkies[] = {"procedural", "sunset", "aurora", "nebula"}; cycle_str(cfg.skybox, kSkies, 4); break; }
-        case 23: { static const char* kThemes[] = {"dark", "classic", "minimal"}; cycle_str(cfg.hud_theme, kThemes, 3); break; }
+        case 23: { static const char* kThemes[] = {"vanilla", "dark", "classic", "minimal"}; cycle_str(cfg.hud_theme, kThemes, 4); break; }
         case 24: cfg.smooth_terrain = !cfg.smooth_terrain; break;
         case 25: {
             const int nv = ((cfg.volume / 10) * 10 + dir * 10 + 110) % 110;
@@ -478,7 +537,7 @@ void draw_graphics_menu(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
         const float tx = mx + 10.0f + static_cast<float>(t) * tw;
         const bool hov_t = (cur_x >= tx && cur_x < tx + tw && cur_y >= my + 32.0f && cur_y < my + 54.0f);
         hud.push_rect(tx + 1.0f, my + 32.0f, tw - 2.0f, 22.0f, act ? th.row_sel : (hov_t ? th.row_hov : th.row_bg));
-        const float lw = static_cast<float>(std::strlen(kGfxTabNames[t])) * 8.0f;
+        const float lw = hud.text_width(kGfxTabNames[t]);
         hud.push_text(tx + (tw - lw) * 0.5f, my + 39.0f, 1.0f, act ? 0xFFFFFFFFu : 0xFFAAAAAAu, kGfxTabNames[t]);
     }
 
@@ -522,7 +581,7 @@ void draw_graphics_menu(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
         const bool is_hov = (cur_x >= mx + 10.0f && cur_x <= mx + mw - 10.0f && cur_y >= ry && cur_y < ry + 20.0f);
         hud.push_rect(mx + 10.0f, ry, mw - 20.0f, 20.0f, is_sel ? th.row_sel : (is_hov ? th.row_hov : th.row_bg));
         hud.push_text(mx + 18.0f, ry + 6.0f, 1.0f, is_sel ? 0xFFFFFFFFu : 0xFFCCCCCCu, lab);
-        const float vw = static_cast<float>(std::strlen(val)) * 8.0f;
+        const float vw = hud.text_width(val);
         hud.push_text(mx + mw - 18.0f - vw, ry + 6.0f, 1.0f, is_sel ? 0xFF88FF88u : 0xFFEEEEAAu, val);
     }
 }
@@ -536,7 +595,7 @@ void draw_better_f3(ss::HudRenderer& hud, uint32_t win_w, const ss::Config& cfg,
     const float lx = 8.0f;
     float ly = 8.0f;
     auto line = [&](uint32_t col, const char* txt) {
-        hud.push_rect(lx, ly, static_cast<float>(std::strlen(txt)) * 8.0f + 8.0f, 12.0f, 0x88000000u);
+        hud.push_rect(lx, ly, hud.text_width(txt) + 8.0f, 12.0f, 0x88000000u);
         hud.push_text(lx + 4.0f, ly + 2.0f, 1.0f, col, txt);
         ly += 13.0f;
     };
@@ -567,7 +626,7 @@ void draw_better_f3(ss::HudRenderer& hud, uint32_t win_w, const ss::Config& cfg,
 
     if (renderer_name && renderer_name[0]) {
         std::snprintf(b, sizeof(b), "%.44s", renderer_name);
-        const float rw = static_cast<float>(std::strlen(b)) * 8.0f + 8.0f;
+        const float rw = hud.text_width(b) + 8.0f;
         hud.push_rect(static_cast<float>(win_w) - rw - 8.0f, 8.0f, rw, 12.0f, 0x88000000u);
         hud.push_text(static_cast<float>(win_w) - rw - 4.0f, 10.0f, 1.0f, 0xFFCCCCCCu, b);
     }
@@ -630,7 +689,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
     ss::HudRenderer hud;
     const bool can_draw_hud = !cfg.headless || cfg.show_f3 || cfg.show_hud_in_bench;
     if (can_draw_hud) {
-        hud.init();
+        hud.init(cfg.pack_dir, cfg.jar_path);
     }
 
     ss::SoundCueEngine audio;
@@ -991,7 +1050,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
             } else if (cfg.show_fps_corner) {
                 char fb[32];
                 std::snprintf(fb, sizeof(fb), "%.0f FPS", live_fps);
-                hud.push_rect(8.0f, 8.0f, static_cast<float>(std::strlen(fb)) * 8.0f + 10.0f, 14.0f, 0x99000000u);
+                hud.push_rect(8.0f, 8.0f, hud.text_width(fb) + 10.0f, 14.0f, 0x99000000u);
                 hud.push_text(13.0f, 11.0f, 1.0f, 0xFF88FFAAu, fb);
             }
             if (gfx_menu_open) {
@@ -1231,7 +1290,7 @@ int main(int argc, char** argv) {
     }
 
     ss::HudRenderer hud;
-    if (!hud.init()) {
+    if (!hud.init(cfg.pack_dir, cfg.jar_path)) {
         return 1;
     }
     hud.upload_item_atlas(item_atlas.pixels.data());
@@ -1395,6 +1454,9 @@ int main(int argc, char** argv) {
         ss::TexturedRenderStats wst = tworld.begin_hdr_pass(wfp);
         tworld.end_hdr_and_resolve(wfp, wst, window.target_fbo());
     } else {
+        // Skinned entities do not report the tiles they cover, so sky pixels can only be reused without them
+        renderer.set_sky_reuse(cfg.sky_reuse && offline_bench);
+        renderer.set_verify_sky(cfg.verify_sky);
         renderer.render_frame(eye, build_view_proj(eye, yaw_deg, pitch_deg), cfg.occlusion_culling);
     }
     window.swap_buffers();
@@ -1571,6 +1633,8 @@ int main(int argc, char** argv) {
                 session.drain_rx_only(ss::now_ns(), cfg);
             }
         }
+        // Acquires the back buffer, so any wait for one happens before input is sampled
+        renderer.set_backbuffer_age(window.backbuffer_age());
         window.poll_events();
         const uint64_t t_input_now = ss::now_ns();
         if (use_textured_world) {
@@ -2404,6 +2468,56 @@ int main(int argc, char** argv) {
         const bool draw_hud = (!hide_hud || gfx_menu_open || switcher_open) &&
                               (!offline_bench || cfg.show_hud_in_bench || online_mode || switcher_open || gfx_menu_open || show_f3 || cfg.show_fps_corner);
 
+        ss::RaycastResult hover_hit{};
+        if (online_mode && session.has_spawned && !switcher_open && !session.inv.any_window_open()) {
+            const uint64_t cur_edit_ver = world.edit_version();
+            const uint64_t cur_tick = session.ticks_sent;
+            if ((t_frame_start - last_hover_ns >= 4000000ULL) ||
+                cur_edit_ver != last_hover_edit_ver ||
+                cur_tick != last_hover_tick ||
+                std::fabs(yaw_deg - last_hover_yaw) > 0.05f ||
+                std::fabs(pitch_deg - last_hover_pitch) > 0.05f) {
+                const double hb = session.block_reach();
+                const double he = session.entity_reach();
+                double hx = 0.0, hy = 0.0, hz = 0.0;
+                session.interpolated_eye_d(frame_alpha, hx, hy, hz);
+                cached_hover_hit = ss::raycast_combat_d(
+                    hx, hy, hz, yaw_deg, pitch_deg, hb, he, session.entity_id, world, session.entities, frame_alpha);
+                last_hover_ns = t_frame_start;
+                last_hover_edit_ver = cur_edit_ver;
+                last_hover_tick = cur_tick;
+                last_hover_yaw = yaw_deg;
+                last_hover_pitch = pitch_deg;
+            }
+            hover_hit = cached_hover_hit;
+        } else {
+            last_hover_ns = 0;
+        }
+
+        // Outline the targeted block, so small or hidden shapes show what a click will hit
+        ss::AABB outline{};
+        bool has_outline = false;
+        if (hover_hit.kind == ss::RaycastResult::Kind::BLOCK) {
+            const uint16_t st = world.get_block_state(hover_hit.bx, hover_hit.by, hover_hit.bz);
+            ss::SmallBoxList shape;
+            if (!use_textured_world && palette.kind_for_state(st) != ss::BLK_KIND_AIR) {
+                // The flat renderer draws every block as a full cube
+                shape.push_back({static_cast<double>(hover_hit.bx), static_cast<double>(hover_hit.by),
+                                 static_cast<double>(hover_hit.bz), hover_hit.bx + 1.0, hover_hit.by + 1.0,
+                                 hover_hit.bz + 1.0});
+            } else {
+                ss::get_block_selection_boxes(hover_hit.bx, hover_hit.by, hover_hit.bz, st, &world, shape);
+            }
+            for (const ss::AABB& b : shape) {
+                if (!has_outline) {
+                    outline = b;
+                    has_outline = true;
+                    continue;
+                }
+                outline = {std::min(outline.min_x, b.min_x), std::min(outline.min_y, b.min_y), std::min(outline.min_z, b.min_z),
+                           std::max(outline.max_x, b.max_x), std::max(outline.max_y, b.max_y), std::max(outline.max_z, b.max_z)};
+            }
+        }
         if (use_textured_world) {
             ss::TexturedFrameParams fp{};
             fp.eye = cam_eye;
@@ -2598,11 +2712,13 @@ int main(int argc, char** argv) {
                 entity_renderer.draw_shadow(lvp, online_slot);
                 tworld.end_entity_shadow_pass();
             }
-            if (online_mode && session.is_digging && session.dig_progress > 0.02f) {
-                tworld.set_block_crack(session.dig_x, session.dig_y, session.dig_z, session.dig_progress);
-            } else {
-                tworld.set_block_crack(0, 0, 0, 0.0f);
+            ss::SmallBoxList crack_shape;
+            if (online_mode && session.is_digging && session.dig_progress > 0.0f) {
+                ss::get_block_selection_boxes(session.dig_x, session.dig_y, session.dig_z,
+                                              world.get_block_state(session.dig_x, session.dig_y, session.dig_z), &world, crack_shape);
             }
+            tworld.set_block_crack(crack_shape, session.dig_progress);
+            tworld.set_block_outline(has_outline ? &outline : nullptr);
             ss::TexturedRenderStats trs = tworld.begin_hdr_pass(fp);
             const auto& wl = tworld.last_lighting();
             ss::EntityLightParams elp{wl.sun_dir, wl.sun_col, wl.sky_zen, wl.sky_hor, wl.ground_col, wl.fog_inv, wl.fog_bias};
@@ -2692,32 +2808,6 @@ int main(int argc, char** argv) {
         last_draw_calls = rm.draw_calls;
         if (rm.gpu_elapsed_ns > 0) {
             live_gpu_ms = static_cast<double>(rm.gpu_elapsed_ns) * 1e-6;
-        }
-
-        ss::RaycastResult hover_hit{};
-        if (online_mode && session.has_spawned && !switcher_open && !session.inv.any_window_open()) {
-            const uint64_t cur_edit_ver = world.edit_version();
-            const uint64_t cur_tick = session.ticks_sent;
-            if ((t_frame_start - last_hover_ns >= 4000000ULL) ||
-                cur_edit_ver != last_hover_edit_ver ||
-                cur_tick != last_hover_tick ||
-                std::fabs(yaw_deg - last_hover_yaw) > 0.05f ||
-                std::fabs(pitch_deg - last_hover_pitch) > 0.05f) {
-                const double hb = (session.gamemode == 1) ? 5.0 : 4.5;
-                const double he = (session.gamemode == 1) ? 4.5 : 3.0;
-                double hx = 0.0, hy = 0.0, hz = 0.0;
-                session.interpolated_eye_d(frame_alpha, hx, hy, hz);
-                cached_hover_hit = ss::raycast_combat_d(
-                    hx, hy, hz, yaw_deg, pitch_deg, hb, he, session.entity_id, world, session.entities, frame_alpha);
-                last_hover_ns = t_frame_start;
-                last_hover_edit_ver = cur_edit_ver;
-                last_hover_tick = cur_tick;
-                last_hover_yaw = yaw_deg;
-                last_hover_pitch = pitch_deg;
-            }
-            hover_hit = cached_hover_hit;
-        } else {
-            last_hover_ns = 0;
         }
 
         if (draw_hud) {
@@ -2875,7 +2965,7 @@ int main(int argc, char** argv) {
                     const float cy = (vp.m[1] * nx + vp.m[5] * ny + vp.m[9] * nz + vp.m[13]) / cw;
                     if (std::abs(cx) < 0.98f && std::abs(cy) < 0.98f) {
                         const float bar_pad = (tag_argb != 0) ? 3.0f : 0.0f;
-                        const float tw = static_cast<float>(tag.size()) * 8.0f + 8.0f + bar_pad;
+                        const float tw = hud.text_width(tag) + 8.0f + bar_pad;
                         const float center_x = (cx * 0.5f + 0.5f) * static_cast<float>(window.width());
                         const float sx = std::floor(center_x - tw * 0.5f);
                         const float sy = std::floor((0.5f - cy * 0.5f) * static_cast<float>(window.height()) - 12.0f);
@@ -2919,7 +3009,7 @@ int main(int argc, char** argv) {
                     const float cx = (vp.m[0] * sxw + vp.m[4] * syw + vp.m[8] * szw + vp.m[12]) / cw;
                     const float cy = (vp.m[1] * sxw + vp.m[5] * syw + vp.m[9] * szw + vp.m[13]) / cw;
                     if (std::abs(cx) < 0.95f && std::abs(cy) < 0.95f) {
-                        const float tw = static_cast<float>(sg.text.size()) * 8.0f + 10.0f;
+                        const float tw = hud.text_width(sg.text) + 10.0f;
                         const float px = std::floor((cx * 0.5f + 0.5f) * static_cast<float>(window.width()) - tw * 0.5f);
                         const float py = std::floor((0.5f - cy * 0.5f) * static_cast<float>(window.height()) - 12.0f);
                         hud.push_rect(px - 1.0f, py - 1.0f, tw + 2.0f, 15.0f, 0xCC4A6E8Cu);
@@ -3008,7 +3098,7 @@ int main(int argc, char** argv) {
                                       live_fps, live_gpu_ms, rm.visible_sections);
                     }
                 }
-                cached_info_w = static_cast<float>(std::strlen(cached_info_line)) * 8.0f + 12.0f;
+                cached_info_w = hud.text_width(cached_info_line) + 12.0f;
             }
             const HudThemeColors hud_th = hud_theme_colors(cfg.hud_theme);
             hud.push_rect(8.0f, 8.0f, cached_info_w, 16.0f, hud_th.panel_bg & 0xAAFFFFFFu);
@@ -3017,9 +3107,11 @@ int main(int argc, char** argv) {
             if (online_mode) {
                 constexpr float kHbSlot = 36.0f;
                 constexpr float kHbGap = 3.0f;
-                const float hb_w = 9.0f * kHbSlot + 8.0f * kHbGap + 8.0f;
+                const bool vanilla_hud = cfg.hud_theme == "vanilla" && hud.gui().has_sprites;
+                const uint32_t gui_s = static_cast<uint32_t>(cfg.gui_scale);
+                const float hb_w = vanilla_hud ? 182.0f * static_cast<float>(gui_s) : 9.0f * kHbSlot + 8.0f * kHbGap + 8.0f;
                 const float hb_x = std::floor((static_cast<float>(window.width()) - hb_w) * 0.5f);
-                const float hb_y = static_cast<float>(window.height()) - 44.0f;
+                const float hb_y = static_cast<float>(window.height()) - (vanilla_hud ? 22.0f * static_cast<float>(gui_s) : 44.0f);
 
                 if (cfg.show_pvp_hud && !switcher_open) {
                     if (cfg.show_keystrokes) {
@@ -3079,7 +3171,7 @@ int main(int argc, char** argv) {
                                 if (cfg.scoreboard_numbers) {
                                     char scb[16];
                                     std::snprintf(scb, sizeof(scb), "%d", sb_lines[i].score);
-                                    const float scx = sb_x + sb_w - 5.0f - static_cast<float>(std::strlen(scb)) * adv;
+                                    const float scx = sb_x + sb_w - 5.0f - hud.text_width(scb, sc);
                                     hud.push_text(scx, ly, sc, 0xFF5555FFu, scb);
                                 }
                             }
@@ -3109,7 +3201,7 @@ int main(int argc, char** argv) {
                             char pb[16];
                             std::snprintf(pb, sizeof(pb), "%dms", tp.ping_ms);
                             const uint32_t pcol = (tp.ping_ms < 60) ? 0xFF55FF55u : ((tp.ping_ms < 130) ? 0xFF55FFFFu : 0xFF5555FFu);
-                            hud.push_text(tx + tw - 12.0f - static_cast<float>(std::strlen(pb)) * 8.0f, ry + 3.0f, 1.0f, pcol, pb);
+                            hud.push_text(tx + tw - 12.0f - hud.text_width(pb), ry + 3.0f, 1.0f, pcol, pb);
                             ry += 16.0f;
                         }
                         if (!session.hud_state.tab_footer.empty()) {
@@ -3120,20 +3212,20 @@ int main(int argc, char** argv) {
                     // ActionBar & Title banners
                     if (t_frame_start < session.hud_state.actionbar_until_ns && !session.hud_state.actionbar_text.empty()) {
                         const std::string& ab = session.hud_state.actionbar_text;
-                        const float aw = static_cast<float>(ab.size()) * 8.0f + 16.0f;
+                        const float aw = hud.text_width(ab) + 16.0f;
                         const float ax = std::floor((static_cast<float>(window.width()) - aw) * 0.5f);
-                        const float ay_bar = static_cast<float>(window.height()) - 106.0f;
+                        const float ay_bar = static_cast<float>(window.height()) - (vanilla_hud ? 72.0f * static_cast<float>(gui_s) : 106.0f);
                         hud.push_rect(ax, ay_bar, aw, 16.0f, 0x88000000u);
                         hud.push_text(ax + 8.0f, ay_bar + 4.0f, 1.0f, 0xFF88FF88u, ab);
                     }
                     if (t_frame_start < session.hud_state.title_until_ns && !session.hud_state.title_text.empty()) {
                         const std::string& tt = session.hud_state.title_text;
-                        const float ttx = std::floor((static_cast<float>(window.width()) - static_cast<float>(tt.size()) * 16.0f) * 0.5f);
+                        const float ttx = std::floor((static_cast<float>(window.width()) - hud.text_width(tt, 2.0f)) * 0.5f);
                         const float tty = std::floor(static_cast<float>(window.height()) * 0.34f);
                         hud.push_text(ttx, tty, 2.0f, 0xFF55EEFFu, tt);
                         if (!session.hud_state.subtitle_text.empty()) {
                             const std::string& stt = session.hud_state.subtitle_text;
-                            const float stx = std::floor((static_cast<float>(window.width()) - static_cast<float>(stt.size()) * 8.0f) * 0.5f);
+                            const float stx = std::floor((static_cast<float>(window.width()) - hud.text_width(stt)) * 0.5f);
                             hud.push_text(stx, tty + 24.0f, 1.0f, 0xFFFFFFFFu, stt);
                         }
                     }
@@ -3141,7 +3233,7 @@ int main(int argc, char** argv) {
 
                 // Transparent chat bounded strictly left of 1st hotbar slot
                 const float chat_max_w = std::max(120.0f, hb_x - 16.0f);
-                const size_t chat_max_cols = std::max<size_t>(12u, static_cast<size_t>(chat_max_w / 8.0f));
+                const size_t chat_max_cols = std::max<size_t>(12u, static_cast<size_t>(chat_max_w / 6.5f));
                 static uint64_t s_chat_change_ns = 0;
                 if (session.chat_version() != cached_chat_ver || chat_max_cols != cached_chat_cols) {
                     if (session.chat_version() != cached_chat_ver) s_chat_change_ns = t_frame_start;
@@ -3176,12 +3268,16 @@ int main(int argc, char** argv) {
                         prompt_sv.remove_prefix(prompt_sv.size() - chat_max_cols);
                     }
                     hud.push_rect(8.0f, iy + 11.0f, chat_max_w, 2.0f, 0xAA88FF88u);
-                    hud.push_text(9.0f, iy + 2.0f, 1.0f, 0xCC000000u, prompt_sv);
                     hud.push_text(8.0f, iy + 1.0f, 1.0f, 0xFF88FF88u, prompt_sv);
                 }
 
                 // Bottom-center 9-slot Hotbar + Health/Armor/Food bars
-                if (cfg.show_pvp_hud && session.gamemode != 1 && session.gamemode != 3) {
+                if (vanilla_hud && session.gamemode != 3) {
+                    draw_vanilla_hud(hud, item_atlas, session.inv, session.health, session.food, session.xp_level,
+                                     session.xp_progress, total_armor_points(session.inv), session.gamemode != 1,
+                                     window.width(), window.height(), gui_s, session.ticks_sent);
+                }
+                if (!vanilla_hud && cfg.show_pvp_hud && session.gamemode != 1 && session.gamemode != 3) {
                     const float bar_y = hb_y - 18.0f;
                     const float bar_w = 148.0f;
                     const float hp_frac = std::clamp(session.health / 20.0f, 0.0f, 1.0f);
@@ -3200,7 +3296,7 @@ int main(int argc, char** argv) {
                         if (session.xp_level > 0) {
                             char xpb[16];
                             std::snprintf(xpb, sizeof(xpb), "%d", session.xp_level);
-                            const float xw = static_cast<float>(std::strlen(xpb)) * 8.0f;
+                            const float xw = hud.text_width(xpb);
                             hud.push_text(std::floor(hb_x + (hb_w - xw) * 0.5f), xp_y - 10.0f, 1.0f, 0xFF66FF66u, xpb);
                         }
                     }
@@ -3216,8 +3312,8 @@ int main(int argc, char** argv) {
                     hud.push_rect(fx, bar_y, bar_w, 10.0f, 0xAA101010u);
                     hud.push_rect(fx + 1.0f + (bar_w - 2.0f) * (1.0f - fd_frac), bar_y + 1.0f, (bar_w - 2.0f) * fd_frac, 8.0f, 0xFF3894E0u);
                 }
-                hud.push_rect(hb_x, hb_y - 4.0f, hb_w, kHbSlot + 8.0f, hud_th.hotbar_bg);
-                for (int i = 0; i < 9; ++i) {
+                if (!vanilla_hud) hud.push_rect(hb_x, hb_y - 4.0f, hb_w, kHbSlot + 8.0f, hud_th.hotbar_bg);
+                for (int i = 0; !vanilla_hud && i < 9; ++i) {
                     const float sx = hb_x + 4.0f + static_cast<float>(i) * (kHbSlot + kHbGap);
                     const bool sel = (i == static_cast<int>(session.inv.selected_hotbar));
                     if (sel) hud.push_rect(sx - 2.0f, hb_y - 2.0f, kHbSlot + 4.0f, kHbSlot + 4.0f, 0xFFFFFFFFu);
@@ -3227,9 +3323,9 @@ int main(int argc, char** argv) {
                 const ss::ItemStack& held = session.inv.held_item();
                 if (!held.empty()) {
                     const std::string_view lbl = held.label_view();
-                    const float lw = static_cast<float>(lbl.size()) * 8.0f;
+                    const float lw = hud.text_width(lbl);
                     const float lx = std::floor((static_cast<float>(window.width()) - lw) * 0.5f);
-                    hud.push_text(lx, hb_y - 40.0f, 1.0f, 0xFFFFFFFFu, lbl);
+                    hud.push_text(lx, vanilla_hud ? static_cast<float>(window.height()) - 59.0f * static_cast<float>(gui_s) : hb_y - 40.0f, 1.0f, 0xFFFFFFFFu, lbl);
                 }
 
                 // Inventory / Chest Container UI overlay
@@ -3328,7 +3424,7 @@ int main(int argc, char** argv) {
             } else if (cfg.show_fps_corner) {
                 char fb[32];
                 std::snprintf(fb, sizeof(fb), "%.0f FPS", live_fps);
-                hud.push_rect(8.0f, 8.0f, static_cast<float>(std::strlen(fb)) * 8.0f + 10.0f, 14.0f, 0x99000000u);
+                hud.push_rect(8.0f, 8.0f, hud.text_width(fb) + 10.0f, 14.0f, 0x99000000u);
                 hud.push_text(13.0f, 11.0f, 1.0f, 0xFF88FFAAu, fb);
             }
             if (gfx_menu_open) {
@@ -3337,7 +3433,7 @@ int main(int argc, char** argv) {
             if (!offline_bench && !window.is_pointer_locked()) {
                 hud.push_cursor(window.cursor_x(), window.cursor_y());
             }
-            hud.end_and_draw(window.width(), window.height(), hud_2d_state);
+            hud.end_and_draw(window.width(), window.height(), hud_2d_state, use_textured_world ? nullptr : &renderer.sky_tiles());
             if (hud.last_quad_count() > 0u && !use_textured_world) {
                 renderer.invalidate_gl_state();
             }
@@ -3448,33 +3544,21 @@ int main(int argc, char** argv) {
                     std::this_thread::yield();
                 }
             }
-        } else if (cfg.vsync && cfg.vsync_pace) {
-            const uint64_t gpu_ns_est = (live_gpu_ms > 0.0) ? static_cast<uint64_t>(live_gpu_ms * 1e6) : 0ULL;
-            const uint64_t work_sample = std::max(input_to_submit_ns, gpu_ns_est);
-            if (work_sample > ewma_work_ns) {
-                ewma_work_ns = (ewma_work_ns + work_sample) / 2ULL;
-            } else {
-                ewma_work_ns = (ewma_work_ns * 7ULL + work_sample) / 8ULL;
-            }
-            const uint64_t period_ns = (window.refresh_mhz() > 0)
-                ? (1000000000000ULL / static_cast<uint64_t>(window.refresh_mhz()))
-                : 16666667ULL;
-            constexpr uint64_t kMarginNs = 1500000ULL;
-            const uint64_t sleep_budget_ns =
-                (period_ns > ewma_work_ns + kMarginNs && period_ns > 2000000ULL)
-                ? std::min<uint64_t>(period_ns - ewma_work_ns - kMarginNs, period_ns - 2000000ULL)
-                : 0ULL;
-            const uint64_t wake_at = t_frame_end + sleep_budget_ns;
-            while (sleep_budget_ns > 0ULL) {
-                const uint64_t now = ss::now_ns();
-                if (now >= wake_at || window.should_close() || g_stop_requested) break;
-                const uint64_t rem_ns = wake_at - now;
-                const uint64_t slice_ns = std::min<uint64_t>(rem_ns, 2000000ULL);
-                struct timespec ts{
-                    static_cast<time_t>(slice_ns / 1000000000ULL),
-                    static_cast<long>(slice_ns % 1000000000ULL)
-                };
-                nanosleep(&ts, nullptr);
+        } else if (const ss::VblankPacer* pacer = window.vblank_pacer()) {
+            // Sleep so the next frame samples input as late as possible and still makes its refresh
+            const uint64_t work_sample = t_before_swap - t_frame_start;
+            ewma_work_ns = (work_sample > ewma_work_ns) ? (ewma_work_ns + work_sample) / 2ULL
+                                                        : (ewma_work_ns * 7ULL + work_sample) / 8ULL;
+            constexpr int64_t kWakeSlackNs = 150'000;
+            constexpr int64_t kMaxSliceNs = 1'000'000;
+            const int64_t lock_deadline = static_cast<int64_t>(t_frame_end) + 40'000'000;
+            for (;;) {
+                const int64_t now = static_cast<int64_t>(ss::now_ns());
+                const int64_t wake = pacer->locked()
+                    ? pacer->next_submit(now) - static_cast<int64_t>(ewma_work_ns) - kWakeSlackNs
+                    : lock_deadline;
+                if (now >= wake || window.should_close() || g_stop_requested) break;
+                window.wait_events_ns(static_cast<uint64_t>(std::min(wake - now, kMaxSliceNs)));
                 if (online_mode && session.has_incoming()) {
                     session.drain_rx_only(ss::now_ns(), cfg);
                 }
@@ -3487,7 +3571,7 @@ int main(int argc, char** argv) {
                 : ((t_frame_start - t_loop_start) >= warmup_ns);
             if (bench_ready) {
                 bench.record(frame_dt_ns, rm.cpu_submit_ns, swap_ns, rm.gpu_elapsed_ns,
-                             rm.visible_sections, input_to_submit_ns);
+                             rm.visible_sections, input_to_submit_ns, rm.sky_fill);
             }
         }
         ++report_frames;
@@ -3510,6 +3594,12 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (cfg.verify_sky) {
+        std::fprintf(stderr, "[verify-sky] frames=%llu bad_pixels=%llu\n",
+                     static_cast<unsigned long long>(renderer.verify_sky_frames()),
+                     static_cast<unsigned long long>(renderer.verify_sky_bad_pixels()));
+        if (renderer.verify_sky_bad_pixels() != 0u || renderer.verify_sky_frames() == 0u) exit_code = 3;
+    }
     if (cfg.auto_menu_test && auto_menu_stage != 3) {
         std::fprintf(stderr, "[auto-menu] FAIL stage=%d\n", auto_menu_stage);
         exit_code = 2;

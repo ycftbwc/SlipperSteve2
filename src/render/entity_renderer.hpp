@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ss {
@@ -405,7 +406,6 @@ private:
     int32_t u_sh_light_vp_loc_ = -1;
 
     uint32_t vao_ = 0;
-    uint32_t cube_vbo_ = 0;
     uint32_t cube_ebo_ = 0;
     uint32_t ring_vbo_ = 0;
     uint32_t hand_item_vao_ = 0;
@@ -416,6 +416,8 @@ private:
     std::vector<EntityPartGPU> hand_staging_;
     std::vector<DroppedItemDraw> dropped_items_;
     std::vector<const Entity*> visible_nametags_;
+    std::vector<std::pair<float, const Entity*>> tag_candidates_;  // squared distance
+    std::vector<std::pair<float, const Entity*>> tag_candidates_;  // squared distance
     uint32_t last_box_count_ = 0;
     uint32_t last_opaque_box_count_ = 0;
     uint32_t last_shadow_box_count_ = 0;

@@ -12,8 +12,7 @@ namespace ss {
 
 namespace {
 
-// Crisp public-domain 8x8 bitmap font for ASCII 0x20..0x7E (95 glyphs, 8 rows each).
-// Bit 7 (0x80) is leftmost pixel of each row.
+// Public-domain 8x8 font for ASCII 0x20..0x7E, used when no resource pack font is found. Bit 0 is the left pixel.
 constexpr uint8_t kFont8x8[95][8] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00}, // ' '
     {0x18,0x3C,0x3C,0x18,0x18,0x00,0x18,0x00}, // '!'
@@ -112,11 +111,6 @@ constexpr uint8_t kFont8x8[95][8] = {
     {0x6E,0x3B,0x00,0x00,0x00,0x00,0x00,0x00}, // '~'
 };
 
-// Note: Our 8x8 bitmap above uses LSB-left (standard IBM/VGA font bit-order: bit 0 is left pixel!).
-// Wait: let's unpack with `(row_byte >> col) & 1u` so '1' -> 0x0C,0x0E,... (LSB is left, e.g., 0x0E = 01110b with bit 1,2,3!).
-// Let's verify 'L' = {0x0F,0x06,0x06,0x06,0x46,0x66,0x7F,0x00}:
-// bit 0..3 = 0x0F (horizontal serif top? wait 0x0F=00001111, 0x06=00000110, 0x7F=01111111 -> LSB on left = vertical bar on left!). Yes! LSB = left!
-
 const char* kHudVS = R"GLSL(#version 460 core
 layout(location = 0) in vec4 aRect;
 layout(location = 1) in uvec2 aUV;
@@ -141,7 +135,7 @@ layout(location = 1) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 
 void main() {
-    outColor = textureLod(uHudAtlas, vUV, 0.0) * vColor;
+    outColor = texture(uHudAtlas, vUV) * vColor;
 }
 )GLSL";
 
@@ -149,6 +143,10 @@ inline uint32_t pack_unorm2x16(float a, float b) {
     const uint32_t ua = static_cast<uint32_t>(std::clamp(a, 0.0f, 1.0f) * 65535.0f + 0.5f);
     const uint32_t ub = static_cast<uint32_t>(std::clamp(b, 0.0f, 1.0f) * 65535.0f + 0.5f);
     return (ua & 0xFFFFu) | ((ub & 0xFFFFu) << 16u);
+}
+
+inline uint32_t atlas_uv(float x, float y) {
+    return pack_unorm2x16(x / static_cast<float>(HudRenderer::kAtlasW), (static_cast<float>(HudRenderer::kGuiY) + y) / static_cast<float>(HudRenderer::kAtlasH));
 }
 
 constexpr const char* kCursorBmp[17] = {
@@ -199,8 +197,8 @@ HudRenderer::~HudRenderer() {
     destroy();
 }
 
-bool HudRenderer::init() {
-    program_ = gl::build_or_load_cached_program("hud_v3", kHudVS, kHudFS);
+bool HudRenderer::init(const std::string& pack_dir, const std::string& jar_path) {
+    program_ = gl::build_or_load_cached_program("hud_v4", kHudVS, kHudFS);
     if (!program_) return false;
     u_screen_loc_ = gl::glGetUniformLocation(program_, "uScreen");
 
@@ -227,59 +225,31 @@ bool HudRenderer::init() {
     staging_.reserve(1024u);
     last_uploaded_.reserve(1024u);
 
-    // Unified 1024x640 RGBA8 atlas: y=0..511 Faithful 32x32 item icons, y=512..639 font + solid white + cursor
-    std::vector<uint8_t> atlas_bot(1024u * 128u * 4u, 0u);
-    for (int g = 0; g < 95; ++g) {
-        const int gx = (g % 16) * 8;
-        const int gy = (g / 16) * 8;
-        for (int row = 0; row < 8; ++row) {
-            const uint8_t bits = kFont8x8[g][row];
-            for (int col = 0; col < 8; ++col) {
-                const size_t idx = (static_cast<size_t>(gy + row) * 1024u + static_cast<size_t>(gx + col)) * 4u;
-                atlas_bot[idx + 0] = 255u;
-                atlas_bot[idx + 1] = 255u;
-                atlas_bot[idx + 2] = 255u;
-                atlas_bot[idx + 3] = ((bits >> col) & 1u) ? 255u : 0u;
-            }
-        }
-        const float u0 = static_cast<float>(gx) / 1024.0f;
-        const float v0 = (512.0f + static_cast<float>(gy)) / 640.0f;
-        const float u1 = static_cast<float>(gx + 8) / 1024.0f;
-        const float v1 = (512.0f + static_cast<float>(gy + 8)) / 640.0f;
-        glyph_uv_[g] = {pack_unorm2x16(u0, v0), pack_unorm2x16(u1, v1)};
-    }
-
-    // Pixel (128, 512): solid white texel for colored solid rectangles
-    {
-        const size_t widx = 128u * 4u;
-        atlas_bot[widx + 0] = 255u;
-        atlas_bot[widx + 1] = 255u;
-        atlas_bot[widx + 2] = 255u;
-        atlas_bot[widx + 3] = 255u;
-        white_uv_ = pack_unorm2x16(128.5f / 1024.0f, 512.5f / 640.0f);
-    }
-
-    // Rect (144, 512, 12, 17): pixel-art arrow cursor
-    for (int r = 0; r < 17; ++r) {
-        for (int c = 0; c < 12; ++c) {
-            const char ch = kCursorBmp[r][c];
-            if (ch == ' ') continue;
-            const size_t cidx = (static_cast<size_t>(r) * 1024u + static_cast<size_t>(144 + c)) * 4u;
-            const uint8_t v = (ch == '#') ? 0u : 255u;
-            atlas_bot[cidx + 0] = v;
-            atlas_bot[cidx + 1] = v;
-            atlas_bot[cidx + 2] = v;
-            atlas_bot[cidx + 3] = 255u;
+    // One atlas: item icons on top, then fonts, HUD sprites, a white texel and the cursor. Everything but the icons is
+    // drawn 1:1, so only shrunk icons ever reach the mip levels.
+    gui_.load(pack_dir, jar_path, kFont8x8);
+    constexpr uint32_t kWhiteX = 2, kWhiteY = 130, kCursorX = 16, kCursorY = 132;
+    auto texel = [&](uint32_t x, uint32_t y, uint8_t v) {
+        uint8_t* d = &gui_.pixels[(static_cast<size_t>(y) * GuiAssets::kW + x) * 4u];
+        d[0] = d[1] = d[2] = v;
+        d[3] = 255u;
+    };
+    texel(kWhiteX, kWhiteY, 255u);
+    for (uint32_t r = 0; r < 17u; ++r) {
+        for (uint32_t c = 0; c < 12u; ++c) {
+            if (kCursorBmp[r][c] != ' ') texel(kCursorX + c, kCursorY + r, kCursorBmp[r][c] == '#' ? 0u : 255u);
         }
     }
-    cursor_uv0_ = pack_unorm2x16(144.0f / 1024.0f, 512.0f / 640.0f);
-    cursor_uv1_ = pack_unorm2x16(156.0f / 1024.0f, 529.0f / 640.0f);
+    white_uv_ = atlas_uv(static_cast<float>(kWhiteX) + 0.5f, static_cast<float>(kWhiteY) + 0.5f);
+    cursor_uv0_ = atlas_uv(kCursorX, kCursorY);
+    cursor_uv1_ = atlas_uv(kCursorX + 12u, kCursorY + 17u);
 
     gl::glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     gl::glCreateTextures(GL_TEXTURE_2D, 1, &atlas_tex_);
-    gl::glTextureStorage2D(atlas_tex_, 1, GL_RGBA8, 1024, 640);
-    gl::glTextureSubImage2D(atlas_tex_, 0, 0, 512, 1024, 128, GL_RGBA, GL_UNSIGNED_BYTE, atlas_bot.data());
-    gl::glTextureParameteri(atlas_tex_, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    gl::glTextureStorage2D(atlas_tex_, 3, GL_RGBA8, kAtlasW, kAtlasH);
+    gl::glTextureSubImage2D(atlas_tex_, 0, 0, kGuiY, GuiAssets::kW, GuiAssets::kH, GL_RGBA, GL_UNSIGNED_BYTE, gui_.pixels.data());
+    gui_.dirty.clear();
+    gl::glTextureParameteri(atlas_tex_, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
     gl::glTextureParameteri(atlas_tex_, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     gl::glTextureParameteri(atlas_tex_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     gl::glTextureParameteri(atlas_tex_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -318,10 +288,11 @@ void HudRenderer::begin_frame(uint32_t) {
     staging_.clear();
 }
 
-void HudRenderer::upload_item_atlas(const uint8_t* rgba1024x512) {
-    if (!atlas_tex_ || !rgba1024x512) return;
+void HudRenderer::upload_item_atlas(const uint8_t* rgba) {
+    if (!atlas_tex_ || !rgba) return;
     gl::glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    gl::glTextureSubImage2D(atlas_tex_, 0, 0, 0, 1024, 512, GL_RGBA, GL_UNSIGNED_BYTE, rgba1024x512);
+    gl::glTextureSubImage2D(atlas_tex_, 0, 0, 0, kAtlasW, kGuiY, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    gl::glGenerateTextureMipmap(atlas_tex_);
 }
 
 void HudRenderer::push_rect(float x, float y, float w, float h, uint32_t rgba) {
@@ -339,7 +310,6 @@ void HudRenderer::push_textured_rect(
     float x, float y, float w, float h,
     float u0, float v0, float u1, float v1, uint32_t rgba) {
     if (staging_.size() >= kMaxQuads) return;
-    constexpr float kItemVScale = 256.0f / 320.0f;
     staging_.push_back({
         x, y, w, h,
         pack_unorm2x16(u0, v0 * kItemVScale),
@@ -351,38 +321,62 @@ void HudRenderer::push_textured_rect(
     });
 }
 
-void HudRenderer::push_text(float x, float y, float scale, uint32_t rgba, std::string_view text) {
-    // UI-01: 1px vanilla-style drop shadow (skipped for already-dark text and when the quad budget is tight).
-    if (!in_shadow_ && staging_.size() + text.size() * 2u < kMaxQuads) {
-        const uint32_t lum = (rgba & 0xFFu) + ((rgba >> 8u) & 0xFFu) + ((rgba >> 16u) & 0xFFu);
-        if (lum > 120u) {
-            const uint32_t a = (rgba >> 24u) & 0xFFu;
-            const uint32_t sh = ((a * 200u / 255u) << 24u) | ((rgba & 0xFCFCFCu) >> 2u);
-            in_shadow_ = true;
-            push_text(x + std::max(1.0f, scale * 0.5f), y + std::max(1.0f, scale * 0.5f), scale, sh, text);
-            in_shadow_ = false;
+void HudRenderer::push_atlas_rect(float x, float y, float w, float h, const GuiAssets::Rect& r, uint32_t rgba) {
+    if (staging_.size() >= kMaxQuads) return;
+    staging_.push_back({
+        x, y, w, h, atlas_uv(r.x, r.y),
+        atlas_uv(static_cast<float>(r.x + r.w), static_cast<float>(r.y + r.h)),
+        static_cast<uint8_t>(rgba & 0xFFu),
+        static_cast<uint8_t>((rgba >> 8u) & 0xFFu),
+        static_cast<uint8_t>((rgba >> 16u) & 0xFFu),
+        static_cast<uint8_t>((rgba >> 24u) & 0xFFu)
+    });
+}
+
+void HudRenderer::push_sprite(GuiAssets::Sprite s, float x, float y, uint32_t gui_scale, float fraction, uint32_t rgba) {
+    GuiAssets::Rect r = gui_.sprite(s, std::clamp(gui_scale, 1u, GuiAssets::kMaxGuiScale));
+    r.w = static_cast<uint16_t>(static_cast<float>(r.w) * std::clamp(fraction, 0.0f, 1.0f) + 0.5f);
+    if (r.w > 0u) push_atlas_rect(x, y, r.w, r.h, r, rgba);
+}
+
+float HudRenderer::text_width(std::string_view text, float scale) {
+    float w = 0.0f, best = 0.0f;
+    for (size_t i = 0; i < text.size();) {
+        const uint32_t cp = GuiAssets::next_code_point(text, i);
+        if (cp == '\n') {
+            best = std::max(best, w);
+            w = 0.0f;
+        } else {
+            w += gui_.advance(cp);
         }
     }
-    const float adv = 8.0f * scale;
-    const uint8_t cr = static_cast<uint8_t>(rgba & 0xFFu);
-    const uint8_t cg = static_cast<uint8_t>((rgba >> 8u) & 0xFFu);
-    const uint8_t cb = static_cast<uint8_t>((rgba >> 16u) & 0xFFu);
-    const uint8_t ca = static_cast<uint8_t>((rgba >> 24u) & 0xFFu);
+    return std::max(best, w) * scale;
+}
+
+void HudRenderer::push_glyphs(float x, float y, float scale, uint32_t rgba, std::string_view text) {
+    const float em = 8.0f * scale;
     float cx = x;
-    for (unsigned char ch : text) {
-        if (staging_.size() >= kMaxQuads) break;
-        if (ch == '\n') {
+    for (size_t i = 0; i < text.size();) {
+        const uint32_t cp = GuiAssets::next_code_point(text, i);
+        if (cp == '\n') {
             cx = x;
-            y += adv + 2.0f;
+            y += em + 2.0f;
             continue;
         }
-        if (ch < 0x20u || ch > 0x7Eu) ch = '?';
-        if (ch != ' ') {
-            const GlyphUV& guv = glyph_uv_[ch - 0x20u];
-            staging_.push_back({cx, y, adv, adv, guv.uv0, guv.uv1, cr, cg, cb, ca});
-        }
-        cx += adv;
+        const GuiAssets::Glyph g = gui_.glyph(cp, em);
+        if (g.w > 0.0f) push_atlas_rect(cx, y, g.w * scale, em, g.cell, rgba);
+        cx += g.advance * scale;
     }
+}
+
+void HudRenderer::push_text(float x, float y, float scale, uint32_t rgba, std::string_view text) {
+    // Vanilla drop shadow: one GUI pixel down-right in a quarter of the color. Dark text gets none.
+    const uint32_t lum = (rgba & 0xFFu) + ((rgba >> 8u) & 0xFFu) + ((rgba >> 16u) & 0xFFu);
+    if (lum > 120u && staging_.size() + text.size() * 2u < kMaxQuads) {
+        const float off = std::max(1.0f, std::round(scale));
+        push_glyphs(x + off, y + off, scale, (rgba & 0xFF000000u) | ((rgba & 0xFCFCFCu) >> 2u), text);
+    }
+    push_glyphs(x, y, scale, rgba, text);
 }
 
 void HudRenderer::push_crosshair(uint32_t win_w, uint32_t win_h, uint32_t rgba) {
@@ -414,7 +408,18 @@ void HudRenderer::push_cursor(float x, float y) {
     });
 }
 
-void HudRenderer::end_and_draw(uint32_t win_w, uint32_t win_h, bool already_2d_state) {
+void HudRenderer::end_and_draw(uint32_t win_w, uint32_t win_h, bool already_2d_state, SkyTiles* sky) {
+    for (const GuiAssets::Rect& r : gui_.dirty) {
+        gl::glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        dirty_px_.resize(static_cast<size_t>(r.w) * r.h * 4u);
+        for (uint32_t y = 0; y < r.h; ++y) {
+            std::memcpy(&dirty_px_[static_cast<size_t>(y) * r.w * 4u],
+                        &gui_.pixels[(static_cast<size_t>(r.y + y) * GuiAssets::kW + r.x) * 4u], static_cast<size_t>(r.w) * 4u);
+        }
+        gl::glTextureSubImage2D(atlas_tex_, 0, r.x, static_cast<GLint>(kGuiY + r.y), r.w, r.h, GL_RGBA, GL_UNSIGNED_BYTE, dirty_px_.data());
+    }
+    gui_.dirty.clear();
+
     last_quad_count_ = static_cast<uint32_t>(staging_.size());
     if (last_quad_count_ == 0u || !ring_ptr_) {
         if (already_2d_state) {
@@ -436,6 +441,17 @@ void HudRenderer::end_and_draw(uint32_t win_w, uint32_t win_h, bool already_2d_s
         last_uploaded_ = staging_;
         cached_count_ = last_quad_count_;
         cached_hash_ = h;
+    }
+    if (sky) {
+        if (!hit || cached_tiles_w_ != win_w || cached_tiles_h_ != win_h) {
+            SkyTiles t = *sky;
+            t.begin_frame();
+            for (const HudQuad& q : staging_) t.mark_rect_top_left(q.x, q.y, q.x + q.w, q.y + q.h);
+            cached_tiles_ = t.touched();
+            cached_tiles_w_ = win_w;
+            cached_tiles_h_ = win_h;
+        }
+        sky->merge(cached_tiles_);
     }
 
     if (!already_2d_state) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/types.hpp"
+#include "physics/collision.hpp"
 #include "render/frustum.hpp"
 #include "render/quad_pool.hpp"
 #include "world/block_palette.hpp"
@@ -296,13 +297,19 @@ public:
     // Resolves HDR -> target_fbo (ACES Filmic + mood grading + optional FXAA).
     void resolve_hdr(const TexturedFrameParams& p, TexturedRenderStats& stats,
                      uint32_t target_fbo = 0);
-    // Draws translucent pass and resolves HDR -> target_fbo.
-    /// ANM-05: procedural 10-stage block-crack overlay on the block being mined (progress 0..1; <=0 disables).
-    void set_block_crack(int32_t bx, int32_t by, int32_t bz, float progress) {
-        crack_active_ = progress > 0.01f;
-        crack_bx_ = bx; crack_by_ = by; crack_bz_ = bz;
+    /// Vanilla block damage overlay: destroy_stage_0..9 on the real shape of the block being mined (progress <= 0 hides it).
+    void set_block_crack(const SmallBoxList& shape, float progress) {
+        crack_shape_ = shape;
         crack_progress_ = progress;
     }
+    /// Vanilla selection outline around the targeted block (null hides it).
+    void set_block_outline(const AABB* box) {
+        outline_active_ = (box != nullptr);
+        if (box) outline_box_ = *box;
+    }
+    /// Uploads ten square RGBA8 destroy stages of `res` pixels each, stored back to back.
+    void upload_destroy_stages(const std::vector<uint8_t>& rgba, uint32_t res);
+    // Draws translucent pass and resolves HDR -> target_fbo.
     void end_hdr_and_resolve(const TexturedFrameParams& p, TexturedRenderStats& stats,
                              uint32_t target_fbo = 0);
 
@@ -366,10 +373,15 @@ private:
     uint32_t resolve_fast_prog_ = 0;
     uint32_t resolve_blit_prog_ = 0;
     uint32_t crack_prog_ = 0;
-    int32_t crack_u_vp_ = -1, crack_u_origin_ = -1, crack_u_progress_ = -1;
-    bool crack_active_ = false;
-    int32_t crack_bx_ = 0, crack_by_ = 0, crack_bz_ = 0;
+    int32_t crack_u_vp_ = -1, crack_u_lo_ = -1, crack_u_hi_ = -1, crack_u_stage_ = -1;
+    uint32_t crack_tex_ = 0;
+    SmallBoxList crack_shape_{};
     float crack_progress_ = 0.0f;
+    uint32_t outline_prog_ = 0;
+    int32_t outline_u_vp_ = -1, outline_u_lo_ = -1, outline_u_hi_ = -1;
+    bool outline_active_ = false;
+    AABB outline_box_{};
+    void draw_block_overlays(const TexturedFrameParams& p, TexturedRenderStats& stats);
     uint32_t dummy_vao_ = 0;
     uint32_t quad_vao_ = 0;
     uint32_t op_vbo_ = 0, cuc_vbo_ = 0, cu_vbo_ = 0, fl_vbo_ = 0, tr_vbo_ = 0;

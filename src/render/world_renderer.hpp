@@ -2,6 +2,8 @@
 
 #include "core/types.hpp"
 #include "render/frustum.hpp"
+#include "render/section_cover.hpp"
+#include "render/sky_tiles.hpp"
 #include "world/chunk_world.hpp"
 
 #include <cstdint>
@@ -33,6 +35,7 @@ struct RenderFrameMetrics {
     uint32_t visible_sections = 0;
     uint64_t gpu_elapsed_ns = 0;
     uint64_t cpu_submit_ns = 0;
+    float sky_fill = 1.0f;  // fraction of the screen considered for sky fill (1 = full clear)
 };
 
 class WorldRenderer {
@@ -81,6 +84,16 @@ public:
     uint32_t total_sections() const { return active_sections_; }
     void invalidate_gl_state() { world_gl_bound_ = false; }
 
+    void set_sky_reuse(bool on) { sky_reuse_ = on; }
+    /// EGL buffer age of the image about to be drawn (0 = contents undefined).
+    void set_backbuffer_age(int age) { backbuffer_age_ = age; }
+    /// Debug: read frames back and count uncovered pixels that are not exactly sky-colored.
+    void set_verify_sky(bool on) { verify_sky_ = on; }
+    uint64_t verify_sky_frames() const { return verify_frames_; }
+    uint64_t verify_sky_bad_pixels() const { return verify_bad_; }
+    /// Everything drawn into the default framebuffer outside this class must be marked here.
+    SkyTiles& sky_tiles() { return sky_; }
+
 private:
     struct FaceBuckets {
         uint32_t first[6]{};
@@ -91,19 +104,26 @@ private:
     };
 
     struct SectionRecord {
-        SectionKey key{};
+        // Read for every visible section each frame
         int32_t origin_x = 0;
         int32_t origin_y = 0;
         int32_t origin_z = 0;
-        uint64_t vis_mask = 0xFFFFFFFFFULL;
-        std::vector<GpuQuad> op_quads;
         uint32_t opaque_quad_count = 0;
         FaceBuckets op_buckets{};
-        std::vector<GpuQuad> tr_quads;
+        SectionCover cover{};
+        std::vector<GpuQuad> op_quads;
+        // Rest
         uint32_t translucent_quad_count = 0;
         FaceBuckets tr_buckets{};
-        int32_t neighbors[6]{-1, -1, -1, -1, -1, -1};
+        std::vector<GpuQuad> tr_quads;
+        SectionKey key{};
         bool active = false;
+    };
+
+    // Everything the visibility search reads about a section besides its bounds
+    struct alignas(32) SectionLinks {
+        int32_t neighbors[6]{-1, -1, -1, -1, -1, -1};
+        uint64_t vis_mask = 0xFFFFFFFFFULL;
     };
 
     struct SectionCullHot {
@@ -132,9 +152,19 @@ private:
     };
 
     bool create_shaders();
+    bool create_sky_pass();
+    void draw_sky_tiles(const TileMask& mask, uint32_t slot);
+    void verify_sky_pixels();
     bool create_render_scale_fbo();
     void destroy_render_scale_fbo();
     uint32_t get_or_alloc_section_slot(const SectionKey& key);
+    void prefetch_section(size_t sorted_i) const {
+        if (sorted_i >= visible_sorted_.size()) return;
+        const char* p = reinterpret_cast<const char*>(&sections_[visible_sorted_[sorted_i].sec_idx]);
+        __builtin_prefetch(p);
+        __builtin_prefetch(p + 64);
+        __builtin_prefetch(p + 128);
+    }
     void link_neighbors(uint32_t slot);
     void unlink_neighbors(uint32_t slot);
 
@@ -153,6 +183,19 @@ private:
     uint32_t vao_ = 0;
     uint32_t blit_vao_ = 0;
     uint32_t frame_vbo_ = 0;
+
+    SkyTiles sky_;
+    bool sky_reuse_ = true;
+    int backbuffer_age_ = 0;
+    uint32_t sky_program_ = 0;
+    int32_t u_sky_tile_loc_ = -1;
+    uint32_t sky_vao_ = 0;
+    uint32_t sky_vbo_ = 0;
+    TileRect* sky_ptr_ = nullptr;
+    bool sky_tracked_ = false;
+    bool verify_sky_ = false;
+    uint64_t verify_frames_ = 0;
+    uint64_t verify_bad_ = 0;
     GpuQuad* frame_ptr_ = nullptr;
     GLsync fences_[kInFlight]{};
     uint32_t fence_frame_[kInFlight]{UINT32_MAX, UINT32_MAX, UINT32_MAX};
@@ -189,6 +232,7 @@ private:
 
     std::vector<SectionRecord> sections_;
     std::vector<SectionCullHot> cull_hot_;
+    std::vector<SectionLinks> links_;
     std::vector<uint32_t> free_section_slots_;
     std::unordered_map<SectionKey, uint32_t, SectionKeyHash> section_map_;
 
@@ -198,6 +242,7 @@ private:
     std::vector<uint64_t> translucent_keys_;
     std::vector<uint8_t> bfs_visited_;
     std::vector<BfsNode> bfs_queue_;
+    std::vector<uint32_t> mark_frame_;  // frame each section last marked its sky tiles
 };
 
 }  // namespace ss

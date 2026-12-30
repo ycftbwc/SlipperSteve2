@@ -3,6 +3,7 @@
 #include "game/combat.hpp"
 #include "game/inventory.hpp"
 #include "render/gl_loader.hpp"
+#include "render/hud_renderer.hpp"
 #include "render/shader_cache.hpp"
 
 #include <algorithm>
@@ -144,7 +145,7 @@ void main() {
     vec4 tex;
     vec3 col;
     if (uMode == 0) {
-        tex = textureLod(uItemAtlas, vUV, 0.0);
+        tex = texture(uItemAtlas, vUV);
         if (tex.a < 0.35) discard;
         tex.rgb = tex.rgb * tex.rgb;
         col = tex.rgb * uTint;
@@ -1463,7 +1464,7 @@ bool EntityRenderer::init(const std::string& skin_pack_path) {
     load_pvp_locs(pvp_program_cutout_direct_, pvp_cu_dir_u_);
     shadow_program_ = gl::build_or_load_cached_program("entity_shadow_v1", kEntityShadowVS, kEntityShadowFS);
     if (!shadow_program_) return false;
-    hand_item_prog_ = gl::build_or_load_cached_program("entity_hand_item_v8", kHandItemVS, kHandItemFS);
+    hand_item_prog_ = gl::build_or_load_cached_program("entity_hand_item_v9", kHandItemVS, kHandItemFS);
     if (!hand_item_prog_) return false;
     hi_mvp_ = gl::glGetUniformLocation(hand_item_prog_, "uMVP");
     hi_model_ = gl::glGetUniformLocation(hand_item_prog_, "uModel");
@@ -1499,7 +1500,7 @@ bool EntityRenderer::init(const std::string& skin_pack_path) {
     gl::glCreateBuffers(1, &cube_vbo_);
     gl::glNamedBufferStorage(cube_vbo_, sizeof(kSkinCubeVerts), kSkinCubeVerts, 0);
     gl::glCreateBuffers(1, &cube_ebo_);
-    gl::glNamedBufferStorage(cube_ebo_, sizeof(kCubeIndices), kCubeIndices, 0);
+    gl::glNamedBufferStorage(cube_ebo_, sizeof(kBoxIndices), kBoxIndices, 0);
 
     gl::glCreateVertexArrays(1, &vao_);
     gl::glVertexArrayElementBuffer(vao_, cube_ebo_);
@@ -1594,6 +1595,7 @@ void EntityRenderer::prepare_entities(
     cutout_staging_.clear();
     dropped_items_.clear();
     visible_nametags_.clear();
+    tag_candidates_.clear();
     if (!ring_ptr_ || !skin_tex_) return;
 
     const float player_max_d = std::max(64.0f, static_cast<float>(render_distance) * 16.0f + 8.0f);
@@ -1639,7 +1641,7 @@ void EntityRenderer::prepare_entities(
         const float d2 = dx * dx + dy * dy + dz * dz;
 
         const bool may_tag =
-            (visible_nametags_.size() < max_tags) && !e.dead &&
+            !e.dead &&
             ((is_player && !e.invisible && d2 <= kTagPlayerD2) ||
              (is_stand && !e.name.empty() && d2 <= kTagOtherD2) ||
              (is_mob && !e.invisible && !e.name.empty() && d2 <= kTagOtherD2));
@@ -1651,14 +1653,14 @@ void EntityRenderer::prepare_entities(
                                           p.x + pad, p.y + e.height + 0.5f, p.z + pad) &&
                     (!entity_culling || !world || !pal ||
                      check_entity_occluded_cached(e, eye, alpha, *world, *pal))) {
-                    visible_nametags_.push_back(&e);
+                    tag_candidates_.push_back({d2, &e});
                 }
             }
             continue;
         }
         const bool has_any_eq = (e.equipment_id[0] > 0 || e.equipment_id[1] > 0 ||
                                  e.equipment_id[2] > 0 || e.equipment_id[3] > 0 || e.equipment_id[4] > 0);
-        if (e.invisible && (!is_player || !has_any_eq)) continue;
+        if (e.invisible && !has_any_eq && !may_tag) continue;
 
         if (e.kind == Entity::Kind::ITEM) {
             if (d2 > kSmallMaxD2) continue;
@@ -1688,7 +1690,7 @@ void EntityRenderer::prepare_entities(
             !check_entity_occluded_cached(e, eye, alpha, *world, *pal)) {
             continue;
         }
-        if (may_tag) visible_nametags_.push_back(&e);
+        if (may_tag) tag_candidates_.push_back({d2, &e});
 
         const float death_roll = e.dead ? std::min(1.0f, (static_cast<float>(e.death_ticks) + static_cast<float>(alpha)) / 10.0f) * 1.50f : 0.0f;
         const float hurt = e.dead ? 1.0f : std::clamp(static_cast<float>(e.hurt_ticks) / 10.0f, 0.0f, 1.0f);
@@ -1749,6 +1751,12 @@ void EntityRenderer::prepare_entities(
                       0.30f, 0.90f, 1.00f, 0.0f, kFlagSolidTint);
         }
     }
+
+    // Nearest first, so a crowd never costs the players next to you their tags
+    const size_t tags = std::min(tag_candidates_.size(), max_tags);
+    std::partial_sort(tag_candidates_.begin(), tag_candidates_.begin() + static_cast<ptrdiff_t>(tags), tag_candidates_.end(),
+                      [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (size_t i = 0; i < tags; ++i) visible_nametags_.push_back(tag_candidates_[i].second);
 
     if (dropped_items_.size() > 64u) {
         std::sort(dropped_items_.begin(), dropped_items_.end(),
@@ -1928,7 +1936,7 @@ void EntityRenderer::draw_dropped_items(
     if (dropped_items_.empty() || !hand_item_prog_ || !hand_item_vao_) return;
     EntityLightParams dl{};
     const EntityLightParams& lp = light ? *light : dl;
-    constexpr float kVScale = 512.0f / 640.0f;
+    constexpr float kVScale = HudRenderer::kItemVScale;
 
     gl::glEnable(GL_DEPTH_TEST);
     gl::glDepthFunc(GL_GREATER);
@@ -2218,7 +2226,7 @@ void EntityRenderer::render_first_person_hand(
         gl::glBindTextureUnit(1, block_albedo_arr);
         gl::glDrawArrays(GL_TRIANGLES, 0, 36);
     } else {
-        constexpr float kVScale = 512.0f / 640.0f;
+        constexpr float kVScale = HudRenderer::kItemVScale;
         gl::glUniform1i(hi_mode_, 0);
         if (hi_slices_ >= 0) gl::glUniform1i(hi_slices_, 7);
         gl::glUniform4f(hi_uv_, held_uv->u0, held_uv->v0 * kVScale, held_uv->u1, held_uv->v1 * kVScale);

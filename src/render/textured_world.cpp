@@ -2074,57 +2074,52 @@ vec3 gradeMood(vec3 s, int mood, vec2 uv, float hurtVig, float uw, vec2 extraVig
 }
 )GLSL";
 
+// Box corner order shared by the damage overlay and the outline: bit 0 = +X, bit 1 = +Y, bit 2 = +Z
 const char* kCrackVS = R"GLSL(#version 460 core
 uniform mat4 uVP;
-uniform vec3 uOrigin;
-out vec3 vLocal;
-const vec3 C[8] = vec3[8](vec3(0,0,0), vec3(1,0,0), vec3(1,1,0), vec3(0,1,0),
-                          vec3(0,0,1), vec3(1,0,1), vec3(1,1,1), vec3(0,1,1));
-const int I[36] = int[36](0,2,1, 0,3,2,  4,5,6, 4,6,7,  0,4,7, 0,7,3,
-                          1,2,6, 1,6,5,  0,1,5, 0,5,4,  3,7,6, 3,6,2);
+uniform vec3 uLo;
+uniform vec3 uHi;
+layout(location = 0) out vec3 vPos;
+layout(location = 1) flat out int vAxis;
+const int I[36] = int[36](1,3,5, 5,3,7,  0,4,2, 2,4,6,  2,6,3, 3,6,7,
+                          0,1,4, 4,1,5,  4,5,6, 6,5,7,  0,2,1, 1,2,3);
 void main() {
-    vec3 c = C[I[gl_VertexID]];
-    vLocal = c;
-    vec3 pos = uOrigin + (c - 0.5) * 1.006 + 0.5;
-    gl_Position = uVP * vec4(pos, 1.0);
+    int c = I[gl_VertexID];
+    vec3 t = vec3(float(c & 1), float((c >> 1) & 1), float(c >> 2));
+    vPos = mix(uLo, uHi, t);
+    vAxis = gl_VertexID / 12;
+    gl_Position = uVP * vec4(vPos + (t - 0.5) * 0.004, 1.0);
 }
 )GLSL";
 
 const char* kCrackFS = R"GLSL(#version 460 core
-uniform float uProgress;
-in vec3 vLocal;
+layout(binding = 0) uniform sampler2DArray uStages;
+uniform float uStage;
+layout(location = 0) in vec3 vPos;
+layout(location = 1) flat in int vAxis;
 layout(location = 0) out vec4 outColor;
-vec2 h22(vec2 p) {
-    p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-    return fract(sin(p) * 43758.5453);
-}
-float h21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
-    vec3 d = abs(vLocal - 0.5);
-    vec2 uv;
-    float faceSeed;
-    if (d.x > d.y && d.x > d.z) { uv = vLocal.yz; faceSeed = 1.0; }
-    else if (d.y > d.z)         { uv = vLocal.xz; faceSeed = 2.0; }
-    else                        { uv = vLocal.xy; faceSeed = 3.0; }
-    vec2 q = uv * 5.0 + faceSeed * 7.31;
-    vec2 ip = floor(q), fp = fract(q);
-    float f1 = 8.0, f2 = 8.0;
-    float cellKey = 0.0;
-    for (int j = -1; j <= 1; ++j) {
-        for (int i = -1; i <= 1; ++i) {
-            vec2 g = vec2(float(i), float(j));
-            vec2 o = h22(ip + g);
-            float dd = length(g + o - fp);
-            if (dd < f1) { f2 = f1; f1 = dd; cellKey = h21(ip + g); }
-            else if (dd < f2) { f2 = dd; }
-        }
-    }
-    float edge = 1.0 - smoothstep(0.02, 0.11, f2 - f1);
-    float reach = step(cellKey, uProgress * 1.15);
-    float a = edge * reach * 0.82 + reach * 0.10 * uProgress;
-    if (a < 0.02) discard;
-    outColor = vec4(0.0, 0.0, 0.0, a);
+    vec2 uv = (vAxis == 0) ? vec2(vPos.z, -vPos.y) : (vAxis == 1) ? vPos.xz : vec2(vPos.x, -vPos.y);
+    vec4 c = texture(uStages, vec3(uv, uStage));
+    if (c.a < 0.1) discard;
+    outColor = c;
 }
+)GLSL";
+
+const char* kOutlineVS = R"GLSL(#version 460 core
+uniform mat4 uVP;
+uniform vec3 uLo;
+uniform vec3 uHi;
+const int E[24] = int[24](0,1, 2,3, 4,5, 6,7,  0,2, 1,3, 4,6, 5,7,  0,4, 1,5, 2,6, 3,7);
+void main() {
+    int c = E[gl_VertexID];
+    gl_Position = uVP * vec4(mix(uLo, uHi, vec3(float(c & 1), float((c >> 1) & 1), float(c >> 2))), 1.0);
+}
+)GLSL";
+
+const char* kOutlineFS = R"GLSL(#version 460 core
+layout(location = 0) out vec4 outColor;
+void main() { outColor = vec4(0.0, 0.0, 0.0, 0.4); }
 )GLSL";
 
 std::string build_resolve_fxaa_fast_fs() {
@@ -4591,11 +4586,18 @@ bool TexturedWorldRenderer::create_shaders() {
     if (!resolve_blit_prog_) return false;
     r_blit_exposure_ = gl::glGetUniformLocation(resolve_blit_prog_, "uExposure");
 
-    crack_prog_ = gl::build_or_load_cached_program("tworld_crack_v1", kCrackVS, kCrackFS);
+    crack_prog_ = gl::build_or_load_cached_program("tworld_crack_v2", kCrackVS, kCrackFS);
     if (crack_prog_) {
         crack_u_vp_ = gl::glGetUniformLocation(crack_prog_, "uVP");
-        crack_u_origin_ = gl::glGetUniformLocation(crack_prog_, "uOrigin");
-        crack_u_progress_ = gl::glGetUniformLocation(crack_prog_, "uProgress");
+        crack_u_lo_ = gl::glGetUniformLocation(crack_prog_, "uLo");
+        crack_u_hi_ = gl::glGetUniformLocation(crack_prog_, "uHi");
+        crack_u_stage_ = gl::glGetUniformLocation(crack_prog_, "uStage");
+    }
+    outline_prog_ = gl::build_or_load_cached_program("tworld_outline_v1", kOutlineVS, kOutlineFS);
+    if (outline_prog_) {
+        outline_u_vp_ = gl::glGetUniformLocation(outline_prog_, "uVP");
+        outline_u_lo_ = gl::glGetUniformLocation(outline_prog_, "uLo");
+        outline_u_hi_ = gl::glGetUniformLocation(outline_prog_, "uHi");
     }
     return true;
 }
@@ -6260,7 +6262,64 @@ void TexturedWorldRenderer::draw_translucent_pass(const TexturedFrameParams& p,
         gl::glDisable(GL_BLEND);
         gl::glDepthMask(GL_TRUE);
     }
+    draw_block_overlays(p, stats);
     stats.cpu_submit_ns += (now_ns() - t0);
+}
+
+void TexturedWorldRenderer::upload_destroy_stages(const std::vector<uint8_t>& rgba, uint32_t res) {
+    if (res == 0u || rgba.size() != static_cast<size_t>(res) * res * 40u) return;
+    if (crack_tex_) gl::glDeleteTextures(1, &crack_tex_);
+    gl::glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &crack_tex_);
+    gl::glTextureStorage3D(crack_tex_, 1, GL_RGBA8, static_cast<GLsizei>(res), static_cast<GLsizei>(res), 10);
+    gl::glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    gl::glTextureSubImage3D(crack_tex_, 0, 0, 0, 0, static_cast<GLsizei>(res), static_cast<GLsizei>(res), 10,
+                            GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+    gl::glTextureParameteri(crack_tex_, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    gl::glTextureParameteri(crack_tex_, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    gl::glTextureParameteri(crack_tex_, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    gl::glTextureParameteri(crack_tex_, GL_TEXTURE_WRAP_T, GL_REPEAT);
+}
+
+void TexturedWorldRenderer::draw_block_overlays(const TexturedFrameParams& p, TexturedRenderStats& stats) {
+    const bool crack = crack_prog_ && crack_tex_ && crack_progress_ > 0.0f && !crack_shape_.empty();
+    const bool outline = outline_prog_ && outline_active_;
+    if (!crack && !outline) return;
+
+    gl::glEnable(GL_DEPTH_TEST);
+    gl::glDepthFunc(GL_GEQUAL);
+    gl::glDepthMask(GL_FALSE);
+    gl::glEnable(GL_BLEND);
+    gl::glBindVertexArray(dummy_vao_);
+    if (crack) {
+        // RenderGlobal.preRenderDamagedBlocks: result = 2 * overlay * block
+        gl::glBlendFunc(GL_DST_COLOR, GL_SRC_COLOR);
+        gl::glEnable(GL_CULL_FACE);
+        gl::glCullFace(GL_BACK);
+        gl::glBindTextureUnit(0, crack_tex_);
+        gl::glUseProgram(crack_prog_);
+        gl::glUniformMatrix4fv(crack_u_vp_, 1, GL_FALSE, p.view_proj.m);
+        gl::glUniform1f(crack_u_stage_, static_cast<float>(std::clamp(static_cast<int>(crack_progress_ * 10.0f) - 1, 0, 9)));
+        for (const AABB& b : crack_shape_) {
+            gl::glUniform3f(crack_u_lo_, static_cast<float>(b.min_x), static_cast<float>(b.min_y), static_cast<float>(b.min_z));
+            gl::glUniform3f(crack_u_hi_, static_cast<float>(b.max_x), static_cast<float>(b.max_y), static_cast<float>(b.max_z));
+            gl::glDrawArrays(GL_TRIANGLES, 0, 36);
+            ++stats.draw_calls;
+        }
+    }
+    if (outline) {
+        constexpr double kGrow = 0.0020000000949949026;
+        gl::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        gl::glLineWidth(2.0f);
+        gl::glUseProgram(outline_prog_);
+        gl::glUniformMatrix4fv(outline_u_vp_, 1, GL_FALSE, p.view_proj.m);
+        const AABB& b = outline_box_;
+        gl::glUniform3f(outline_u_lo_, static_cast<float>(b.min_x - kGrow), static_cast<float>(b.min_y - kGrow), static_cast<float>(b.min_z - kGrow));
+        gl::glUniform3f(outline_u_hi_, static_cast<float>(b.max_x + kGrow), static_cast<float>(b.max_y + kGrow), static_cast<float>(b.max_z + kGrow));
+        gl::glDrawArrays(GL_LINES, 0, 24);
+        ++stats.draw_calls;
+    }
+    gl::glDisable(GL_BLEND);
+    gl::glDepthMask(GL_TRUE);
 }
 
 void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
@@ -6403,23 +6462,6 @@ void TexturedWorldRenderer::end_hdr_and_resolve(const TexturedFrameParams& p,
                                                 TexturedRenderStats& stats,
                                                 uint32_t target_fbo) {
     draw_translucent_pass(p, stats);
-    if (crack_active_ && crack_prog_) {
-        gl::glEnable(GL_DEPTH_TEST);
-        gl::glDepthFunc(GL_GEQUAL);
-        gl::glEnable(GL_BLEND);
-        gl::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        gl::glDepthMask(GL_FALSE);
-        gl::glDisable(GL_CULL_FACE);
-        gl::glUseProgram(crack_prog_);
-        gl::glUniformMatrix4fv(crack_u_vp_, 1, GL_FALSE, p.view_proj.m);
-        gl::glUniform3f(crack_u_origin_, static_cast<float>(crack_bx_) + 0.5f - 0.5f, static_cast<float>(crack_by_), static_cast<float>(crack_bz_));
-        gl::glUniform1f(crack_u_progress_, std::clamp(crack_progress_, 0.0f, 1.0f));
-        gl::glBindVertexArray(dummy_vao_);
-        gl::glDrawArrays(GL_TRIANGLES, 0, 36);
-        ++stats.draw_calls;
-        gl::glDepthMask(GL_TRUE);
-        gl::glDisable(GL_BLEND);
-    }
     resolve_hdr(p, stats, target_fbo);
 }
 
@@ -6480,6 +6522,8 @@ void TexturedWorldRenderer::destroy() {
     if (resolve_fast_prog_) { gl::glDeleteProgram(resolve_fast_prog_); resolve_fast_prog_ = 0; }
     if (resolve_blit_prog_) { gl::glDeleteProgram(resolve_blit_prog_); resolve_blit_prog_ = 0; }
     if (crack_prog_) { gl::glDeleteProgram(crack_prog_); crack_prog_ = 0; }
+    if (outline_prog_) { gl::glDeleteProgram(outline_prog_); outline_prog_ = 0; }
+    if (crack_tex_) { gl::glDeleteTextures(1, &crack_tex_); crack_tex_ = 0; }
 }
 
 }  // namespace ss

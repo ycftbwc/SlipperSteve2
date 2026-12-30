@@ -1,6 +1,11 @@
 #pragma once
 
+#include "render/gui_assets.hpp"
+#include "render/item_atlas.hpp"
+#include "render/sky_tiles.hpp"
+
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -22,29 +27,37 @@ public:
     HudRenderer(const HudRenderer&) = delete;
     HudRenderer& operator=(const HudRenderer&) = delete;
 
-    bool init();
+    bool init(const std::string& pack_dir = {}, const std::string& jar_path = {});
+    /// Item icons fill the top of the atlas; their V coordinates shrink by this factor.
+    static constexpr uint32_t kAtlasW = ItemTextureAtlas::kAtlasW;
+    static constexpr uint32_t kGuiY = ItemTextureAtlas::kAtlasH;
+    static constexpr uint32_t kAtlasH = kGuiY + GuiAssets::kH;
+    static constexpr float kItemVScale = static_cast<float>(kGuiY) / static_cast<float>(kAtlasH);
     void destroy();
 
     void begin_frame(uint32_t frame_slot);
-    void upload_item_atlas(const uint8_t* rgba1024x512);
+    void upload_item_atlas(const uint8_t* rgba);
     uint32_t atlas_tex() const { return atlas_tex_; }
     void push_rect(float x, float y, float w, float h, uint32_t rgba);
     void push_textured_rect(float x, float y, float w, float h,
                             float u0, float v0, float u1, float v1, uint32_t rgba = 0xFFFFFFFFu);
     void push_text(float x, float y, float scale, uint32_t rgba, std::string_view text);
+    /// Pixel width push_text() will use, so labels can be centered with the proportional font.
+    float text_width(std::string_view text, float scale = 1.0f);
+    void push_sprite(GuiAssets::Sprite s, float x, float y, uint32_t gui_scale, float fraction = 1.0f, uint32_t rgba = 0xFFFFFFFFu);
+    const GuiAssets& gui() const { return gui_; }
     void push_crosshair(uint32_t win_w, uint32_t win_h, uint32_t rgba = 0xE6FFFFFFu);
     void push_hitmarker(uint32_t win_w, uint32_t win_h, uint32_t rgba = 0xFF33EEFFu);
     void push_cursor(float x, float y);
-    void end_and_draw(uint32_t win_w, uint32_t win_h, bool already_2d_state = false);
+    void end_and_draw(uint32_t win_w, uint32_t win_h, bool already_2d_state = false, SkyTiles* sky = nullptr);
     uint32_t last_quad_count() const { return last_quad_count_; }
 
 private:
-    bool in_shadow_ = false;
-    struct GlyphUV {
-        uint32_t uv0;
-        uint32_t uv1;
-    };
+    void push_glyphs(float x, float y, float scale, uint32_t rgba, std::string_view text);
+    void push_atlas_rect(float x, float y, float w, float h, const GuiAssets::Rect& r, uint32_t rgba);
 
+    GuiAssets gui_;
+    std::vector<uint8_t> dirty_px_;
     static constexpr uint32_t kHudSlots = 4;
     static constexpr uint32_t kMaxQuads = 8192;
 
@@ -59,6 +72,9 @@ private:
     uint32_t cached_slot_ = 0;
     uint32_t cached_count_ = 0;
     uint64_t cached_hash_ = 0;
+    TileMask cached_tiles_{};
+    uint32_t cached_tiles_w_ = 0;
+    uint32_t cached_tiles_h_ = 0;
     uint32_t last_quad_count_ = 0;
     uint32_t last_win_w_ = 0;
     uint32_t last_win_h_ = 0;
@@ -66,7 +82,6 @@ private:
     uint32_t white_uv_ = 0;
     uint32_t cursor_uv0_ = 0;
     uint32_t cursor_uv1_ = 0;
-    GlyphUV glyph_uv_[95]{};
 };
 
 }  // namespace ss
