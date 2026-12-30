@@ -79,6 +79,7 @@ namespace ss::gl {
     X(PFNGLBLENDFUNCSEPARATEPROC, glBlendFuncSeparate) \
     X(PFNGLCOLORMASKPROC, glColorMask) \
     X(PFNGLVIEWPORTPROC, glViewport) \
+    X(PFNGLSCISSORPROC, glScissor) \
     X(PFNGLREADPIXELSPROC, glReadPixels) \
     X(PFNGLCLEARCOLORPROC, glClearColor) \
     X(PFNGLCLEARDEPTHPROC, glClearDepth) \

@@ -428,7 +428,6 @@ private:
     uint32_t sky_bake_fbo_ = 0;
     uint32_t sky_bake_tex_ = 0;
     bool sky_bake_valid_ = false;
-    uint32_t last_bake_frame_ = 0;
     int last_bake_dim_ = -999;
     int last_bake_skybox_ = -1;
     bool last_bake_clouds_ = true;

@@ -211,6 +211,9 @@ void main() {
     }
 
     vec3 pos = aP0 + aDU * c.x + aDV * c.y;
+    // Neighboring quads of different sizes share edges but not corners. Growing each quad by a hair hides the gaps.
+    pos += (aDU * (inversesqrt(dot(aDU, aDU)) * (c.x * 2.0 - 1.0)) + aDV * (inversesqrt(dot(aDV, aDV)) * (c.y * 2.0 - 1.0)))
+         * (0.0004 + 0.00005 * distance(pos, uEyePos));
     pos.y -= (1.0 - uChunkFade) * 0.55;
 
     uint shift = uint(cornerIdx) * 4u;
@@ -563,6 +566,9 @@ void main() {
     int cornerIdx = kCIdx[ci];
 
     vec3 pos = aP0 + aDU * c.x + aDV * c.y;
+    // Neighboring quads of different sizes share edges but not corners. Growing each quad by a hair hides the gaps.
+    pos += (aDU * (inversesqrt(dot(aDU, aDU)) * (c.x * 2.0 - 1.0)) + aDV * (inversesqrt(dot(aDV, aDV)) * (c.y * 2.0 - 1.0)))
+         * (0.0004 + 0.00005 * distance(pos, uEyePos));
     pos.y -= (1.0 - uChunkFade) * 0.55;
 
     uint shift = uint(cornerIdx) * 4u;
@@ -724,6 +730,9 @@ void main() {
     int cornerIdx = kCIdx[ci];
 
     vec3 pos = aP0 + aDU * c.x + aDV * c.y;
+    // Neighboring quads of different sizes share edges but not corners. Growing each quad by a hair hides the gaps.
+    pos += (aDU * (inversesqrt(dot(aDU, aDU)) * (c.x * 2.0 - 1.0)) + aDV * (inversesqrt(dot(aDV, aDV)) * (c.y * 2.0 - 1.0)))
+         * (0.0004 + 0.00005 * distance(pos, uEyePos));
     pos.y -= (1.0 - uChunkFade) * 0.55;
 
     uint shift = uint(cornerIdx) * 4u;
@@ -1515,6 +1524,8 @@ void main() {
     gl_Position = vec4(p, 0.0, 1.0);
 }
 )GLSL";
+
+constexpr GLint kSkyBakeSize = 512;
 
 const char* kSkyBakeFS = R"GLSL(#version 460 core
 layout(binding = 3) uniform sampler2D uCloudTex;
@@ -4961,7 +4972,7 @@ bool TexturedWorldRenderer::init_common(uint32_t win_w, uint32_t win_h, const st
     // Octahedral 256x256 R11F_G11B10F sky bake FBO (fits in UHD 605 L3 cache!)
     gl::glCreateFramebuffers(1, &sky_bake_fbo_);
     gl::glCreateTextures(GL_TEXTURE_2D, 1, &sky_bake_tex_);
-    gl::glTextureStorage2D(sky_bake_tex_, 1, GL_R11F_G11B10F, 256, 256);
+    gl::glTextureStorage2D(sky_bake_tex_, 1, GL_R11F_G11B10F, kSkyBakeSize, kSkyBakeSize);
     gl::glTextureParameteri(sky_bake_tex_, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     gl::glTextureParameteri(sky_bake_tex_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     gl::glTextureParameteri(sky_bake_tex_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -5693,21 +5704,26 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         anim_remap_[i * 2 + 1] = static_cast<int32_t>(ai.base_layer + fi);
     }
 
-    // Bake octahedral 256x256 sky dome when state changes or every 6th frame (smooth clouds/aurora at 1/6 cost!)
+    // The sky dome is redrawn whole when something changes, otherwise one strip per frame. The clouds drift too slowly
+    // for the strips to show, and no single frame pays for all of it.
     if (sky_bake_fbo_ && sky_bake_tex_ && sky_bake_prog_) {
-        const bool need_bake = !sky_bake_valid_ ||
+        const bool changed = !sky_bake_valid_ ||
             last_bake_dim_ != p.dimension ||
             last_bake_skybox_ != p.skybox_mode ||
             last_bake_clouds_ != p.clouds_enabled ||
             last_bake_uw_ != p.underwater ||
             last_bake_lava_ != p.in_lava ||
-            std::fabs(p.time_of_day - last_bake_tod_) > 10.0f ||
+            std::fabs(p.time_of_day - last_bake_tod_) > 300.0f ||
             std::fabs(p.wetness - last_bake_wet_) > 0.01f ||
-            std::fabs(p.snow_amount - last_bake_snow_) > 0.01f ||
-            (frame_idx_ - last_bake_frame_) >= 6u;
-        if (need_bake) {
+            std::fabs(p.snow_amount - last_bake_snow_) > 0.01f;
+        {
             gl::glBindFramebuffer(GL_FRAMEBUFFER, sky_bake_fbo_);
-            gl::glViewport(0, 0, 256, 256);
+            gl::glViewport(0, 0, kSkyBakeSize, kSkyBakeSize);
+            if (!changed) {
+                constexpr GLint kStrip = kSkyBakeSize / 16;
+                gl::glEnable(GL_SCISSOR_TEST);
+                gl::glScissor(0, static_cast<GLint>(frame_idx_ % 16u) * kStrip, kSkyBakeSize, kStrip);
+            }
             gl::glDisable(GL_DEPTH_TEST);
             gl::glDisable(GL_CULL_FACE);
             gl::glDisable(GL_BLEND);
@@ -5725,14 +5741,14 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
             gl::glUniform1f(sb_u_lava_, p.in_lava ? 1.0f : 0.0f);
             gl::glBindVertexArray(dummy_vao_);
             gl::glDrawArrays(GL_TRIANGLES, 0, 3);
+            if (!changed) gl::glDisable(GL_SCISSOR_TEST);
             sky_bake_valid_ = true;
-            last_bake_frame_ = frame_idx_;
             last_bake_dim_ = p.dimension;
             last_bake_skybox_ = p.skybox_mode;
             last_bake_clouds_ = p.clouds_enabled;
             last_bake_uw_ = p.underwater;
             last_bake_lava_ = p.in_lava;
-            last_bake_tod_ = p.time_of_day;
+            if (changed) last_bake_tod_ = p.time_of_day;
             last_bake_wet_ = p.wetness;
             last_bake_snow_ = p.snow_amount;
         }
