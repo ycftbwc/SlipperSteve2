@@ -18,9 +18,7 @@ struct EntityPartGPU {
     float offset[3];       // 16..27: box center relative to the pivot
     uint32_t color_flags;  // 28..31: RGB8 | hurt:4 | flags:4
     float size[3];         // 32..43
-    float yaw;             // 44..47: rotations in radians, applied roll, pitch, yaw
-    float pitch;           // 48..51
-    float roll;            // 52..55
+    float rot[3];          // 44..55: rotation quaternion without w, which is never negative
     uint32_t extra;        // 56..59: added to layer:8 | u+64 | v+64 | texture is 128 wide
     float pad;             // 60..63
 };

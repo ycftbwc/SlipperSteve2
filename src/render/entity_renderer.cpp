@@ -95,23 +95,19 @@ const char* kEntityShadowVS = R"GLSL(
 layout(location = 0) in vec3 aPivot;
 layout(location = 2) in vec3 aOffset;
 layout(location = 4) in vec3 aSize;
-layout(location = 5) in vec3 aYpr;
+layout(location = 5) in vec3 aRot;
 layout(location = 6) in vec3 aVertPos;
 
 uniform mat4 uLightVP;
 
-vec3 rotatePart(vec3 p, vec3 ypr) {
-    float cr = cos(ypr.z), sr = sin(ypr.z);
-    vec3 r = vec3(p.x * cr - p.y * sr, p.x * sr + p.y * cr, p.z);
-    float cp = cos(ypr.y), sp = sin(ypr.y);
-    vec3 q = vec3(r.x, r.y * cp - r.z * sp, r.y * sp + r.z * cp);
-    float cy = cos(ypr.x), sy = sin(ypr.x);
-    return vec3(q.x * cy - q.z * sy, q.y, q.x * sy + q.z * cy);
+vec3 rotatePart(vec3 p, vec3 q) {
+    float w = sqrt(max(0.0, 1.0 - dot(q, q)));
+    return p + 2.0 * cross(q, cross(q, p) + w * p);
 }
 
 void main() {
     vec3 local = aVertPos * aSize + aOffset;
-    vec3 wp = aPivot + rotatePart(local, aYpr);
+    vec3 wp = aPivot + rotatePart(local, aRot);
     gl_Position = uLightVP * vec4(wp, 1.0);
 }
 )GLSL";
@@ -129,7 +125,7 @@ layout(location = 1) in uint aUvWhd;
 layout(location = 2) in vec3 aOffset;
 layout(location = 3) in uint aColorFlags;
 layout(location = 4) in vec3 aSize;
-layout(location = 5) in vec3 aYpr;
+layout(location = 5) in vec3 aRot;
 layout(location = 6) in vec3 aVertPos;
 layout(location = 7) in vec3 aVertNorm;
 layout(location = 8) in vec2 aCorner;
@@ -163,13 +159,9 @@ layout(location = 7) out float vRim;
 layout(location = 8) out float vShFade;
 layout(location = 9) out vec3 vShadowPos;
 
-vec3 rotatePart(vec3 p, vec3 ypr) {
-    float cr = cos(ypr.z), sr = sin(ypr.z);
-    vec3 r = vec3(p.x * cr - p.y * sr, p.x * sr + p.y * cr, p.z);
-    float cp = cos(ypr.y), sp = sin(ypr.y);
-    vec3 q = vec3(r.x, r.y * cp - r.z * sp, r.y * sp + r.z * cp);
-    float cy = cos(ypr.x), sy = sin(ypr.x);
-    return vec3(q.x * cy - q.z * sy, q.y, q.x * sy + q.z * cy);
+vec3 rotatePart(vec3 p, vec3 q) {
+    float w = sqrt(max(0.0, 1.0 - dot(q, q)));
+    return p + 2.0 * cross(q, cross(q, p) + w * p);
 }
 
 vec3 evalEntityDyn(vec4 posR, vec4 col, vec3 wp) {
@@ -181,8 +173,8 @@ vec3 evalEntityDyn(vec4 posR, vec4 col, vec3 wp) {
 void main() {
     uint flags = (aColorFlags >> 28u) & 0xFu;
     vec3 local = aVertPos * aSize + aOffset;
-    vec3 wp = aPivot + rotatePart(local, aYpr);
-    vec3 wn = normalize(rotatePart(aVertNorm, aYpr));
+    vec3 wp = aPivot + rotatePart(local, aRot);
+    vec3 wn = rotatePart(aVertNorm, aRot);
 
     uint u = (aUvWhd & 0x3Fu) | ((aExtra >> 2u) & 64u);
     uint v = ((aUvWhd >> 6u) & 0x3Fu) | ((aExtra >> 3u) & 64u);
@@ -343,7 +335,7 @@ layout(location = 1) in uint aUvWhd;
 layout(location = 2) in vec3 aOffset;
 layout(location = 3) in uint aColorFlags;
 layout(location = 4) in vec3 aSize;
-layout(location = 5) in vec3 aYpr;
+layout(location = 5) in vec3 aRot;
 layout(location = 6) in vec3 aVertPos;
 layout(location = 7) in vec3 aVertNorm;
 layout(location = 8) in vec2 aCorner;
@@ -373,13 +365,9 @@ layout(location = 4) out vec3 vLitMul;
 layout(location = 5) out vec4 vFogRGBA;
 layout(location = 6) out float vRim;
 
-vec3 rotatePart(vec3 p, vec3 ypr) {
-    float cr = cos(ypr.z), sr = sin(ypr.z);
-    vec3 r = vec3(p.x * cr - p.y * sr, p.x * sr + p.y * cr, p.z);
-    float cp = cos(ypr.y), sp = sin(ypr.y);
-    vec3 q = vec3(r.x, r.y * cp - r.z * sp, r.y * sp + r.z * cp);
-    float cy = cos(ypr.x), sy = sin(ypr.x);
-    return vec3(q.x * cy - q.z * sy, q.y, q.x * sy + q.z * cy);
+vec3 rotatePart(vec3 p, vec3 q) {
+    float w = sqrt(max(0.0, 1.0 - dot(q, q)));
+    return p + 2.0 * cross(q, cross(q, p) + w * p);
 }
 
 vec3 evalEntityDyn(vec4 posR, vec4 col, vec3 wp) {
@@ -391,8 +379,8 @@ vec3 evalEntityDyn(vec4 posR, vec4 col, vec3 wp) {
 void main() {
     uint flags = (aColorFlags >> 28u) & 0xFu;
     vec3 local = aVertPos * aSize + aOffset;
-    vec3 wp = aPivot + rotatePart(local, aYpr);
-    vec3 wn = normalize(rotatePart(aVertNorm, aYpr));
+    vec3 wp = aPivot + rotatePart(local, aRot);
+    vec3 wn = rotatePart(aVertNorm, aRot);
 
     uint u = (aUvWhd & 0x3Fu) | ((aExtra >> 2u) & 64u);
     uint v = ((aUvWhd >> 6u) & 0x3Fu) | ((aExtra >> 3u) & 64u);

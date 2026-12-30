@@ -2716,7 +2716,7 @@ void test_phase8_fresh_moves_and_sugarcane() {
             for (const float fall : {0.0f, 0.6f, 1.5707963f}) {
                 const ss::PartXform x = ss::to_entity_space(m, fall);
                 for (const ss::Vec3 q : {ss::Vec3{0, 0, 0}, ss::Vec3{3, 10, -2}, ss::Vec3{-4, -8, 4}}) {
-                    const ss::Vec3 r = ss::rotate_part_vec({q.x * kPx, -q.y * kPx, -q.z * kPx}, x.yaw, x.pitch, x.roll);
+                    const ss::Vec3 r = ss::rotate_vec(x.rot, {q.x * kPx, -q.y * kPx, -q.z * kPx});
                     SS_CHECK(dist({x.pivot.x + r.x, x.pivot.y + r.y, x.pivot.z + r.z}, vanilla(m, q, fall)) < 2e-3f);
                 }
             }

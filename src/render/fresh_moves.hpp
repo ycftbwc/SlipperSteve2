@@ -33,55 +33,44 @@ struct HumanoidPose {
     float cape_pitch = 0.0f;  // backward swing, radians
 };
 
-/// The same part for the entity shader: pivot in blocks (+X left, +Y up from the feet, +Z forward) and yaw/pitch/roll.
-struct PartXform {
-    Vec3 pivot{};
-    float yaw = 0.0f, pitch = 0.0f, roll = 0.0f;
+struct Quat {
+    float x = 0.0f, y = 0.0f, z = 0.0f, w = 1.0f;
 };
 
-/// Exact CPU copy of the shader's rotatePart(): roll, pitch, yaw.
-inline Vec3 rotate_part_vec(const Vec3& p, float yaw, float pitch, float roll) {
-    const float cr = std::cos(roll), sr = std::sin(roll);
-    const float rx = p.x * cr - p.y * sr, ry = p.x * sr + p.y * cr;
-    const float cp = std::cos(pitch), sp = std::sin(pitch);
-    const float qy = ry * cp - p.z * sp, qz = ry * sp + p.z * cp;
-    const float cy = std::cos(yaw), sy = std::sin(yaw);
-    return {rx * cy - qz * sy, qy, rx * sy + qz * cy};
+inline Quat operator*(const Quat& a, const Quat& b) {
+    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
 }
+
+/// Exact CPU copy of the shader's rotatePart().
+inline Vec3 rotate_vec(const Quat& q, const Vec3& p) {
+    const Vec3 u{q.x, q.y, q.z};
+    const Vec3 t = cross(u, p) + p * q.w;
+    return p + cross(u, t) * 2.0f;
+}
+
+/// Turn around the vertical axis by a yaw in Minecraft's direction.
+inline Quat yaw_quat(float yaw) { return {0.0f, std::sin(-yaw * 0.5f), 0.0f, std::cos(yaw * 0.5f)}; }
+inline Quat pitch_quat(float pitch) { return {std::sin(pitch * 0.5f), 0.0f, 0.0f, std::cos(pitch * 0.5f)}; }
+
+/// The same part for the entity shader: pivot in blocks (+X left, +Y up from the feet, +Z forward) and its rotation.
+struct PartXform {
+    Vec3 pivot{};
+    Quat rot{};
+};
 
 /// `fall` tips the whole body over sideways around the feet, like a dying entity.
 inline PartXform to_entity_space(const ModelPart& p, float fall = 0.0f) {
     constexpr float kPx = 1.0f / 16.0f;
-    const float cx = std::cos(p.rx), sx = std::sin(p.rx);
-    const float cy = std::cos(-p.ry), sy = std::sin(-p.ry);
-    const float cz = std::cos(-p.rz), sz = std::sin(-p.rz);
-    // M = Rz * Ry * Rx after turning model space upside down (half a turn around X flips the sign of Y and Z angles)
-    float m00 = cz * cy, m01 = cz * sy * sx - sz * cx, m02 = cz * sy * cx + sz * sx;
-    float m10 = sz * cy, m11 = sz * sy * sx + cz * cx, m12 = sz * sy * cx - cz * sx;
-    const float m20 = -sy, m22 = cy * cx;
-    float px = p.tx * kPx, py = (24.0f - p.ty) * kPx;
+    // Model space is upside down. Half a turn around X puts it upright and flips the sign of the Y and Z angles.
+    const Quat rx{std::sin(p.rx * 0.5f), 0.0f, 0.0f, std::cos(p.rx * 0.5f)};
+    const Quat ry{0.0f, std::sin(-p.ry * 0.5f), 0.0f, std::cos(p.ry * 0.5f)};
+    const Quat rz{0.0f, 0.0f, std::sin(-p.rz * 0.5f), std::cos(p.rz * 0.5f)};
+    PartXform out{{p.tx * kPx, (24.0f - p.ty) * kPx, -p.tz * kPx}, rz * ry * rx};
     if (fall != 0.0f) {
-        const float cf = std::cos(fall), sf = std::sin(fall);
-        auto turn = [&](float& a, float& b) {
-            const float t = cf * a - sf * b;
-            b = sf * a + cf * b;
-            a = t;
-        };
-        turn(m00, m10);
-        turn(m01, m11);
-        turn(m02, m12);
-        turn(px, py);
-    }
-
-    // The shader rolls, pitches, then yaws: M = Ry(-yaw) * Rx(pitch) * Rz(roll)
-    PartXform out;
-    out.pivot = {px, py, -p.tz * kPx};
-    out.pitch = std::asin(std::clamp(-m12, -1.0f, 1.0f));
-    if (std::fabs(m12) < 0.9999f) {
-        out.roll = std::atan2(m10, m11);
-        out.yaw = -std::atan2(m02, m22);
-    } else {
-        out.yaw = -std::atan2(-m20, m00);
+        const Quat f{0.0f, 0.0f, std::sin(fall * 0.5f), std::cos(fall * 0.5f)};
+        out.pivot = rotate_vec(f, out.pivot);
+        out.rot = f * out.rot;
     }
     return out;
 }

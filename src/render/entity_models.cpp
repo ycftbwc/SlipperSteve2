@@ -38,6 +38,7 @@ class Sink {
 public:
     Sink(std::vector<EntityPartGPU>& out, const EntityModelInput& in, float scale)
         : out_(out), pos_(in.pos), scale_(scale), yaw_(in.body_yaw), cs_(std::cos(in.body_yaw)), sn_(std::sin(in.body_yaw)),
+          turn_(yaw_quat(in.body_yaw)),
           fall_(in.death * kPi * 0.5f), hurt_(in.hurt) {
         // The shader squares the tint, so its square root scales light linearly
         light_ = std::sqrt(std::clamp(in.light, 0.0f, 1.0f));
@@ -59,9 +60,11 @@ public:
         gp.size[0] = (b.w + 2.0f * b.grow) * s;
         gp.size[1] = (b.h + 2.0f * b.grow) * s;
         gp.size[2] = (b.d + 2.0f * b.grow) * s;
-        gp.yaw = yaw_ + x.yaw;
-        gp.pitch = x.pitch;
-        gp.roll = x.roll;
+        const Quat q = turn_ * x.rot;
+        const float sign = q.w < 0.0f ? -1.0f : 1.0f;
+        gp.rot[0] = q.x * sign;
+        gp.rot[1] = q.y * sign;
+        gp.rot[2] = q.z * sign;
         gp.uv_whd = (b.u & 0x3Fu) | ((b.v & 0x3Fu) << 6u) | ((b.w & 0x1Fu) << 12u) | ((b.h & 0x1Fu) << 17u) |
                     ((b.d & 0x1Fu) << 22u) | ((layer & 0x1Fu) << 27u);
         gp.extra = (layer & 0xE0u) | ((b.u & 0x40u) << 2u) | ((b.v & 0x40u) << 3u) | (big_texture ? 1024u : 0u);
@@ -93,7 +96,9 @@ public:
 private:
     std::vector<EntityPartGPU>& out_;
     Vec3 pos_;
-    float scale_, yaw_, cs_, sn_, fall_, hurt_, light_ = 1.0f;
+    float scale_, yaw_, cs_, sn_;
+    Quat turn_;
+    float fall_, hurt_, light_ = 1.0f;
 };
 
 Rgb rgb_of(uint32_t argb) {
@@ -566,7 +571,7 @@ void push_object(const EntityModelInput& in, std::vector<EntityPartGPU>& out, It
         EntityModelInput dir = in;
         dir.body_yaw = -e.yaw * kPi / 180.0f;
         Sink s(out, dir, 0.9f);
-        const PartXform x{{0, 0, 0}, 0.0f, -e.pitch * kPi / 180.0f, 0.0f};
+        const PartXform x{{0, 0, 0}, pitch_quat(-e.pitch * kPi / 180.0f)};
         s.box(x, {-0.4f, -0.4f, -6, 1, 1, 12, 0, 0, -0.1f}, LAYER_WHITE, kFlagSolidTint, {0.55f, 0.42f, 0.26f});
         s.box(x, {-0.75f, -0.75f, -8, 2, 2, 2, 0, 0, -0.25f}, LAYER_WHITE, kFlagSolidTint, {0.62f, 0.62f, 0.64f});
         s.box(x, {-1, -0.1f, 5, 2, 1, 3, 0, 0, -0.35f}, LAYER_WHITE, kFlagSolidTint, {0.92f, 0.92f, 0.92f});
@@ -648,7 +653,7 @@ void push_object(const EntityModelInput& in, std::vector<EntityPartGPU>& out, It
             spin.body_yaw = in.age * 0.05f;
             spin.pos.y += 1.0f + std::sin(in.age * 0.2f) * 0.1f;
             Sink s(out, spin, 1.0f);
-            const PartXform x{{0, 0, 0}, 0.0f, 0.7f, 0.7f};
+            const PartXform x{{0, 0, 0}, pitch_quat(0.7f) * Quat{0.0f, 0.0f, 0.3429f, 0.9394f}};
             s.box(x, {-5, -5, -5, 10, 10, 10, 0, 0}, LAYER_WHITE, kFlagSolidTint, {0.86f, 0.72f, 0.94f});
             return;
         }
