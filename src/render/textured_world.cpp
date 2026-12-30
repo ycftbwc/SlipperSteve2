@@ -213,7 +213,7 @@ void main() {
     vec3 pos = aP0 + aDU * c.x + aDV * c.y;
     // Neighboring quads of different sizes share edges but not corners. Growing each quad by a hair hides the gaps.
     pos += (aDU * (inversesqrt(dot(aDU, aDU)) * (c.x * 2.0 - 1.0)) + aDV * (inversesqrt(dot(aDV, aDV)) * (c.y * 2.0 - 1.0)))
-         * (0.0004 + 0.00005 * distance(pos, uEyePos));
+         * (0.0004 + 0.00005 * abs((uViewProj * vec4(pos, 1.0)).w));
     pos.y -= (1.0 - uChunkFade) * 0.55;
 
     uint shift = uint(cornerIdx) * 4u;
@@ -568,7 +568,7 @@ void main() {
     vec3 pos = aP0 + aDU * c.x + aDV * c.y;
     // Neighboring quads of different sizes share edges but not corners. Growing each quad by a hair hides the gaps.
     pos += (aDU * (inversesqrt(dot(aDU, aDU)) * (c.x * 2.0 - 1.0)) + aDV * (inversesqrt(dot(aDV, aDV)) * (c.y * 2.0 - 1.0)))
-         * (0.0004 + 0.00005 * distance(pos, uEyePos));
+         * (0.0004 + 0.00005 * abs((uViewProj * vec4(pos, 1.0)).w));
     pos.y -= (1.0 - uChunkFade) * 0.55;
 
     uint shift = uint(cornerIdx) * 4u;
@@ -732,7 +732,7 @@ void main() {
     vec3 pos = aP0 + aDU * c.x + aDV * c.y;
     // Neighboring quads of different sizes share edges but not corners. Growing each quad by a hair hides the gaps.
     pos += (aDU * (inversesqrt(dot(aDU, aDU)) * (c.x * 2.0 - 1.0)) + aDV * (inversesqrt(dot(aDV, aDV)) * (c.y * 2.0 - 1.0)))
-         * (0.0004 + 0.00005 * distance(pos, uEyePos));
+         * (0.0004 + 0.00005 * abs((uViewProj * vec4(pos, 1.0)).w));
     pos.y -= (1.0 - uChunkFade) * 0.55;
 
     uint shift = uint(cornerIdx) * 4u;
