@@ -220,7 +220,8 @@ inline HumanoidPose fresh_moves_pose(const HumanoidAnim& a) {
                         + clampf(-1.0f + speed * 1.5f, 0.0f, 1.0f), 0.0f, 12.2f)
                - (a.riding ? 1.0f : 0.0f)
                + clampf((-sgn * std::sin(ls) + p.body.ty) * clampf(-std::cos(speed * kPi), 0.0f, 1.0f), -4.0f, 0.0f);
-        const float rest = -0.1f + 12.0f * std::sin(-kRad) * sb + 12.0f * std::sin(-7.5f * kRad) * sneak
+        // One deliberate change: sneaking legs sit 3.5 px further back, under the hips the pack leaves hanging behind them
+        const float rest = -0.1f + 12.0f * std::sin(-kRad) * sb + 3.5f * sneak
                          + sprint * clampf(-1.5f + speed * 6.0f, -1.5f, 0.0f)
                          + (1.0f - sprint) * clampf(-1.5f + speed * 2.0f, -1.5f, -0.5f);
         leg.tz = (a.riding ? -2.0f : rest)

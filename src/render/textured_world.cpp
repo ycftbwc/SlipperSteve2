@@ -58,10 +58,18 @@ constexpr float kPi = 3.14159265358979323846f;
 
 // ---- Shadow Depth Shaders ----
 const char* kShadowOpaqueVS = R"GLSL(#version 460 core
-layout(location = 0) in vec3 aP0;
-layout(location = 1) in uint aLayerFlags;
-layout(location = 2) in vec3 aDU;
-layout(location = 4) in vec3 aDV;
+layout(location = 0) in uvec4 aQ0;
+layout(location = 1) in uvec4 aQ1;
+layout(location = 2) in uvec4 aQ2;
+layout(location = 3) in uvec4 aQ3;
+#define aP0 uintBitsToFloat(aQ0.xyz)
+#define aLayerFlags aQ0.w
+#define aDU uintBitsToFloat(aQ1.xyz)
+#define aSkyBlk aQ1.w
+#define aDV uintBitsToFloat(aQ2.xyz)
+#define aAoTint aQ2.w
+#define aUV0 uintBitsToFloat(aQ3.xy)
+#define aUVSize uintBitsToFloat(aQ3.zw)
 
 uniform mat4 uLightVP;
 
@@ -87,12 +95,18 @@ void main() {}
 )GLSL";
 
 const char* kShadowCutoutVS = R"GLSL(#version 460 core
-layout(location = 0) in vec3 aP0;
-layout(location = 1) in uint aLayerFlags;
-layout(location = 2) in vec3 aDU;
-layout(location = 4) in vec3 aDV;
-layout(location = 6) in vec2 aUV0;
-layout(location = 7) in vec2 aUVSize;
+layout(location = 0) in uvec4 aQ0;
+layout(location = 1) in uvec4 aQ1;
+layout(location = 2) in uvec4 aQ2;
+layout(location = 3) in uvec4 aQ3;
+#define aP0 uintBitsToFloat(aQ0.xyz)
+#define aLayerFlags aQ0.w
+#define aDU uintBitsToFloat(aQ1.xyz)
+#define aSkyBlk aQ1.w
+#define aDV uintBitsToFloat(aQ2.xyz)
+#define aAoTint aQ2.w
+#define aUV0 uintBitsToFloat(aQ3.xy)
+#define aUVSize uintBitsToFloat(aQ3.zw)
 
 uniform mat4 uLightVP;
 uniform float uTime;
@@ -136,14 +150,18 @@ void main() {
 
 // ---- Opaque LabPBR Shader (Early-Z, sun shadow 1-tap PCF, 4 dynamic lights, rain puddles, depth cave fog, flipbook anims) ----
 const char* kWorldOpaqueVS = R"GLSL(#version 460 core
-layout(location = 0) in vec3 aP0;
-layout(location = 1) in uint aLayerFlags;
-layout(location = 2) in vec3 aDU;
-layout(location = 3) in uint aSkyBlk;
-layout(location = 4) in vec3 aDV;
-layout(location = 5) in uint aAoTint;
-layout(location = 6) in vec2 aUV0;
-layout(location = 7) in vec2 aUVSize;
+layout(location = 0) in uvec4 aQ0;
+layout(location = 1) in uvec4 aQ1;
+layout(location = 2) in uvec4 aQ2;
+layout(location = 3) in uvec4 aQ3;
+#define aP0 uintBitsToFloat(aQ0.xyz)
+#define aLayerFlags aQ0.w
+#define aDU uintBitsToFloat(aQ1.xyz)
+#define aSkyBlk aQ1.w
+#define aDV uintBitsToFloat(aQ2.xyz)
+#define aAoTint aQ2.w
+#define aUV0 uintBitsToFloat(aQ3.xy)
+#define aUVSize uintBitsToFloat(aQ3.zw)
 
 uniform mat4 uViewProj;
 uniform mat4 uLightVP;
@@ -269,7 +287,7 @@ void main() {
         float((aAoTint >> 24u) & 0xFFu)) / 255.0;
     vec3 tlin = tint * tint;
     if ((texFlags & 2u) != 0u)      vTintLin = tlin * uSeasonTint * 1.95;
-    else if ((texFlags & 1u) != 0u) vTintLin = tlin * uSeasonTint * 1.35;
+    else if ((texFlags & 1u) != 0u) vTintLin = tlin * uSeasonTint * 1.12;
     else                            vTintLin = vec3(1.0);
     vN = geomN;
     vT = kDirT[dirIdx];
@@ -492,212 +510,55 @@ void main() {
     return s;
 }
 
-// ---- Ultra-Lean PvP Opaque Shader (ZERO uLightVP, ZERO uCloudTex, optional dyn light) ----
-std::string build_world_opaque_pvp_vs(bool direct_tonemap, bool with_dyn = false) {
+// ---- Lean vertex shader for opaque blocks ----
+// A big map sends about 300,000 of these vertices per frame, which made them the most expensive part of it. Whatever is
+// the same for the whole frame (ambient light per side, sun and fog colors, exposure) arrives ready-made in uniforms.
+std::string build_world_opaque_lean_vs(bool with_shadows, bool with_dyn) {
     std::string s = "#version 460 core\n";
-    if (direct_tonemap) s += "#define DIRECT_TONEMAP 1\n";
+    if (with_shadows) s += "#define WITH_SHADOWS 1\n";
+    if (with_dyn) s += "#define WITH_DYN 1\n";
     s += R"GLSL(
-layout(location = 0) in vec3 aP0;
-layout(location = 1) in uint aLayerFlags;
-layout(location = 2) in vec3 aDU;
-layout(location = 3) in uint aSkyBlk;
-layout(location = 4) in vec3 aDV;
-layout(location = 5) in uint aAoTint;
-layout(location = 6) in vec2 aUV0;
-layout(location = 7) in vec2 aUVSize;
+layout(location = 0) in uvec4 aQ0;
+layout(location = 1) in uvec4 aQ1;
+layout(location = 2) in uvec4 aQ2;
+layout(location = 3) in uvec4 aQ3;
+#define aP0 uintBitsToFloat(aQ0.xyz)
+#define aLayerFlags aQ0.w
+#define aDU uintBitsToFloat(aQ1.xyz)
+#define aSkyBlk aQ1.w
+#define aDV uintBitsToFloat(aQ2.xyz)
+#define aAoTint aQ2.w
+#define aUV0 uintBitsToFloat(aQ3.xy)
+#define aUVSize uintBitsToFloat(aQ3.zw)
 
 uniform mat4 uViewProj;
 uniform vec3 uEyePos;
 uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform vec3 uSkyZenith;
-uniform vec3 uSkyHorizon;
-uniform vec3 uGroundBounce;
 uniform vec2 uFogParams;
-uniform float uTorchFlicker;
 uniform float uChunkFade;
 uniform int uAnimCount;
 uniform ivec2 uAnimRemap[16];
 uniform vec3 uSeasonTint;
-uniform float uDayFactor;
-uniform int uMoodId;
-#ifdef DIRECT_TONEMAP
-uniform float uDirectExp;
-#endif
-)GLSL";
-    if (with_dyn) {
-        s += R"GLSL(
-uniform int uDynLightCount;
-uniform int uDynVtxStart;
-uniform vec4 uDynLightPosR[4];
-uniform vec4 uDynLightCol[4];
-)GLSL";
-    }
-    s += R"GLSL(
-layout(location = 0) out vec3 vUVLayer;
-layout(location = 1) out vec3 vTotalLight;
-layout(location = 2) out vec4 vFogRGBA;
-layout(location = 3) flat out vec3 vTintLin;
-layout(location = 4) flat out uint vFlags;
-)GLSL";
-    if (with_dyn) {
-        s += "layout(location = 5) out vec3 vPos;\n";
-    }
-    s += R"GLSL(
-const float kD = 0.70710678;
-const vec3 kDirN[10] = vec3[10](
-    vec3( 1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0),
-    vec3( 0.0, 1.0, 0.0), vec3( 0.0,-1.0, 0.0),
-    vec3( 0.0, 0.0, 1.0), vec3( 0.0, 0.0,-1.0),
-    vec3( kD, 0.0, kD),   vec3(-kD, 0.0, kD),
-    vec3(-kD, 0.0,-kD),   vec3( kD, 0.0,-kD));
-const vec2 kCorner[8] = vec2[8](
-    vec2(0.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0),
-    vec2(1.0, 0.0), vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0));
-const int kCIdx[8] = int[8](0, 1, 2, 3, 2, 0, 3, 1);
-
-void main() {
-    uint aoFlip = (aLayerFlags >> 27u) & 1u;
-    uint isBevel = (aLayerFlags >> 30u) & 1u;
-    uint dirIdx = (isBevel != 0u) ? (6u + ((aLayerFlags >> 24u) & 3u))
-                                  : min((aLayerFlags >> 24u) & 7u, 5u);
-    uint ci = (aoFlip << 2u) | uint(gl_VertexID);
-    vec2 c = kCorner[ci];
-    int cornerIdx = kCIdx[ci];
-
-    vec3 pos = aP0 + aDU * c.x + aDV * c.y;
-    // Neighboring quads of different sizes share edges but not corners. Growing each quad by a hair hides the gaps.
-    pos += (aDU * (inversesqrt(dot(aDU, aDU)) * (c.x * 2.0 - 1.0)) + aDV * (inversesqrt(dot(aDV, aDV)) * (c.y * 2.0 - 1.0)))
-         * (0.0004 + 0.00005 * abs((uViewProj * vec4(pos, 1.0)).w));
-    pos.y -= (1.0 - uChunkFade) * 0.55;
-
-    uint shift = uint(cornerIdx) * 4u;
-    float sky = float((aSkyBlk >> shift) & 0xFu);
-    float blk = float((aSkyBlk >> (16u + shift)) & 0xFu);
-    float ao = mix(0.48, 1.0, float((aAoTint >> (uint(cornerIdx) * 2u)) & 0x3u) / 3.0);
-    float skyN = clamp(sky / 15.0, 0.0, 1.0);
-    float blkN = clamp(blk / 15.0, 0.0, 1.0);
-    float skyLin = skyN * (0.45 + 0.55 * skyN);
-    float blkLin = blkN * blkN;
-
-    vec3 geomN = kDirN[dirIdx];
-    float hemi = geomN.y * 0.5 + 0.5;
-    vec3 coolTint = mix(vec3(1.0), vec3(0.92, 0.96, 1.08), uDayFactor * 0.55);
-    vec3 skyAmb = mix(uGroundBounce * 1.05, (uSkyZenith * 0.46 + uSkyHorizon * 0.48) * coolTint, 0.25 + 0.75 * hemi);
-
-    uint baseLayer = aLayerFlags & 0xFFFFu;
-    if ((aLayerFlags & 0x80000000u) != 0u) {
-        for (int i = 0; i < uAnimCount; ++i) {
-            if (int(baseLayer) == uAnimRemap[i].x) {
-                baseLayer = uint(uAnimRemap[i].y);
-                break;
-            }
-        }
-    }
-    uint texFlags = (aLayerFlags >> 16u) & 0xFFu;
-    float ambFloor = (uMoodId == 4) ? 0.035 : 0.09;
-    float skySun = clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0);
-    float ndl = max(dot(geomN, uSunDir), 0.0);
-    vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * uTorchFlicker * 3.1);
-    vec3 totalLight = (skyAmb * (ambFloor + (1.0 - ambFloor) * skyLin) + vec3(0.014, 0.018, 0.028)) * ao
-                    + blockCol + uSunColor * (skySun * ndl * 1.28);
-    if ((texFlags & 4u) != 0u) totalLight += vec3(uTorchFlicker * 2.09);
-)GLSL";
-    if (with_dyn) {
-        s += R"GLSL(
-    if (uDynLightCount > uDynVtxStart) {
-        for (int i = 0; i < 4; ++i) {
-            if (i >= uDynVtxStart && i < uDynLightCount) {
-                vec3 ld = uDynLightPosR[i].xyz - pos;
-                float att = max(0.0, 1.0 - dot(ld, ld) * uDynLightPosR[i].w);
-                totalLight += uDynLightCol[i].rgb * (att * att * 0.85);
-            }
-        }
-    }
-)GLSL";
-    }
-    s += R"GLSL(
-    vec3 toEye = uEyePos - pos;
-    float dist2 = dot(toEye, toEye);
-    float invDist = inversesqrt(max(dist2, 1e-6));
-    float dist = dist2 * invDist;
-    float ff = 0.0;
-    vec3 fogCol = uSkyHorizon;
-    if (uFogParams.x > 0.0) {
-        ff = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
-        ff = ff * ff * (3.0 - 2.0 * ff);
-        float m1 = max(dot(-(toEye * invDist), uSunDir), 0.0);
-        float m2 = m1 * m1;
-        fogCol = mix(uSkyHorizon, uSunColor * 0.95, m2 * m2 * m2 * 0.28);
-    }
-
-#ifdef DIRECT_TONEMAP
-    totalLight *= uDirectExp;
-    fogCol *= uDirectExp;
-#endif
-)GLSL";
-    if (with_dyn) {
-        s += "    vPos = pos;\n";
-    }
-    s += R"GLSL(
-    vUVLayer = vec3(aUV0 + aUVSize * c, float(baseLayer));
-    vTotalLight = totalLight;
-    vFogRGBA = vec4(fogCol, ff);
-    vFlags = texFlags;
-    vec3 tint = vec3(
-        float((aAoTint >> 8u) & 0xFFu),
-        float((aAoTint >> 16u) & 0xFFu),
-        float((aAoTint >> 24u) & 0xFFu)) / 255.0;
-    vec3 tlin = tint * tint;
-    if ((texFlags & 2u) != 0u)      vTintLin = tlin * uSeasonTint * 1.95;
-    else if ((texFlags & 1u) != 0u) vTintLin = tlin * uSeasonTint * 1.35;
-    else                            vTintLin = vec3(1.0);
-    gl_Position = uViewProj * vec4(pos, 1.0);
-}
-)GLSL";
-    return s;
-}
-
-std::string build_world_opaque_lean_vs(bool direct_tonemap) {
-    std::string s = "#version 460 core\n";
-    if (direct_tonemap) s += "#define DIRECT_TONEMAP 1\n";
-    s += R"GLSL(
-layout(location = 0) in vec3 aP0;
-layout(location = 1) in uint aLayerFlags;
-layout(location = 2) in vec3 aDU;
-layout(location = 3) in uint aSkyBlk;
-layout(location = 4) in vec3 aDV;
-layout(location = 5) in uint aAoTint;
-layout(location = 6) in vec2 aUV0;
-layout(location = 7) in vec2 aUVSize;
-
-uniform mat4 uViewProj;
-uniform mat4 uLightVP;
-uniform vec3 uEyePos;
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform vec3 uSkyZenith;
-uniform vec3 uSkyHorizon;
-uniform vec3 uGroundBounce;
-uniform vec2 uFogParams;
-uniform float uTorchFlicker;
-uniform float uChunkFade;
+uniform vec3 uAmbDown;    // sky and bounce light on a face looking down
+uniform vec3 uAmbRise;    // what it gains when it looks up instead
+uniform vec4 uAmbBase;    // rgb: constant part, a: share left without any sky light
+uniform vec3 uBlockLight;
+uniform float uGlow;
+uniform vec3 uSunLight;
+uniform vec3 uFogColor;
+uniform vec3 uFogSun;
+#ifdef WITH_SHADOWS
+uniform mat4 uShadowMat;
 uniform float uTime;
-uniform float uCloudsEnabled;
-uniform float uDayFactor;
-uniform float uWetness;
-uniform int uAnimCount;
-uniform ivec2 uAnimRemap[16];
-uniform vec3 uSeasonTint;
-uniform int uMoodId;
-uniform int uDynLightCount;
-uniform int uDynVtxStart;
+uniform float uCloudAmt;
+#endif
+#ifdef WITH_DYN
 uniform vec4 uDynLightPosR[4];
 uniform vec4 uDynLightCol[4];
-#ifdef DIRECT_TONEMAP
-uniform float uDirectExp;
+uniform float uDynExp;
 #endif
 
+#ifdef WITH_SHADOWS
 layout(location = 0) out vec3 vPos;
 layout(location = 1) out vec3 vUVLayer;
 layout(location = 2) out vec3 vShadowLight;
@@ -707,127 +568,112 @@ layout(location = 5) out vec3 vLightDelta;
 layout(location = 6) out vec4 vFogRGBA;
 layout(location = 7) out float vShFade;
 layout(location = 8) out vec3 vShadowPos;
-
-const float kD = 0.70710678;
-const vec3 kDirN[10] = vec3[10](
-    vec3( 1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0),
-    vec3( 0.0, 1.0, 0.0), vec3( 0.0,-1.0, 0.0),
-    vec3( 0.0, 0.0, 1.0), vec3( 0.0, 0.0,-1.0),
-    vec3( kD, 0.0, kD),   vec3(-kD, 0.0, kD),
-    vec3(-kD, 0.0,-kD),   vec3( kD, 0.0,-kD));
-const vec2 kCorner[8] = vec2[8](
-    vec2(0.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0),
-    vec2(1.0, 0.0), vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0));
-const int kCIdx[8] = int[8](0, 1, 2, 3, 2, 0, 3, 1);
+#else
+layout(location = 0) out vec3 vUVLayer;
+layout(location = 1) out vec3 vTotalLight;
+layout(location = 2) out vec4 vFogRGBA;
+layout(location = 3) flat out vec3 vTintLin;
+layout(location = 4) flat out uint vFlags;
+#ifdef WITH_DYN
+layout(location = 5) out vec3 vPos;
+#endif
+#endif
 
 void main() {
-    uint aoFlip = (aLayerFlags >> 27u) & 1u;
-    uint isBevel = (aLayerFlags >> 30u) & 1u;
-    uint dirIdx = (isBevel != 0u) ? (6u + ((aLayerFlags >> 24u) & 3u))
-                                  : min((aLayerFlags >> 24u) & 7u, 5u);
-    uint ci = (aoFlip << 2u) | uint(gl_VertexID);
-    vec2 c = kCorner[ci];
-    int cornerIdx = kCIdx[ci];
+    uint lf = aLayerFlags;
+    // Corner of the strip; the flipped order turns the diagonal so that ambient occlusion interpolates evenly
+    uint hi = uint(gl_VertexID) >> 1u, lo = uint(gl_VertexID) & 1u;
+    bool flip_ao = (lf & 0x08000000u) != 0u;
+    uint cu = flip_ao ? 1u - lo : hi;
+    uint cv = flip_ao ? hi : lo;
+    vec2 c = vec2(float(cu), float(cv));
+    uint corner = cu * 2u + cv;
 
     vec3 pos = aP0 + aDU * c.x + aDV * c.y;
-    // Neighboring quads of different sizes share edges but not corners. Growing each quad by a hair hides the gaps.
-    pos += (aDU * (inversesqrt(dot(aDU, aDU)) * (c.x * 2.0 - 1.0)) + aDV * (inversesqrt(dot(aDV, aDV)) * (c.y * 2.0 - 1.0)))
-         * (0.0004 + 0.00005 * abs((uViewProj * vec4(pos, 1.0)).w));
     pos.y -= (1.0 - uChunkFade) * 0.55;
 
-    uint shift = uint(cornerIdx) * 4u;
-    float sky = float((aSkyBlk >> shift) & 0xFu);
-    float blk = float((aSkyBlk >> (16u + shift)) & 0xFu);
-    float ao = mix(0.48, 1.0, float((aAoTint >> (uint(cornerIdx) * 2u)) & 0x3u) / 3.0);
-    float skyN = clamp(sky / 15.0, 0.0, 1.0);
-    float blkN = clamp(blk / 15.0, 0.0, 1.0);
-    float skyLin = skyN * (0.45 + 0.55 * skyN);
-    float blkLin = blkN * blkN;
-
-    vec3 geomN = kDirN[dirIdx];
-    float hemi = geomN.y * 0.5 + 0.5;
-    vec3 coolTint = mix(vec3(1.0), vec3(0.92, 0.96, 1.08), uDayFactor * 0.55);
-    vec3 skyAmb = mix(uGroundBounce * 1.05, (uSkyZenith * 0.46 + uSkyHorizon * 0.48) * coolTint, 0.25 + 0.75 * hemi);
-
-    uint baseLayer = aLayerFlags & 0xFFFFu;
-    if ((aLayerFlags & 0x80000000u) != 0u) {
-        for (int i = 0; i < uAnimCount; ++i) {
-            if (int(baseLayer) == uAnimRemap[i].x) {
-                baseLayer = uint(uAnimRemap[i].y);
-                break;
-            }
-        }
+    // Faces 0..5 are +X -X +Y -Y +Z -Z; log bevels use four diagonals
+    uint d = (lf >> 24u) & 7u;
+    vec3 n;
+    if ((lf & 0x40000000u) != 0u) {
+        uint q = d & 3u;
+        n = vec3((q == 0u || q == 3u) ? 0.70710678 : -0.70710678, 0.0, q < 2u ? 0.70710678 : -0.70710678);
+    } else {
+        float side = 1.0 - 2.0 * float(d & 1u);
+        uint axis = d >> 1u;
+        n = vec3(axis == 0u ? side : 0.0, axis == 1u ? side : 0.0, axis >= 2u ? side : 0.0);
     }
-    uint texFlags = (aLayerFlags >> 16u) & 0xFFu;
-    float ambFloor = (uMoodId == 4) ? 0.035 : 0.09;
 
-    vec3 vtxDyn = vec3(0.0);
-    if (uDynLightCount > uDynVtxStart) {
-        for (int i = 0; i < 4; ++i) {
-            if (i >= uDynVtxStart && i < uDynLightCount) {
-                vec3 ld = uDynLightPosR[i].xyz - pos;
-                float att = max(0.0, 1.0 - dot(ld, ld) * uDynLightPosR[i].w);
-                vtxDyn += uDynLightCol[i].rgb * (att * att * 0.85);
-            }
-        }
+    uint shift = corner * 4u;
+    float sky = float((aSkyBlk >> shift) & 15u) * (1.0 / 15.0);
+    float blk = float((aSkyBlk >> (16u + shift)) & 15u) * (1.0 / 15.0);
+    float ao = 0.48 + float((aAoTint >> (corner * 2u)) & 3u) * (0.52 / 3.0);
+    float skyLin = sky * (0.45 + 0.55 * sky);
+    float skySun = clamp(skyLin * 1.428571 - 0.25714278, 0.0, 1.0);
+
+    vec3 light = ((uAmbDown + uAmbRise * (n.y * 0.5 + 0.5)) * (uAmbBase.a + (1.0 - uAmbBase.a) * skyLin) + uAmbBase.rgb) * ao
+               + uBlockLight * (blk * blk);
+    uint texFlags = (lf >> 16u) & 0xFFu;
+    if ((texFlags & 4u) != 0u) light += vec3(uGlow);
+    float sun = skySun * max(dot(n, uSunDir), 0.0);
+
+#ifdef WITH_DYN
+    for (int i = 1; i < 4; ++i) {
+        vec3 ld = uDynLightPosR[i].xyz - pos;
+        float att = max(0.0, 1.0 - dot(ld, ld) * uDynLightPosR[i].w);
+        light += uDynLightCol[i].rgb * (att * att * 0.85 * uDynExp);
     }
-    vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * uTorchFlicker * 3.1);
-    float skySun = clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0);
-    float ndl = max(dot(geomN, uSunDir), 0.0);
-    float cloudVis = 1.0;
-    if (uCloudsEnabled > 0.5 && uDayFactor > 0.1 && skySun > 0.01 && ndl > 0.01) {
-        float tx = pos.x * 0.031 + uTime * 0.14;
-        float tz = pos.z * 0.027 + uTime * 0.06;
-        float cw = sin(tx) * cos(tz) + 0.45 * sin((pos.x + pos.z) * 0.018 - uTime * 0.09);
-        cloudVis = mix(1.0, 0.68, smoothstep(0.15, 0.95, cw) * (1.0 - uWetness * 0.8));
-    }
+#endif
 
     vec3 toEye = uEyePos - pos;
     float dist2 = dot(toEye, toEye);
     float invDist = inversesqrt(max(dist2, 1e-6));
     float dist = dist2 * invDist;
-    float ff = 0.0;
-    vec3 fogCol = uSkyHorizon;
-    if (uFogParams.x > 0.0) {
-        ff = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
-        ff = ff * ff * (3.0 - 2.0 * ff);
-        float m1 = max(dot(-(toEye * invDist), uSunDir), 0.0);
-        float m2 = m1 * m1;
-        fogCol = mix(uSkyHorizon, uSunColor * 0.95, m2 * m2 * m2 * 0.28);
+    float ff = clamp(dist * uFogParams.x + uFogParams.y, 0.0, 1.0);
+    ff = ff * ff * (3.0 - 2.0 * ff);
+    float m = max(-dot(toEye, uSunDir) * invDist, 0.0);
+    m *= m;
+    vFogRGBA = vec4(uFogColor + uFogSun * (m * m * m), ff);
+
+    uint layer = lf & 0xFFFFu;
+    if ((lf & 0x80000000u) != 0u) {
+        for (int i = 0; i < uAnimCount; ++i) {
+            if (int(layer) == uAnimRemap[i].x) {
+                layer = uint(uAnimRemap[i].y);
+                break;
+            }
+        }
     }
-
-    vec3 shLight = (skyAmb * (ambFloor + (1.0 - ambFloor) * skyLin) + vec3(0.014, 0.018, 0.028)) * ao + blockCol + vtxDyn;
-    if ((texFlags & 4u) != 0u) shLight += vec3(uTorchFlicker * 2.09);
-    vec3 lDelta = uSunColor * (skySun * ndl * 1.28 * cloudVis);
-#ifdef DIRECT_TONEMAP
-    shLight *= uDirectExp;
-    lDelta *= uDirectExp;
-    fogCol *= uDirectExp;
-#endif
-
-    vPos = pos;
-    vUVLayer = vec3(aUV0 + aUVSize * c, float(baseLayer));
-    vShadowLight = shLight;
-    vLightDelta = lDelta;
-    vFogRGBA = vec4(fogCol, ff);
-    float shFade = (skySun * ndl > 0.001) ? clamp((dist - 17.0) * 0.166667, 0.0, 1.0) : 1.0;
-    vShFade = shFade;
+    vUVLayer = vec3(aUV0 + aUVSize * c, float(layer));
     vFlags = texFlags;
-    vec3 tint = vec3(
-        float((aAoTint >> 8u) & 0xFFu),
-        float((aAoTint >> 16u) & 0xFFu),
-        float((aAoTint >> 24u) & 0xFFu)) / 255.0;
-    vec3 tlin = tint * tint;
-    if ((texFlags & 2u) != 0u)      vTintLin = tlin * uSeasonTint * 1.95;
-    else if ((texFlags & 1u) != 0u) vTintLin = tlin * uSeasonTint * 1.35;
-    else                            vTintLin = vec3(1.0);
-
-    if (shFade < 0.999) {
-        vec4 sc = uLightVP * vec4(pos + geomN * 0.115, 1.0);
-        vShadowPos = vec3(sc.xy * 0.5 + 0.5, sc.z);
-    } else {
-        vShadowPos = vec3(0.0);
+    vTintLin = vec3(1.0);
+    if ((texFlags & 3u) != 0u) {
+        vec3 tint = unpackUnorm4x8(aAoTint).yzw;
+        vTintLin = tint * tint * uSeasonTint * ((texFlags & 2u) != 0u ? 1.95 : 1.12);
     }
+
+#ifdef WITH_SHADOWS
+    vPos = pos;
+    vShadowLight = light;
+    float fade = 1.0;
+    vShadowPos = vec3(0.0);
+    if (sun > 0.001) {
+        if (uCloudAmt > 0.0) {
+            float cw = sin(pos.x * 0.031 + uTime * 0.14) * cos(pos.z * 0.027 + uTime * 0.06)
+                     + 0.45 * sin((pos.x + pos.z) * 0.018 - uTime * 0.09);
+            sun *= 1.0 - 0.32 * smoothstep(0.15, 0.95, cw) * uCloudAmt;
+        }
+        fade = clamp((dist - 17.0) * 0.166667, 0.0, 1.0);
+        if (fade < 0.999) vShadowPos = (uShadowMat * vec4(pos + n * 0.115, 1.0)).xyz;
+    }
+    vShFade = fade;
+    vLightDelta = uSunLight * sun;
+#else
+    vTotalLight = light + uSunLight * sun;
+#ifdef WITH_DYN
+    vPos = pos;
+#endif
+#endif
     gl_Position = uViewProj * vec4(pos, 1.0);
 }
 )GLSL";
@@ -996,14 +842,18 @@ std::string build_world_cutout_vs(bool direct_tonemap, bool with_shadows = true)
     if (direct_tonemap) s += "#define DIRECT_TONEMAP 1\n";
     if (with_shadows) s += "#define WITH_SHADOWS 1\n";
     s += R"GLSL(
-layout(location = 0) in vec3 aP0;
-layout(location = 1) in uint aLayerFlags;
-layout(location = 2) in vec3 aDU;
-layout(location = 3) in uint aSkyBlk;
-layout(location = 4) in vec3 aDV;
-layout(location = 5) in uint aAoTint;
-layout(location = 6) in vec2 aUV0;
-layout(location = 7) in vec2 aUVSize;
+layout(location = 0) in uvec4 aQ0;
+layout(location = 1) in uvec4 aQ1;
+layout(location = 2) in uvec4 aQ2;
+layout(location = 3) in uvec4 aQ3;
+#define aP0 uintBitsToFloat(aQ0.xyz)
+#define aLayerFlags aQ0.w
+#define aDU uintBitsToFloat(aQ1.xyz)
+#define aSkyBlk aQ1.w
+#define aDV uintBitsToFloat(aQ2.xyz)
+#define aAoTint aQ2.w
+#define aUV0 uintBitsToFloat(aQ3.xy)
+#define aUVSize uintBitsToFloat(aQ3.zw)
 
 uniform mat4 uViewProj;
 #ifdef WITH_SHADOWS
@@ -1194,7 +1044,7 @@ void main() {
         float((aAoTint >> 24u) & 0xFFu)) / 255.0;
     vec3 tlin = tint * tint;
     if ((texFlags & 1u) != 0u) {
-        float bmul = (isCross != 0u) ? 1.22 : 1.35;
+        float bmul = (isCross != 0u) ? 1.0 : 1.12;
         vTintLin = tlin * uSeasonTint * bmul;
     } else {
         vTintLin = vec3(1.0);
@@ -1296,14 +1146,18 @@ void main() {
 
 // ---- Translucent Water (Beer-Lambert depth + shoreline foam + rushing waterfall) & Connected Glass ----
 const char* kWorldTranslucentVS = R"GLSL(#version 460 core
-layout(location = 0) in vec3 aP0;
-layout(location = 1) in uint aLayerFlags;
-layout(location = 2) in vec3 aDU;
-layout(location = 3) in uint aSkyBlk;
-layout(location = 4) in vec3 aDV;
-layout(location = 5) in uint aAoTint;
-layout(location = 6) in vec2 aUV0;
-layout(location = 7) in vec2 aUVSize;
+layout(location = 0) in uvec4 aQ0;
+layout(location = 1) in uvec4 aQ1;
+layout(location = 2) in uvec4 aQ2;
+layout(location = 3) in uvec4 aQ3;
+#define aP0 uintBitsToFloat(aQ0.xyz)
+#define aLayerFlags aQ0.w
+#define aDU uintBitsToFloat(aQ1.xyz)
+#define aSkyBlk aQ1.w
+#define aDV uintBitsToFloat(aQ2.xyz)
+#define aAoTint aQ2.w
+#define aUV0 uintBitsToFloat(aQ3.xy)
+#define aUVSize uintBitsToFloat(aQ3.zw)
 
 uniform mat4 uViewProj;
 uniform vec3 uEyePos;
@@ -2958,8 +2812,9 @@ void compute_sun_and_sky(float time_ticks, int dim, float wetness, float snow_am
                  day_hor.z * (1 - sunset) + gold_hor.z * sunset};
         sky_zen = night_zen * (1 - day_factor) + zen * day_factor;
         sky_hor = night_hor * (1 - day_factor) + hor * day_factor;
-        const Vec3 day_sun{2.35f, 2.20f, 1.95f};
-        const Vec3 gold_sun{2.60f, 1.15f, 0.45f};
+        // Strong enough that a sunlit face shows about the pack's own color, not a washed-out one
+        const Vec3 day_sun{1.66f, 1.56f, 1.40f};
+        const Vec3 gold_sun{2.10f, 0.95f, 0.38f};
         sun_col = (day_sun * (1 - sunset) + gold_sun * sunset) * day_factor;
         ground_col = Vec3{0.14f, 0.13f, 0.10f} * day_factor + Vec3{0.01f, 0.012f, 0.02f};
     } else {
@@ -3259,14 +3114,9 @@ void build_textured_section_mesh_padded(
                     if ((fl & (TEX_FLAG_BIOME_TINT | TEX_FLAG_GRASS_SIDE_OVERLAY)) != 0u) {
                         tint = sample_biome_tint(world, wx, wz, (fl & TEX_FLAG_WATER) != 0u, bio_rad);
                     }
-                    // PBR-07 / IMM-10: coarse 4x2x4 weathering keeps greedy spans intact with 0 GPU cost (skipped in low/pvp for max greedy merging!)
-                    if (!opts.simple_block_entities && (bid == 4 || bid == 48 || bid == 98 || bid == 24)) {
-                        const uint32_t wh = hash_block(wx >> 2, wy >> 1, wz >> 2);
-                        const float v = 1.0f + (static_cast<float>(wh & 0xFFu) / 255.0f - 0.5f) * 0.07f;
-                        const bool mossy = ((wh >> 8u) & 3u) == 0u;
-                        tint = mul_rgb_packed(tint, mossy ? v * 0.96f : v, mossy ? v * 1.03f : v, mossy ? v * 0.94f : v);
-                    }
-                    apply_colored_block_light_tint(world, wx, wy, wz, tint);
+                    // The shader only reads the tint of tinted faces. Any other color here would just stop quads from merging.
+                    if ((fl & (TEX_FLAG_BIOME_TINT | TEX_FLAG_GRASS_SIDE_OVERLAY)) != 0u) apply_colored_block_light_tint(world, wx, wy, wz, tint);
+                    else tint = 0xFFFFFFu;
                     MaskKey mk{};
                     mk.layer = layer;
                     mk.flags = fl;
@@ -3279,6 +3129,25 @@ void build_textured_section_mesh_padded(
                 }
             }
             if (!any) continue;
+            // A cell whose plane is hidden behind a solid cube may lie under any quad without being seen, so quads can run
+            // across such cells to reach the next visible one. Looked up only when a quad gets there.
+            uint8_t hidden[256]{};  // 0 = not looked up, 1 = no, 2 = yes
+            auto is_hidden = [&](int i) {
+                if (hidden[i] == 0u) {
+                    const int cu = i & 15, cv = i >> 4;
+                    int x = cu, y = cv, z = s;
+                    if (face == FACE_POS_X || face == FACE_NEG_X) { x = s; z = cu; }
+                    else if (face == FACE_POS_Y || face == FACE_NEG_Y) { y = s; z = cv; }
+                    x += base_x + nx;
+                    y += base_y + ny;
+                    z += base_z + nz;
+                    const uint16_t f = world.get_block_state(x, y, z);
+                    const bool solid = f != 0u && pal.shape_for_state(f) == SHAPE_CUBE && pal.kind_for_state(f) == BLK_KIND_OPAQUE &&
+                                       !is_rounded_log_at(world, pal, f, x, y, z, opts.simple_block_entities);
+                    hidden[i] = solid ? 2u : 1u;
+                }
+                return hidden[i] == 2u;
+            };
             for (int v = 0; v < 16; ++v) {
                 for (int u = 0; u < 16; ) {
                     const int i0 = v * 16 + u;
@@ -3292,20 +3161,28 @@ void build_textured_section_mesh_padded(
                     const bool v_const = ((key.sky_blk & 0x0F0F0F0Fu) == ((key.sky_blk >> 4u) & 0x0F0F0F0Fu)) &&
                                          ((key.ao_tint & 0x33u) == ((key.ao_tint >> 2u) & 0x33u));
                     int w = 1, h = 1;
-                    if (u_const && v_const) {
-                        while (u + w < 16 && kinds[i0 + w] == kind && mask[i0 + w] == key) ++w;
-                        bool grow = true;
-                        while (v + h < 16 && grow) {
-                            for (int k = 0; k < w; ++k) {
-                                const int ik = (v + h) * 16 + u + k;
-                                if (kinds[ik] != kind || !(mask[ik] == key)) { grow = false; break; }
-                            }
-                            if (grow) ++h;
+                    // 0 = stop, 1 = hidden, 2 = the same face again
+                    auto fits = [&](int i) {
+                        if (kinds[i] == kind && mask[i] == key) return 2;
+                        return (kind == BLK_KIND_OPAQUE && kinds[i] == BLK_KIND_AIR && is_hidden(i)) ? 1 : 0;
+                    };
+                    if (u_const) {
+                        for (int k = 1; u + k < 16; ++k) {
+                            const int f = fits(i0 + k);
+                            if (f == 0) break;
+                            if (f == 2) w = k + 1;
                         }
-                    } else if (u_const) {
-                        while (u + w < 16 && kinds[i0 + w] == kind && mask[i0 + w] == key) ++w;
-                    } else if (v_const) {
-                        while (v + h < 16 && kinds[(v + h) * 16 + u] == kind && mask[(v + h) * 16 + u] == key) ++h;
+                    }
+                    if (v_const) {
+                        for (int k = 1; v + k < 16; ++k) {
+                            int row = 1;
+                            for (int j = 0; j < w && row != 0; ++j) {
+                                const int f = fits(i0 + k * 16 + j);
+                                row = (f == 0) ? 0 : std::max(row, f);
+                            }
+                            if (row == 0) break;
+                            if (row == 2) h = k + 1;
+                        }
                     }
                     int lx0 = 0, ly0 = 0, lz0 = 0, lx1 = 0, ly1 = 0, lz1 = 0;
                     if (face == FACE_POS_X || face == FACE_NEG_X) {
@@ -3315,8 +3192,6 @@ void build_textured_section_mesh_padded(
                     } else {
                         lx0 = u; lx1 = u + w; ly0 = v; ly1 = v + h; lz0 = s; lz1 = s + 1;
                     }
-                    // Model Gap Fix (MOD-03): tiny edge epsilon prevents sub-pixel hairline cracks on opaque geometry
-                    const float eps = (kind == BLK_KIND_OPAQUE) ? 0.00035f : 0.0f;
                     // Borderless connected glass (Continuity): trim frame borders on adjacent glass spans
                     float u0 = 0.0f, v0 = 0.0f, du = static_cast<float>(w), dv = static_cast<float>(h);
                     if (opts.ctm && kind == BLK_KIND_TRANSLUCENT && (key.flags & TEX_FLAG_WATER) == 0u) {
@@ -3324,8 +3199,8 @@ void build_textured_section_mesh_padded(
                     }
                     emit_box_face(
                         pick_face_dst(kind, face, static_cast<uint16_t>(key.bid << 4)),
-                        static_cast<float>(base_x + lx0) - eps, static_cast<float>(base_y + ly0) - eps, static_cast<float>(base_z + lz0) - eps,
-                        static_cast<float>(base_x + lx1) + eps, static_cast<float>(base_y + ly1) + eps, static_cast<float>(base_z + lz1) + eps,
+                        static_cast<float>(base_x + lx0), static_cast<float>(base_y + ly0), static_cast<float>(base_z + lz0),
+                        static_cast<float>(base_x + lx1), static_cast<float>(base_y + ly1), static_cast<float>(base_z + lz1),
                         face, key.layer, key.flags, key.sky_blk, key.ao_tint,
                         u0, v0, du, dv, key.ao_flip, false);
                     for (int dy = 0; dy < h; ++dy)
@@ -4239,6 +4114,22 @@ void build_textured_section_mesh_padded(
         }
     }
     out.vis_mask = compute_section_visibility_padded(sec.blocks, pal);
+
+    // Neighboring quads of different sizes share edges but not corners, which leaves hairline gaps. Growing every opaque
+    // quad by 0.7 mm closes them without any work in the shaders.
+    for (auto& faces : out.op_face) {
+        for (TexturedQuad& q : faces) {
+            for (float* e : {q.du, q.dv}) {
+                const float len = std::sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
+                if (len < 1e-4f) continue;
+                const float k = 0.0007f / len;
+                for (int i = 0; i < 3; ++i) {
+                    q.p0[i] -= e[i] * k;
+                    e[i] += e[i] * 2.0f * k;
+                }
+            }
+        }
+    }
 }
 
 void build_textured_section_mesh(
@@ -4385,6 +4276,17 @@ bool TexturedWorldRenderer::create_shaders() {
         u.direct_exp = gl::glGetUniformLocation(prog, "uDirectExp");
         u.clouds_en = gl::glGetUniformLocation(prog, "uCloudsEnabled");
         u.day_factor = gl::glGetUniformLocation(prog, "uDayFactor");
+        u.amb_down = gl::glGetUniformLocation(prog, "uAmbDown");
+        u.amb_rise = gl::glGetUniformLocation(prog, "uAmbRise");
+        u.amb_base = gl::glGetUniformLocation(prog, "uAmbBase");
+        u.block_light = gl::glGetUniformLocation(prog, "uBlockLight");
+        u.glow = gl::glGetUniformLocation(prog, "uGlow");
+        u.sun_light = gl::glGetUniformLocation(prog, "uSunLight");
+        u.fog_color = gl::glGetUniformLocation(prog, "uFogColor");
+        u.fog_sun = gl::glGetUniformLocation(prog, "uFogSun");
+        u.shadow_mat = gl::glGetUniformLocation(prog, "uShadowMat");
+        u.cloud_amt = gl::glGetUniformLocation(prog, "uCloudAmt");
+        u.dyn_exp = gl::glGetUniformLocation(prog, "uDynExp");
     };
 
     const std::string op_lean = build_world_opaque_fs(false);
@@ -4397,10 +4299,11 @@ bool TexturedWorldRenderer::create_shaders() {
     if (!op_fx_prog_) return false;
     load_wu(op_fx_prog_, op_fx_u_);
 
-    const std::string op_lean_vs_hdr = build_world_opaque_lean_vs(false);
-    const std::string op_lean_vs_dir = build_world_opaque_lean_vs(true);
-    const std::string op_pvp_vs_hdr = build_world_opaque_pvp_vs(false);
-    const std::string op_pvp_vs_dir = build_world_opaque_pvp_vs(true);
+    const std::string op_lean_vs_hdr = build_world_opaque_lean_vs(true, false);
+    const std::string op_lean_vs_dir = build_world_opaque_lean_vs(true, false);
+    const std::string op_bal_dyn_vs = build_world_opaque_lean_vs(true, true);
+    const std::string op_pvp_vs_hdr = build_world_opaque_lean_vs(false, false);
+    const std::string op_pvp_vs_dir = build_world_opaque_lean_vs(false, false);
 
     const std::string op_bal = build_world_opaque_bal_fs(false, false);
     op_bal_prog_ = gl::build_or_load_cached_program("tworld_op_bal_v6", op_lean_vs_hdr.c_str(), op_bal.c_str());
@@ -4413,12 +4316,12 @@ bool TexturedWorldRenderer::create_shaders() {
     load_wu(op_bal_direct_prog_, op_bal_dir_u_);
 
     const std::string op_bal_dyn = build_world_opaque_bal_fs(true, false);
-    op_bal_dyn_prog_ = gl::build_or_load_cached_program("tworld_op_bal_dyn_v8", op_lean_vs_hdr.c_str(), op_bal_dyn.c_str());
+    op_bal_dyn_prog_ = gl::build_or_load_cached_program("tworld_op_bal_dyn_v9", op_bal_dyn_vs.c_str(), op_bal_dyn.c_str());
     if (!op_bal_dyn_prog_) return false;
     load_wu(op_bal_dyn_prog_, op_bal_dyn_u_);
 
     const std::string op_bal_dyn_dir = build_world_opaque_bal_fs(true, true);
-    op_bal_dyn_direct_prog_ = gl::build_or_load_cached_program("tworld_op_bal_dyn_dir_v2", op_lean_vs_dir.c_str(), op_bal_dyn_dir.c_str());
+    op_bal_dyn_direct_prog_ = gl::build_or_load_cached_program("tworld_op_bal_dyn_dir_v3", op_bal_dyn_vs.c_str(), op_bal_dyn_dir.c_str());
     if (!op_bal_dyn_direct_prog_) return false;
     load_wu(op_bal_dyn_direct_prog_, op_bal_dyn_dir_u_);
 
@@ -4432,8 +4335,8 @@ bool TexturedWorldRenderer::create_shaders() {
     if (!op_pvp_direct_prog_) return false;
     load_wu(op_pvp_direct_prog_, op_pvp_dir_u_);
 
-    const std::string op_pvp_dyn_vs_hdr = build_world_opaque_pvp_vs(false, true);
-    const std::string op_pvp_dyn_vs_dir = build_world_opaque_pvp_vs(true, true);
+    const std::string op_pvp_dyn_vs_hdr = build_world_opaque_lean_vs(false, true);
+    const std::string op_pvp_dyn_vs_dir = build_world_opaque_lean_vs(false, true);
     const std::string op_pvp_dyn = build_world_opaque_pvp_fs(false, true);
     op_pvp_dyn_prog_ = gl::build_or_load_cached_program("tworld_op_pvp_dyn_v2", op_pvp_dyn_vs_hdr.c_str(), op_pvp_dyn.c_str());
     if (!op_pvp_dyn_prog_) return false;
@@ -4984,30 +4887,12 @@ bool TexturedWorldRenderer::init_common(uint32_t win_w, uint32_t win_h, const st
 
     gl::glCreateVertexArrays(1, &dummy_vao_);
     gl::glCreateVertexArrays(1, &quad_vao_);
-    gl::glEnableVertexArrayAttrib(quad_vao_, 0);
-    gl::glVertexArrayAttribFormat(quad_vao_, 0, 3, GL_FLOAT, GL_FALSE, 0);
-    gl::glVertexArrayAttribBinding(quad_vao_, 0, 0);
-    gl::glEnableVertexArrayAttrib(quad_vao_, 1);
-    gl::glVertexArrayAttribIFormat(quad_vao_, 1, 1, GL_UNSIGNED_INT, 12);
-    gl::glVertexArrayAttribBinding(quad_vao_, 1, 0);
-    gl::glEnableVertexArrayAttrib(quad_vao_, 2);
-    gl::glVertexArrayAttribFormat(quad_vao_, 2, 3, GL_FLOAT, GL_FALSE, 16);
-    gl::glVertexArrayAttribBinding(quad_vao_, 2, 0);
-    gl::glEnableVertexArrayAttrib(quad_vao_, 3);
-    gl::glVertexArrayAttribIFormat(quad_vao_, 3, 1, GL_UNSIGNED_INT, 28);
-    gl::glVertexArrayAttribBinding(quad_vao_, 3, 0);
-    gl::glEnableVertexArrayAttrib(quad_vao_, 4);
-    gl::glVertexArrayAttribFormat(quad_vao_, 4, 3, GL_FLOAT, GL_FALSE, 32);
-    gl::glVertexArrayAttribBinding(quad_vao_, 4, 0);
-    gl::glEnableVertexArrayAttrib(quad_vao_, 5);
-    gl::glVertexArrayAttribIFormat(quad_vao_, 5, 1, GL_UNSIGNED_INT, 44);
-    gl::glVertexArrayAttribBinding(quad_vao_, 5, 0);
-    gl::glEnableVertexArrayAttrib(quad_vao_, 6);
-    gl::glVertexArrayAttribFormat(quad_vao_, 6, 2, GL_FLOAT, GL_FALSE, 48);
-    gl::glVertexArrayAttribBinding(quad_vao_, 6, 0);
-    gl::glEnableVertexArrayAttrib(quad_vao_, 7);
-    gl::glVertexArrayAttribFormat(quad_vao_, 7, 2, GL_FLOAT, GL_FALSE, 56);
-    gl::glVertexArrayAttribBinding(quad_vao_, 7, 0);
+    // The 64 byte quad arrives as four 16 byte attributes: vertex fetch cost grows with their number, not their size
+    for (GLuint i = 0; i < 4u; ++i) {
+        gl::glEnableVertexArrayAttrib(quad_vao_, i);
+        gl::glVertexArrayAttribIFormat(quad_vao_, i, 4, GL_UNSIGNED_INT, i * 16u);
+        gl::glVertexArrayAttribBinding(quad_vao_, i, 0);
+    }
     gl::glVertexArrayBindingDivisor(quad_vao_, 0, 1);
 
     if (streaming_) {
@@ -5789,7 +5674,39 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
     gl::glBindTextureUnit(3, cloud_tex_);
     if (active_shadow_tex_) gl::glBindTextureUnit(4, active_shadow_tex_);
 
+    // Per-frame lighting terms of the lean vertex shader, exposure included
+    const float lean_exp = direct_exp_u > 0.0f ? direct_exp_u : 1.0f;
+    const float cool = day_factor * 0.55f;
+    const Vec3 lean_ground = ground_col * 1.05f;
+    const Vec3 lean_sky{(sky_zen.x * 0.46f + sky_hor.x * 0.48f) * (1.0f - 0.08f * cool),
+                        (sky_zen.y * 0.46f + sky_hor.y * 0.48f) * (1.0f - 0.04f * cool),
+                        (sky_zen.z * 0.46f + sky_hor.z * 0.48f) * (1.0f + 0.08f * cool)};
+    const Vec3 lean_span = lean_sky + lean_ground * -1.0f;
+    const Vec3 amb_down = (lean_ground + lean_span * 0.25f) * lean_exp;
+    const Vec3 amb_rise = lean_span * (0.75f * lean_exp);
+    const Vec3 sun_light = sun_col * (1.28f * lean_exp);
+    const Vec3 fog_color = sky_hor * lean_exp;
+    const Vec3 fog_sun = (sun_col * 0.95f + sky_hor * -1.0f) * (0.28f * lean_exp);
+    Mat4 shadow_bias = mat4_translate(0.5f, 0.5f, 0.0f);
+    shadow_bias = mat4_mul(shadow_bias, mat4_scale(0.5f, 0.5f, 1.0f));
+    const Mat4 shadow_mat = mat4_mul(shadow_bias, light_vp_);
+    const float cloud_amt = (p.clouds_enabled && day_factor > 0.1f) ? 1.0f - p.wetness * 0.8f : 0.0f;
+
     auto bind_world_uniforms = [&](const WorldUniforms& u) {
+        if (u.amb_down >= 0) {
+            gl::glUniform3f(u.amb_down, amb_down.x, amb_down.y, amb_down.z);
+            gl::glUniform3f(u.amb_rise, amb_rise.x, amb_rise.y, amb_rise.z);
+            gl::glUniform4f(u.amb_base, 0.014f * lean_exp, 0.018f * lean_exp, 0.028f * lean_exp, p.mood_id == 4 ? 0.035f : 0.09f);
+            const float bl = torch_flicker * 3.1f * lean_exp;
+            gl::glUniform3f(u.block_light, bl, bl * 0.56f, bl * 0.22f);
+            gl::glUniform1f(u.glow, torch_flicker * 2.09f * lean_exp);
+            gl::glUniform3f(u.sun_light, sun_light.x, sun_light.y, sun_light.z);
+            gl::glUniform3f(u.fog_color, fog_color.x, fog_color.y, fog_color.z);
+            gl::glUniform3f(u.fog_sun, fog_sun.x, fog_sun.y, fog_sun.z);
+            if (u.shadow_mat >= 0) gl::glUniformMatrix4fv(u.shadow_mat, 1, GL_FALSE, shadow_mat.m);
+            if (u.cloud_amt >= 0) gl::glUniform1f(u.cloud_amt, cloud_amt);
+            if (u.dyn_exp >= 0) gl::glUniform1f(u.dyn_exp, lean_exp);
+        }
         gl::glUniformMatrix4fv(u.vp, 1, GL_FALSE, p.view_proj.m);
         if (u.light_vp >= 0) gl::glUniformMatrix4fv(u.light_vp, 1, GL_FALSE, light_vp_.m);
         gl::glUniform3f(u.eye, p.eye.x, p.eye.y, p.eye.z);

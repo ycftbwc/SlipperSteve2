@@ -911,7 +911,7 @@ class ClientSession:
                     hx = int(round((-7.0 + i * 2.0) * 32.0))
                     hz = int(round(-12.0 * 32.0))
                     # Armor stand (type=30) with index 10 byte bit 0x10 = marker flag
-                    meta = bytes([10, 0x10, 0x7F])
+                    meta = bytes([0, 0x20, 10, 0x10, 0x7F])  # invisible marker, like real hologram plugins
                     self.send_packet(0x0F, pack_varint(eid) + struct.pack(">Biiibbbhhh", 30, hx, int(66.5 * 32), hz, 0, 0, 0, 0, 0, 0) + meta)
             if self.pika_hub or self.big_map:
                 import math
@@ -939,7 +939,7 @@ class ClientSession:
                     hx = int(round((-10.0 + (i % 10) * 2.2) * 32.0))
                     hy = int(round((65.5 + (i // 10) * 0.45) * 32.0))
                     hz = int(round((-11.0 - (i // 10) * 1.5) * 32.0))
-                    meta = bytes([10, 0x10, 0x7F])
+                    meta = bytes([0, 0x20, 10, 0x10, 0x7F])  # invisible marker, like real hologram plugins
                     self.send_packet(0x0F, pack_varint(eid) + struct.pack(">Biiibbbhhh", 30, hx, hy, hz, 0, 0, 0, 0, 0, 0) + meta)
                 # 12 dropped ground items (S0E SpawnObject type=2 + S1C EntityMetadata idx=10 type=5 ItemStack!)
                 drop_items = [276, 264, 322, 2, 5, 368, 261, 46, 310, 266, 345, 50]

@@ -489,6 +489,8 @@ private:
         int32_t wind_vec = -1, player_pos = -1, season_tint = -1;
         int32_t pbr_strength = -1, mood_id = -1, direct_exp = -1;
         int32_t clouds_en = -1, day_factor = -1;
+        int32_t amb_down = -1, amb_rise = -1, amb_base = -1, block_light = -1, glow = -1, sun_light = -1;
+        int32_t fog_color = -1, fog_sun = -1, shadow_mat = -1, cloud_amt = -1, dyn_exp = -1;
     };
     WorldUniforms op_u_{}, op_fx_u_{}, op_bal_u_{}, op_bal_dir_u_{}, op_bal_dyn_u_{}, op_bal_dyn_dir_u_{};
     WorldUniforms op_pvp_u_{}, op_pvp_dir_u_{}, op_pvp_dyn_u_{}, op_pvp_dyn_dir_u_{};

@@ -821,7 +821,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         ss::Mat4 lvp{};
         if (draw_ents) {
             entity_renderer.prepare_entities(&tworld.last_frustum(), fp.eye, combat_em, 0.0, -1, 0,
-                                             nullptr, nullptr, false, 8, 0.0f, cfg.capes, cfg.bendy_limbs);
+                                             nullptr, &pal, false, 8, 0.0f, cfg.capes, cfg.bendy_limbs);
         }
         if (tworld.prepare_shadows(fp, draw_ents, lvp)) {
             entity_renderer.draw_shadow(lvp, 0);
@@ -1017,7 +1017,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         ss::Mat4 lvp{};
         if (draw_ents) {
             entity_renderer.prepare_entities(&tworld.last_frustum(), fp.eye, combat_em, 0.0, -1, slot % 3u,
-                                             nullptr, nullptr, false, 8, static_cast<float>(t_sec),
+                                             nullptr, &pal, false, 8, static_cast<float>(t_sec),
                                              cfg.capes, cfg.bendy_limbs);
         }
         if (tworld.prepare_shadows(fp, draw_ents, lvp)) {
