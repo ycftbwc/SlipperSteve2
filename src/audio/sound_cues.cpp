@@ -301,11 +301,6 @@ bool SoundCueEngine::init(bool enabled) {
 
     for (uint64_t& t : last_cue_ns_) t = 0u;
     underwater_.store(false, std::memory_order_release);
-    amb_rain_.store(0.0f, std::memory_order_release);
-    amb_wind_.store(0.0f, std::memory_order_release);
-    amb_water_.store(0.0f, std::memory_order_release);
-    amb_cave_.store(0.0f, std::memory_order_release);
-    amb_horror_.store(false, std::memory_order_release);
     stop_.store(false, std::memory_order_release);
     write_idx_.store(0, std::memory_order_release);
     read_idx_.store(0, std::memory_order_release);

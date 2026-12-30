@@ -85,7 +85,6 @@ namespace ss::gl {
     X(PFNGLCLEARDEPTHPROC, glClearDepth) \
     X(PFNGLCLEARPROC, glClear) \
     X(PFNGLCLEARBUFFERFVPROC, glClearBufferfv) \
-    X(PFNGLREADPIXELSPROC, glReadPixels) \
     X(PFNGLFLUSHPROC, glFlush) \
     X(PFNGLFINISHPROC, glFinish) \
     X(PFNGLENABLEPROC, glEnable) \

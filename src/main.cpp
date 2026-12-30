@@ -2117,11 +2117,12 @@ int main(int argc, char** argv) {
                     const bool edit_chg = (cur_ed != last_particle_scan_edit);
                     if (last_particle_scan_ns == 0 ||
                         ((t_frame_start - last_particle_scan_ns) > 1500000000ULL && (moved_far || edit_chg))) {
-                        particles.scan_world(world, eye, 22.0f);
+                        particles.begin_scan(eye, 22.0f);
                         last_particle_scan_ns = t_frame_start;
                         last_particle_scan_pos = eye;
                         last_particle_scan_edit = cur_ed;
                     }
+                    particles.scan_step(world);
                 }
             } else {
                 const bool initial_load = (renderer.total_quads() == 0u);

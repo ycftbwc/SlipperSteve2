@@ -184,8 +184,18 @@ void ParticleRenderer::clear_emitters() {
     emitters_.clear();
 }
 
-void ParticleRenderer::scan_world(const ChunkWorld& world, const Vec3& center, float radius) {
-    emitters_.clear();
+void ParticleRenderer::begin_scan(const Vec3& center, float radius) {
+    scan_center_ = center;
+    scan_radius_ = radius;
+    scan_found_.clear();
+    std::fill(std::begin(scan_count_), std::end(scan_count_), 0);
+    scan_column_ = 0;
+}
+
+bool ParticleRenderer::scan_step(const ChunkWorld& world) {
+    if (scan_column_ < 0) return false;
+    const Vec3 center = scan_center_;
+    const float radius = scan_radius_;
     const int min_cx = static_cast<int>(std::floor(center.x - radius)) >> 4;
     const int max_cx = static_cast<int>(std::floor(center.x + radius)) >> 4;
     const int min_cz = static_cast<int>(std::floor(center.z - radius)) >> 4;
@@ -193,72 +203,82 @@ void ParticleRenderer::scan_world(const ChunkWorld& world, const Vec3& center, f
     const int min_sy = std::max(0, static_cast<int>(std::floor(center.y - 24.0f)) >> 4);
     const int max_sy = std::min(15, static_cast<int>(std::floor(center.y + 32.0f)) >> 4);
     const float r2 = radius * radius;
+    const int nz = max_cz - min_cz + 1;
+    const int cx = min_cx + scan_column_ / nz, cz = min_cz + scan_column_ % nz;
+    if (++scan_column_ >= (max_cx - min_cx + 1) * nz) scan_column_ = -1;
 
-    int mist_n = 0, smoke_n = 0, ember_n = 0, leaf_n = 0, firefly_n = 0;
-    for (int cx = min_cx; cx <= max_cx; ++cx) {
-        for (int cz = min_cz; cz <= max_cz; ++cz) {
-            const ChunkColumn16* col = world.find_chunk(cx, cz);
-            if (!col) continue;
-            for (int sy = min_sy; sy <= max_sy; ++sy) {
-                const auto& sec = col->sections[sy];
-                if (!sec) continue;
-                const int base_x = cx << 4, base_y = sy << 4, base_z = cz << 4;
-                for (int ly = 0; ly < 16; ++ly) {
-                    const int wy = base_y + ly;
-                    if (wy < 1 || wy > 254) continue;
-                    const float dy = static_cast<float>(wy) - center.y;
-                    if (dy < -24.0f || dy > 32.0f) continue;
-                    for (int lz = 0; lz < 16; ++lz) {
-                        const int wz = base_z + lz;
-                        const float dz = static_cast<float>(wz) - center.z;
-                        for (int lx = 0; lx < 16; ++lx) {
-                            const uint16_t st = sec[ChunkColumn16::idx(lx, ly, lz)];
-                            if (st == 0u) continue;
-                            const int id = st >> 4;
-                            if (id != 8 && id != 45 && id != 62 && id != 50 && id != 51 &&
-                                id != 10 && id != 11 && id != 18 && id != 161 &&
-                                id != 31 && id != 37 && id != 38 && id != 111) {
-                                continue;
-                            }
-                            const int wx = base_x + lx;
-                            const float dx = static_cast<float>(wx) - center.x;
-                            if (dx * dx + dz * dz > r2) continue;
-                            const uint32_t col_h = hash_u32(static_cast<uint32_t>(wx * 73856093 ^ wz * 19349663));
-                            if (id == 8 && mist_n < 18) {
-                                const int below = world.get_block_state(wx, wy - 1, wz) >> 4;
-                                if (below == 9 || (below != 8 && below != 0)) {
-                                    emitters_.push_back({{wx + 0.5f, wy + 0.25f, wz + 0.5f}, 0});
-                                    ++mist_n;
-                                }
-                            } else if ((id == 45 || id == 62) && smoke_n < 16) {
-                                const int above = world.get_block_state(wx, wy + 1, wz) >> 4;
-                                if (above == 0) {
-                                    emitters_.push_back({{wx + 0.5f, wy + 1.05f, wz + 0.5f}, 1});
-                                    ++smoke_n;
-                                }
-                            } else if ((id == 50 || id == 51 || id == 10 || id == 11) && ember_n < 44) {
-                                if (id == 50 || id == 51 || (hash_u32(col_h ^ static_cast<uint32_t>(wy * 131)) % 5u) == 0u) {
-                                    emitters_.push_back({{wx + 0.5f, wy + (id == 50 ? 0.65f : (id == 51 ? 0.45f : 0.95f)), wz + 0.5f}, 2});
-                                    ++ember_n;
-                                }
-                            } else if ((id == 18 || id == 161) && leaf_n < 40) {
-                                if (world.get_block_state(wx, wy - 1, wz) == 0u &&
-                                    (hash_u32(col_h + static_cast<uint32_t>(wy * 97)) % 19u) == 0u) {
-                                    emitters_.push_back({{wx + 0.5f, wy - 0.1f, wz + 0.5f}, 3});
-                                    ++leaf_n;
-                                }
-                            } else if ((id == 31 || id == 37 || id == 38 || id == 111) && firefly_n < 28) {
-                                if ((col_h % 13u) == 0u && world.get_sky_light(wx, wy, wz) >= 11u) {
-                                    emitters_.push_back({{wx + 0.5f, wy + 1.2f, wz + 0.5f}, 4});
-                                    ++firefly_n;
-                                }
-                            }
+    if (const ChunkColumn16* col = world.find_chunk(cx, cz)) {
+    for (int sy = min_sy; sy <= max_sy; ++sy) {
+        const auto& sec = col->sections[sy];
+        if (!sec) continue;
+        const int base_x = cx << 4, base_y = sy << 4, base_z = cz << 4;
+        for (int ly = 0; ly < 16; ++ly) {
+            const int wy = base_y + ly;
+            if (wy < 1 || wy > 254) continue;
+            const float dy = static_cast<float>(wy) - center.y;
+            if (dy < -24.0f || dy > 32.0f) continue;
+            for (int lz = 0; lz < 16; ++lz) {
+                const int wz = base_z + lz;
+                const float dz = static_cast<float>(wz) - center.z;
+                for (int lx = 0; lx < 16; ++lx) {
+                    const uint16_t st = sec[ChunkColumn16::idx(lx, ly, lz)];
+                    if (st == 0u) continue;
+                    const int id = st >> 4;
+                    if (id != 8 && id != 45 && id != 62 && id != 50 && id != 51 &&
+                        id != 10 && id != 11 && id != 18 && id != 161 &&
+                        id != 31 && id != 37 && id != 38 && id != 111) {
+                        continue;
+                    }
+                    const int wx = base_x + lx;
+                    const float dx = static_cast<float>(wx) - center.x;
+                    if (dx * dx + dz * dz > r2) continue;
+                    const uint32_t col_h = hash_u32(static_cast<uint32_t>(wx * 73856093 ^ wz * 19349663));
+                    if (id == 8 && scan_count_[0] < 18) {
+                        const int below = world.get_block_state(wx, wy - 1, wz) >> 4;
+                        if (below == 9 || (below != 8 && below != 0)) {
+                            scan_found_.push_back({{wx + 0.5f, wy + 0.25f, wz + 0.5f}, 0});
+                            ++scan_count_[0];
+                        }
+                    } else if ((id == 45 || id == 62) && scan_count_[1] < 16) {
+                        const int above = world.get_block_state(wx, wy + 1, wz) >> 4;
+                        // Bricks smoke only as a free-standing chimney, not as a lobby floor
+                        auto brick = [&](int x, int y, int z) { return (world.get_block_state(x, y, z) >> 4) == 45; };
+                        const bool chimney = id == 62 || (brick(wx, wy - 1, wz) && brick(wx, wy - 2, wz) && !brick(wx + 2, wy, wz) &&
+                                                          !brick(wx - 2, wy, wz) && !brick(wx, wy, wz + 2) && !brick(wx, wy, wz - 2));
+                        if (above == 0 && chimney) {
+                            scan_found_.push_back({{wx + 0.5f, wy + 1.05f, wz + 0.5f}, 1});
+                            ++scan_count_[1];
+                        }
+                    } else if ((id == 50 || id == 51 || id == 10 || id == 11) && scan_count_[2] < 44) {
+                        if (id == 50 || id == 51 || (hash_u32(col_h ^ static_cast<uint32_t>(wy * 131)) % 5u) == 0u) {
+                            scan_found_.push_back({{wx + 0.5f, wy + (id == 50 ? 0.65f : (id == 51 ? 0.45f : 0.95f)), wz + 0.5f}, 2});
+                            ++scan_count_[2];
+                        }
+                    } else if ((id == 18 || id == 161) && scan_count_[3] < 40) {
+                        if (world.get_block_state(wx, wy - 1, wz) == 0u &&
+                            (hash_u32(col_h + static_cast<uint32_t>(wy * 97)) % 19u) == 0u) {
+                            scan_found_.push_back({{wx + 0.5f, wy - 0.1f, wz + 0.5f}, 3});
+                            ++scan_count_[3];
+                        }
+                    } else if ((id == 31 || id == 37 || id == 38 || id == 111) && scan_count_[4] < 28) {
+                        if ((col_h % 13u) == 0u && world.get_sky_light(wx, wy, wz) >= 11u) {
+                            scan_found_.push_back({{wx + 0.5f, wy + 1.2f, wz + 0.5f}, 4});
+                            ++scan_count_[4];
                         }
                     }
                 }
             }
         }
     }
+    }
+    if (scan_column_ >= 0) return true;
+    emitters_.swap(scan_found_);
+    return false;
+}
+
+void ParticleRenderer::scan_world(const ChunkWorld& world, const Vec3& center, float radius) {
+    begin_scan(center, radius);
+    while (scan_step(world)) {}
 }
 
 void ParticleRenderer::spawn_burst(const Vec3& pos, int count, float r, float g, float b,

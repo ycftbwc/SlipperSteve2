@@ -32,6 +32,9 @@ public:
     void destroy();
 
     // Scans world once (around radius around `center`) for waterfall drops, chimneys, torches, lava, leaves.
+    /// Looks for blocks that emit particles, one chunk column per scan_step() so no frame pays for the whole area.
+    void begin_scan(const Vec3& center, float radius);
+    bool scan_step(const ChunkWorld& world);
     void scan_world(const ChunkWorld& world, const Vec3& center, float radius = 38.0f);
     void clear_emitters();
 
@@ -95,6 +98,11 @@ private:
     int32_t u_direct_exp_loc_ = -1;
 
     std::vector<Emitter> emitters_;
+    std::vector<Emitter> scan_found_;
+    Vec3 scan_center_{};
+    float scan_radius_ = 0.0f;
+    int scan_count_[5]{};
+    int scan_column_ = -1;  // next column, -1 = idle
     std::vector<BurstParticle> bursts_;
     std::vector<ParticleGPU> staging_;
     uint32_t last_count_ = 0;

@@ -177,6 +177,7 @@ private:
     int32_t u_sh_light_vp_loc_ = -1;
 
     uint32_t vao_ = 0;
+    uint32_t cube_vbo_ = 0;
     uint32_t cube_ebo_ = 0;
     uint32_t ring_vbo_ = 0;
     EntityPartGPU* ring_ptr_ = nullptr;
