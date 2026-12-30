@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/types.hpp"
+#include "net/skin_store.hpp"
 #include "physics/collision.hpp"
 
 #include <climits>
@@ -66,18 +67,15 @@ struct Entity {
     float prev_limb_swing_amount = 0.0f;
     float limb_swing_amount = 0.0f;
     float limb_swing = 0.0f;
-    // Smooth Fresh Moves-style animation state (20Hz tick + sub-tick alpha lerp)
+    // Eased copies of the sneak and sprint flags
     float prev_anim_sneak = 0.0f;
     float anim_sneak = 0.0f;
     float prev_anim_sprint = 0.0f;
     float anim_sprint = 0.0f;
-    float prev_anim_air = 0.0f;
-    float anim_air = 0.0f;
-    float prev_land_squash = 0.0f;
-    float land_squash = 0.0f;
     float prev_swing_progress = 0.0f;
     float swing_progress = 0.0f;
     bool sneaking = false;
+    bool sprinting = false;
     bool using_item = false;
     bool invisible = false;
     bool on_fire = false;
@@ -101,6 +99,18 @@ struct Entity {
     uint32_t equipment_rgba[5]{0, 0, 0, 0, 0};  // 0xAARRGGBB dyed leather color if non-zero
     uint8_t equipment_enchant_mask = 0;          // bit `slot` set if item in slot 0..4 is enchanted
     uint32_t team_rgba = 0;
+    PlayerTextures textures;
+
+    // Appearance details from metadata and spawn packets
+    int32_t object_data = 0;                      // S0E data: block of a falling block, facing of an item frame, potion type
+    float stand_pose[6][3] = {{0, 0, 0}, {0, 0, 0}, {-10, 0, -10}, {-15, 0, 10}, {-1, 0, -1}, {1, 0, 1}};  // head body arms legs
+    bool stand_arms = false;
+    bool stand_no_base = false;
+    bool baby = false;
+    bool sheared = false;
+    uint8_t wool_color = 0;
+    uint8_t profession = 0;
+    uint8_t frame_rotation = 0;
 
     // Cached formatted nametag & voxel-DDA entity occlusion result
     std::string cached_nametag;

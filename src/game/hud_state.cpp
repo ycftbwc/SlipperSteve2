@@ -185,11 +185,13 @@ bool HudState::handle_packet(int32_t id, const uint8_t* data, size_t size, uint6
                     if (!r.read_string(uname) || !r.read_varint(prop_cnt) || prop_cnt < 0 || prop_cnt > 64) {
                         return true;
                     }
+                    PlayerTextures textures;
                     for (int32_t p = 0; p < prop_cnt; ++p) {
                         std::string pn, pv, ps;
                         bool has_sig = false;
                         if (!r.read_string(pn) || !r.read_string(pv) || !r.read_bool(has_sig)) return true;
                         if (has_sig && !r.read_string(ps)) return true;
+                        if (pn == "textures") textures = parse_textures_property(pv);
                     }
                     int32_t gm = 0, ping = 0;
                     bool has_disp = false;
@@ -210,8 +212,9 @@ bool HudState::handle_packet(int32_t id, const uint8_t* data, size_t size, uint6
                     dst->ping_ms = ping;
                     dst->display_name = std::move(clean_disp);
                     dst->display_color = dcol;
-                    if (!dst->name.empty() || dcol >= 0) {
+                    if (!dst->name.empty() || dcol >= 0 || !textures.skin.empty()) {
                         auto& cached = uuid_cache[uuid];
+                        cached.textures = std::move(textures);
                         if (!dst->name.empty()) cached.name = dst->name;
                         if (dcol >= 0) cached.display_color = dcol;
                     }
@@ -415,6 +418,20 @@ std::string HudState::lookup_player_name(const uint8_t uuid[16]) const {
         return it->second.name;
     }
     return {};
+}
+
+const PlayerTextures* HudState::player_textures(const uint8_t uuid[16]) const {
+    std::array<uint8_t, 16> key{};
+    std::memcpy(key.data(), uuid, 16u);
+    const auto it = uuid_cache.find(key);
+    return it != uuid_cache.end() && !it->second.textures.skin.empty() ? &it->second.textures : nullptr;
+}
+
+const PlayerTextures* HudState::player_textures(std::string_view name) const {
+    for (const auto& tp : tab_players) {
+        if (tp.name == name) return player_textures(tp.uuid.data());
+    }
+    return nullptr;
 }
 
 bool HudState::is_player_spectator(const uint8_t uuid[16]) const {

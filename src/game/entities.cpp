@@ -95,6 +95,7 @@ bool parse_entity_metadata(ByteReader& r, Entity& e) {
                 if (idx == 0) {
                     e.on_fire = (b & 0x01) != 0;
                     e.sneaking = (b & 0x02) != 0;
+                    e.sprinting = (b & 0x08) != 0;
                     e.using_item = (b & 0x10) != 0;
                     e.invisible = (b & 0x20) != 0;
                 } else if (idx == 3) {
@@ -102,6 +103,8 @@ bool parse_entity_metadata(ByteReader& r, Entity& e) {
                 } else if (e.kind == Entity::Kind::ARMOR_STAND && idx == 10) {
                     const uint8_t flags = static_cast<uint8_t>(b);
                     e.armor_stand_small = (flags & 0x01u) != 0u;
+                    e.stand_arms = (flags & 0x04u) != 0u;
+                    e.stand_no_base = (flags & 0x08u) != 0u;
                     e.armor_stand_marker = (flags & 0x10u) != 0u;
                     if (e.armor_stand_marker) {
                         e.half_width = 0.0f;
@@ -114,10 +117,16 @@ bool parse_entity_metadata(ByteReader& r, Entity& e) {
                         e.height = 1.975f;
                     }
                 } else if (e.kind == Entity::Kind::MOB) {
+                    if (idx == 16 && e.mob_type == 91) {
+                        e.wool_color = static_cast<uint8_t>(b & 15);
+                        e.sheared = (b & 16) != 0;
+                    }
                     if (idx == 12 && (e.mob_type == 54 || e.mob_type == 57)) {
+                        e.baby = b != 0;
                         if (b != 0) { e.half_width = 0.15f; e.height = 0.975f; }
                         else        { e.half_width = 0.30f; e.height = 1.95f; }
                     } else if (idx == 12 && is_ageable(e.mob_type)) {
+                        e.baby = b < 0;
                         mob_dimensions(e.mob_type, e.half_width, e.height);
                         if (b < 0) { e.half_width *= 0.5f; e.height *= 0.5f; }
                     } else if (idx == 13 && e.mob_type == 51) {
@@ -128,11 +137,18 @@ bool parse_entity_metadata(ByteReader& r, Entity& e) {
                         e.half_width = 0.255f * static_cast<float>(sz);
                         e.height = 0.51f * static_cast<float>(sz);
                     }
+                } else if (e.is_item_frame() && idx == 9) {
+                    e.frame_rotation = static_cast<uint8_t>(b & 7);
                 }
                 break;
             }
             case 1: if (!r.skip(2)) return false; break;
-            case 2: if (!r.skip(4)) return false; break;
+            case 2: {
+                int32_t v = 0;
+                if (!r.read_i32(v)) return false;
+                if (idx == 16 && e.kind == Entity::Kind::MOB && e.mob_type == 120) e.profession = static_cast<uint8_t>(v & 0xFF);
+                break;
+            }
             case 3: {
                 float fv = 0.0f;
                 if (!r.read_f32(fv)) return false;
@@ -158,12 +174,27 @@ bool parse_entity_metadata(ByteReader& r, Entity& e) {
                     e.dropped_item_count = static_cast<uint8_t>(std::clamp<int>(st.count, 1, 64));
                     e.dropped_item_rgba = st.leather_color;
                     e.dropped_item_enchanted = st.enchanted;
+                } else if (e.is_item_frame() && idx == 8) {
+                    ItemStack st;
+                    if (!ItemStack::read_wire(r, st)) return false;
+                    e.equipment_id[0] = st.empty() ? int16_t{-1} : st.id;
+                    e.equipment_damage[0] = st.damage;
+                    e.equipment_rgba[0] = st.leather_color;
+                    e.equipment_enchant_mask = st.enchanted ? 1u : 0u;
                 } else {
                     if (!r.skip_slot()) return false;
                 }
                 break;
             }
             case 6: if (!r.skip(12)) return false; break;
+            case 7: {
+                float rot[3];
+                for (float& f : rot) {
+                    if (!r.read_f32(f)) return false;
+                }
+                if (e.kind == Entity::Kind::ARMOR_STAND && idx >= 11 && idx <= 16) std::copy(rot, rot + 3, e.stand_pose[idx - 11]);
+                break;
+            }
             default: return false;
         }
     }
@@ -202,49 +233,26 @@ void EntityManager::tick() {
         if (e.limb_swing_amount < 0.01f && dist == 0.0f) e.limb_swing_amount = 0.0f;
         e.limb_swing += e.limb_swing_amount;
 
-        // Smooth head-leads-torso (renderYawOffset) tracking
+        // EntityLivingBase.onUpdate: the torso turns toward the walking direction and follows the head
         if (!e.body_yaw_init) {
             e.body_yaw = e.yaw;
-            e.prev_body_yaw = e.yaw;
             e.body_yaw_init = true;
-            e.prev_on_ground = e.on_ground;
         }
         e.prev_body_yaw = e.body_yaw;
-        auto wrap_deg = [](float d) {
-            while (d < -180.0f) d += 360.0f;
-            while (d >= 180.0f) d -= 360.0f;
-            return d;
-        };
-        float target_by = e.body_yaw;
-        if (horiz_speed > 0.02f) {
-            const float move_yaw = static_cast<float>(std::atan2(-mvx, mvz) * (180.0 / 3.14159265358979323846));
-            target_by = e.body_yaw + wrap_deg(move_yaw - e.body_yaw) * 0.35f;
-        }
-        if (e.swing_ticks > 0) {
-            target_by = target_by + wrap_deg(e.head_yaw - target_by) * 0.45f;
-        }
-        float head_diff = wrap_deg(e.head_yaw - target_by);
-        if (head_diff < -75.0f) target_by = e.head_yaw + 75.0f;
-        else if (head_diff > 75.0f) target_by = e.head_yaw - 75.0f;
-        else if (horiz_speed <= 0.02f && std::fabs(head_diff) > 45.0f) {
-            target_by += (head_diff > 0.0f ? (head_diff - 45.0f) : (head_diff + 45.0f)) * 0.30f;
-        }
-        e.body_yaw += wrap_deg(target_by - e.body_yaw) * 0.35f;
+        auto wrap_deg = [](float d) { return std::remainder(d, 360.0f); };
+        float target = e.body_yaw;
+        if (horiz_speed > 0.05f) target = static_cast<float>(std::atan2(mvz, mvx) * (180.0 / 3.14159265358979323846)) - 90.0f;
+        if (e.swing_ticks > 0) target = e.yaw;
+        e.body_yaw += wrap_deg(target - e.body_yaw) * 0.3f;
+        const float turn = std::clamp(wrap_deg(e.yaw - e.body_yaw), -75.0f, 75.0f);
+        e.body_yaw = e.yaw - turn;
+        if (turn * turn > 2500.0f) e.body_yaw += turn * 0.2f;
+        e.prev_body_yaw = e.body_yaw + wrap_deg(e.prev_body_yaw - e.body_yaw);
 
-        // Smooth animation state blends (Fresh Moves style)
         e.prev_anim_sneak = e.anim_sneak;
-        e.anim_sneak += ((e.sneaking ? 1.0f : 0.0f) - e.anim_sneak) * 0.45f;
-        const bool sprinting_now = (horiz_speed > 0.21f && !e.sneaking);
+        e.anim_sneak += ((e.sneaking ? 1.0f : 0.0f) - e.anim_sneak) * 0.5f;
         e.prev_anim_sprint = e.anim_sprint;
-        e.anim_sprint += ((sprinting_now ? 1.0f : 0.0f) - e.anim_sprint) * 0.35f;
-        const bool airborne = (!e.on_ground && std::fabs(dy) > 0.025);
-        e.prev_anim_air = e.anim_air;
-        e.anim_air += ((airborne ? 1.0f : 0.0f) - e.anim_air) * 0.40f;
-        e.prev_land_squash = e.land_squash;
-        if (!e.prev_on_ground && e.on_ground && dy <= 0.01) e.land_squash = 1.0f;
-        else e.land_squash *= 0.55f;
-        if (e.land_squash < 0.01f) e.land_squash = 0.0f;
-        e.prev_on_ground = e.on_ground;
+        e.anim_sprint += ((e.sprinting && !e.sneaking ? 1.0f : 0.0f) - e.anim_sprint) * 0.35f;
 
         e.prev_swing_progress = e.swing_progress;
         e.swing_progress = (e.swing_ticks > 0) ? (1.0f - static_cast<float>(e.swing_ticks - 1) / 6.0f) : 0.0f;
@@ -278,6 +286,7 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
             }
             Entity& e = entities[eid];
             e = Entity{};
+            e.object_data = obj_data;
             e.id = eid;
             e.kind = Entity::Kind::PLAYER;
             std::memcpy(e.uuid, uuid, 16u);

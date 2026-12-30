@@ -18,6 +18,7 @@
 #include "physics/math_helper.hpp"
 #include "physics/player_physics.hpp"
 #include "render/entity_renderer.hpp"
+#include "render/gui_assets.hpp"
 #include "render/frustum.hpp"
 #include "render/greedy_mesher.hpp"
 #include "render/item_atlas.hpp"
@@ -2667,19 +2668,23 @@ void test_phase7_audio_and_smooth_anim() {
         p.sneaking = false;
         em.tick();
         SS_CHECK(p.body_yaw_init);
-        SS_CHECK(p.body_yaw > 0.5f);
-        SS_CHECK(p.anim_sprint > 0.25f);
+        SS_CHECK(p.anim_sprint == 0.0f);  // walking speed alone is not sprinting
         SS_CHECK(p.swing_progress > 0.0f);
+        SS_CHECK(p.limb_swing_amount > 0.2f);
         p.sneaking = true;
-        p.on_ground = false;
-        p.target_y = 64.5;
-        p.lerp_steps = 1;
         em.tick();
         SS_CHECK(p.anim_sneak > 0.40f);
-        SS_CHECK(p.anim_air > 0.30f);
-        p.on_ground = true;
+        p.sneaking = false;
+        p.sprinting = true;
         em.tick();
-        SS_CHECK(p.land_squash > 0.9f);
+        SS_CHECK(p.anim_sprint > 0.25f);
+        // The torso never trails the head by more than vanilla's 75 degrees
+        p.yaw = 179.0f;
+        em.tick();
+        SS_CHECK(std::fabs(std::remainder(p.yaw - p.body_yaw, 360.0f)) <= 75.001f);
+        // Standing still, the walk cycle fades out completely
+        for (int i = 0; i < 60; ++i) em.tick();
+        SS_CHECK(p.limb_swing_amount == 0.0f);
     }
     std::printf("[PASS] test_phase7_audio_and_smooth_anim\n");
 }
@@ -2691,55 +2696,102 @@ void test_phase8_fresh_moves_and_sugarcane() {
         return std::sqrt(dx * dx + dy * dy + dz * dz);
     };
 
-    // 1. Fresh Moves & classic rig watertight joint invariants across 7 poses
-    struct PoseCase {
-        const char* name;
-        float swing, amt, swing_p, sneak, sprint, air, land, hurt;
-        int16_t held;
-        bool using_item, ladder;
-        float dy_vel;
-    };
-    const PoseCase cases[] = {
-        {"idle",   0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1,  false, false,  0.0f},
-        {"walk",   1.7f, 0.6f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1,  false, false,  0.0f},
-        {"sprint", 3.1f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 276, false, false,  0.0f},
-        {"sneak",  2.2f, 0.4f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1,  false, false,  0.0f},
-        {"jump",   1.2f, 0.8f, 0.0f, 0.0f, 0.5f, 1.0f, 0.0f, 0.0f, -1,  false, false,  0.2f},
-        {"swing",  0.8f, 0.5f, 0.5f, 0.0f, 0.4f, 0.0f, 0.0f, 0.2f, 276, false, false,  0.0f},
-        {"block",  0.5f, 0.3f, 0.2f, 0.0f, 0.0f, 0.0f, 0.3f, 0.0f, 276, true,  false,  0.0f},
-    };
-    const float sh_len = std::sqrt(25.0f + 4.0f) * kPx;
-    const float cape_off_len = std::sqrt(0.8f * 0.8f + 2.05f * 2.05f) * kPx;
-    for (int mode = 0; mode < 2; ++mode) {
-        const bool fm = (mode == 1);
-        for (const PoseCase& pc : cases) {
-            const ss::FreshMovesRig rig = ss::compute_fresh_moves_rig(
-                42, 2.35f, -12.0f, pc.swing, pc.amt, pc.swing_p, pc.sneak, pc.sprint,
-                pc.air, pc.land, pc.hurt, pc.hurt > 0.0f, pc.held, pc.using_item,
-                pc.ladder, 65.2f, pc.dy_vel, fm);
-            // Neck/head remains attached to torso top
-            SS_CHECK(dist(rig.head_piv, rig.body_top) <= 1.15f * kPx);
-            // Shoulders strictly rigid relative to body_top
-            SS_CHECK(std::fabs(dist(rig.body_top, rig.r_shoulder) - sh_len) < 1e-5f);
-            SS_CHECK(std::fabs(dist(rig.body_top, rig.l_shoulder) - sh_len) < 1e-5f);
-            // Waist strictly 12 px from body_top
-            SS_CHECK(std::fabs(dist(rig.body_top, rig.waist) - 12.0f * kPx) < 1e-5f);
-            // Hips stay anchored horizontally at 1.95 px and tuck upward-only (0..1.25 px)
-            const float rh_dx = rig.r_hip.x - rig.waist.x, rh_dz = rig.r_hip.z - rig.waist.z;
-            const float lh_dx = rig.l_hip.x - rig.waist.x, lh_dz = rig.l_hip.z - rig.waist.z;
-            SS_CHECK(std::fabs(std::sqrt(rh_dx * rh_dx + rh_dz * rh_dz) - 1.95f * kPx) < 1e-5f);
-            SS_CHECK(std::fabs(std::sqrt(lh_dx * lh_dx + lh_dz * lh_dz) - 1.95f * kPx) < 1e-5f);
-            const float r_lift = rig.r_hip.y - rig.waist.y;
-            const float l_lift = rig.l_hip.y - rig.waist.y;
-            SS_CHECK(r_lift >= -1e-6f && r_lift <= 1.25f * kPx + 1e-5f);
-            SS_CHECK(l_lift >= -1e-6f && l_lift <= 1.25f * kPx + 1e-5f);
-            // Cape top attached to upper back; all 4 cape segments strictly 4 px apart
-            SS_CHECK(std::fabs(dist(rig.body_top, rig.cape_top) - cape_off_len) < 1e-5f);
-            SS_CHECK(dist(rig.cape_top, rig.cape_seg_piv[0]) < 1e-6f);
-            for (int si = 0; si < 3; ++si) {
-                SS_CHECK(std::fabs(dist(rig.cape_seg_piv[si], rig.cape_seg_piv[si + 1]) - 4.0f * kPx) < 1e-5f);
+    // 1. Model space to shader space: every corner of a rotated part must land where vanilla's matrices put it
+    {
+        auto vanilla = [&](const ss::ModelPart& m, ss::Vec3 q, float fall) {
+            auto rot = [](float& u, float& v, float a) {
+                const float c = std::cos(a), s = std::sin(a), t = u * c - v * s;
+                v = u * s + v * c;
+                u = t;
+            };
+            rot(q.y, q.z, m.rx);
+            rot(q.z, q.x, m.ry);
+            rot(q.x, q.y, m.rz);
+            ss::Vec3 w{(q.x + m.tx) * kPx, (24.0f - q.y - m.ty) * kPx, -(q.z + m.tz) * kPx};
+            rot(w.x, w.y, fall);
+            return w;
+        };
+        const ss::ModelPart parts[] = {{0, 0, 0}, {-5, 2, 1, 0.7f, -0.4f, 0.2f}, {5, 3, -2, -1.9f, 0.9f, -0.6f}, {1, 12, 0, 2.8f, 0.1f, 3.0f}, {-2, 12, 0.1f, -1.5707963f, 0.3f, 0.0f}};
+        for (const ss::ModelPart& m : parts) {
+            for (const float fall : {0.0f, 0.6f, 1.5707963f}) {
+                const ss::PartXform x = ss::to_entity_space(m, fall);
+                for (const ss::Vec3 q : {ss::Vec3{0, 0, 0}, ss::Vec3{3, 10, -2}, ss::Vec3{-4, -8, 4}}) {
+                    const ss::Vec3 r = ss::rotate_part_vec({q.x * kPx, -q.y * kPx, -q.z * kPx}, x.yaw, x.pitch, x.roll);
+                    SS_CHECK(dist({x.pivot.x + r.x, x.pivot.y + r.y, x.pivot.z + r.z}, vanilla(m, q, fall)) < 2e-3f);
+                }
             }
         }
+    }
+
+    // Values worked out by hand from player.jem
+    {
+        ss::HumanoidAnim a;
+        a.entity_id = 0;  // random(id) = 0, so breathe = age / 11
+        a.limb_speed = 1.0f;
+        a.sprint = 1.0f;
+        const ss::HumanoidPose p = ss::humanoid_pose(a, true);
+        constexpr float kRad = 3.14159265f / 180.0f;
+        // limb_swing 0: ls = pi/2, both legs at the peak of their swing
+        SS_CHECK(std::fabs(p.right_leg.rx - (2.0f + 55.0f + 15.0f) * kRad) < 1e-4f);
+        SS_CHECK(std::fabs(p.left_leg.rx - (2.0f - 55.0f + 15.0f) * kRad) < 1e-4f);
+        SS_CHECK(std::fabs(p.body.rx - ((-2.0f + 20.0f) * kRad - 1.0f / 18.0f)) < 1e-4f);
+        SS_CHECK(std::fabs(p.head.tz + 1.5f) < 1e-4f);
+        // Arms stay on the shoulders, the head stays on the neck, whatever the phase
+        for (int i = 0; i < 64; ++i) {
+            a.limb_swing = static_cast<float>(i) * 0.31f;
+            a.swing = static_cast<float>(i % 8) / 8.0f;
+            for (const float sneak : {0.0f, 0.5f, 1.0f}) {
+                a.sneak = sneak;
+                const ss::HumanoidPose q = ss::humanoid_pose(a, true);
+                for (const ss::ModelPart* arm : {&q.right_arm, &q.left_arm}) {
+                    const float dx = arm->tx - q.body.tx, dy = arm->ty - q.body.ty, dz = arm->tz - q.body.tz;
+                    SS_CHECK(std::fabs(std::sqrt(dx * dx + dz * dz) - 5.0f) < 1e-3f && std::fabs(dy - 2.0f) < 1e-3f);
+                }
+                SS_CHECK(std::fabs(q.head.ty - q.body.ty) <= 1.251f && std::fabs(q.head.tz - q.body.tz) <= 0.501f);
+            }
+        }
+        // Standing still nothing but the slow breathing moves
+        ss::HumanoidAnim idle;
+        idle.entity_id = 7;
+        for (int i = 0; i < 200; ++i) {
+            idle.age = static_cast<float>(i);
+            const ss::HumanoidPose q = ss::humanoid_pose(idle, true);
+            SS_CHECK(std::fabs(q.right_leg.rx) < 4.0f * kRad && std::fabs(q.left_leg.rx) < 4.0f * kRad);
+            SS_CHECK(std::fabs(q.right_arm.rx) < 0.06f);
+        }
+    }
+
+    // Player textures: only hashes on Mojang's texture host are accepted
+    {
+        // {"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/<64 x a>","metadata":{"model":"slim"}}}}
+        const std::string b64 =
+            "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvYWFhYWFhYWFh"
+            "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsIm1ldGFkYXRhIjp7Im1vZGVsIjoic2xpbSJ9fX19";
+        const ss::PlayerTextures t = ss::parse_textures_property(b64);
+        SS_CHECK(t.skin == std::string(64, 'a') && t.slim && t.cape.empty());
+        // The same document pointing at another host
+        SS_CHECK(ss::parse_textures_property("eyJTS0lOIjp7InVybCI6Imh0dHA6Ly9ldmlsLmV4YW1wbGUvdGV4dHVyZS9hYSJ9fQ==").skin.empty());
+
+        std::vector<uint8_t> old(64u * 32u * 4u, 0u);
+        for (size_t i = 0; i < old.size(); i += 4) {
+            old[i] = static_cast<uint8_t>((i / 4u) % 64u);
+            old[i + 3] = 255u;
+        }
+        const std::vector<uint8_t> skin = ss::normalize_skin(old, 64u, 32u, false);
+        SS_CHECK(skin.size() == 64u * 64u * 4u);
+        // Front of the left leg = mirrored front of the right leg (x 4..7)
+        SS_CHECK(skin[(52u * 64u + 20u) * 4u] == 7u && skin[(52u * 64u + 23u) * 4u] == 4u);
+        SS_CHECK(ss::normalize_skin(old, 63u, 32u, false).empty());
+    }
+
+    // HUD font: vanilla's character table and tolerant UTF-8 decoding
+    {
+        SS_CHECK(ss::GuiAssets::ascii_index('A') == 65 && ss::GuiAssets::ascii_index(0x11F) == 14 && ss::GuiAssets::ascii_index(0xC7) == 128);
+        SS_CHECK(ss::GuiAssets::ascii_index(0x4E00) == -1);
+        size_t i = 0;
+        SS_CHECK(ss::GuiAssets::next_code_point("\xC4\x9F", i) == 0x11Fu && i == 2u);
+        i = 0;
+        SS_CHECK(ss::GuiAssets::next_code_point("\xE2\x9E", i) == 0xFFFDu && i == 1u);
     }
 
     // 2. Stacked sugar cane seam continuity (matches build_world_cutout_vs exactly)

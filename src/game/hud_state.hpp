@@ -1,5 +1,7 @@
 #pragma once
 
+#include "net/skin_store.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -24,6 +26,7 @@ struct TabPlayer {
 struct CachedPlayerMeta {
     std::string name;
     int8_t display_color = -1;
+    PlayerTextures textures;
 };
 
 struct UuidHash {
@@ -82,6 +85,9 @@ public:
     void set_actionbar(std::string_view text, uint64_t now_ns_val);
 
     std::string lookup_player_name(const uint8_t uuid[16]) const;
+    const PlayerTextures* player_textures(const uint8_t uuid[16]) const;
+    /// Skin of the tab list entry with this name (our own player has no entity with a UUID).
+    const PlayerTextures* player_textures(std::string_view name) const;
     bool is_player_spectator(const uint8_t uuid[16]) const;
     int32_t lookup_self_ping(std::string_view self_name) const;
     uint32_t player_display_color(const uint8_t uuid[16]) const;

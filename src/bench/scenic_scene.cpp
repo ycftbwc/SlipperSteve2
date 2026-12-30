@@ -689,6 +689,7 @@ CameraPreset get_showcase_preset(const std::string& name) {
         // Across the lake looking toward the waterfall, pier, lily pads & cottage
         return {{24.0f, 66.8f, 20.0f}, 118.0f, 8.0f, {0.0f, 67.0f, 6.0f}, 24.0f, 9.0f};
     }
+    if (name == "poses") return {{0.0f, 122.6f, -12.4f}, 0.0f, 0.0f, {0.0f, 122.6f, 0.0f}, 12.4f, 0.0f};
     if (name == "combat") {
         // Closer courtyard hero shot showcasing skinned players, armor, swinging swords & 4 mob types
         return {{6.2f, 67.3f, -20.5f}, 24.0f, 5.5f, {0.2f, 66.2f, -12.5f}, 11.5f, 4.2f};
@@ -762,6 +763,70 @@ void populate_combat_stress_entities(EntityManager& em, float time_sec) {
         }
         em.entities[e.id] = e;
     }
+}
+
+void populate_pose_sheet(EntityManager& em) {
+    em.clear();
+    int next = 2000;
+    auto put = [&](Entity::Kind kind, int col, int row, float yaw) -> Entity& {
+        Entity& e = em.entities[next];
+        e.id = next++;
+        e.kind = kind;
+        e.pos_x = e.prev_x = e.target_x = 9.0 - 1.8 * col;  // left to right on screen
+        e.pos_y = e.prev_y = e.target_y = 126.6 - 2.5 * row;
+        e.pos_z = e.prev_z = e.target_z = 0.0;
+        e.yaw = e.prev_yaw = e.head_yaw = e.prev_head_yaw = yaw;
+        e.body_yaw = e.prev_body_yaw = yaw;
+        e.body_yaw_init = e.on_ground = true;
+        e.age_ticks = 40;
+        e.height = 1.8f;
+        return e;
+    };
+    constexpr float kCycle = 6.2831853f / 0.6662f;
+    // Rows 0..2: walking, sprinting and sneaking from the side, eight phases, then standing and the front view
+    for (int row = 0; row < 3; ++row) {
+        for (int c = 0; c < 11; ++c) {
+            Entity& e = put(Entity::Kind::PLAYER, c, row, c == 10 ? 180.0f : 90.0f);
+            const bool moving = c < 8 || c == 10;
+            e.limb_swing = static_cast<float>(c % 8) * kCycle / 8.0f;
+            e.limb_swing_amount = e.prev_limb_swing_amount = moving ? (row == 0 ? 0.86f : row == 1 ? 1.0f : 0.26f) : 0.0f;
+            e.anim_sprint = e.prev_anim_sprint = (row == 1 && moving) ? 1.0f : 0.0f;
+            e.anim_sneak = e.prev_anim_sneak = row == 2 ? 1.0f : 0.0f;
+            if (c == 9) e.head_yaw = e.prev_head_yaw = 130.0f;
+        }
+    }
+    // Row 3: held items and actions
+    constexpr int16_t kHeld[11] = {276, 276, 276, 261, 261, 322, 278, 1, 2, 373, 346};
+    for (int c = 0; c < 11; ++c) {
+        Entity& e = put(Entity::Kind::PLAYER, c, 3, 145.0f);
+        e.equipment_id[0] = kHeld[c];
+        if (c == 1) e.swing_progress = e.prev_swing_progress = 0.35f;
+        e.using_item = c == 2 || c == 4 || c == 5;
+        if (c >= 6) {
+            const int16_t first = static_cast<int16_t>(298 + (c - 6) * 4);
+            for (int16_t s = 0; s < 4; ++s) e.equipment_id[4 - s] = static_cast<int16_t>(first + s);
+        }
+        if (c == 3) e.equipment_enchant_mask = 1u;
+        if (c == 9) e.hurt_ticks = 9;
+    }
+    // Row 4: mobs and objects
+    constexpr uint8_t kMobs[9] = {54, 51, 50, 120, 90, 91, 92, 95, 93};
+    for (int c = 0; c < 9; ++c) {
+        Entity& e = put(Entity::Kind::MOB, c, 4, 135.0f);
+        e.mob_type = kMobs[c];
+        if (e.mob_type == 51) e.equipment_id[0] = 261;
+        e.limb_swing = 1.5f;
+        e.limb_swing_amount = e.prev_limb_swing_amount = 0.5f;
+    }
+    Entity& stand = put(Entity::Kind::ARMOR_STAND, 9, 4, 160.0f);
+    stand.height = 1.975f;
+    stand.stand_arms = true;
+    stand.equipment_id[0] = 267;
+    stand.equipment_id[3] = 307;
+    Entity& tnt = put(Entity::Kind::OTHER, 10, 4, 0.0f);
+    tnt.mob_type = 50;
+    tnt.height = 0.98f;
+    tnt.pickable = true;
 }
 
 }  // namespace ss

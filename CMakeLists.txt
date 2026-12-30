@@ -31,6 +31,7 @@ if(SLIPPERSTEVE2_BUILD_TESTS)
         src/game/entities.cpp
         src/game/combat.cpp
         src/game/hud_state.cpp
+        src/net/skin_store.cpp
         src/audio/sound_cues.cpp
         src/render/gui_assets.cpp
         src/render/item_atlas.cpp
@@ -107,6 +108,8 @@ if(SLIPPERSTEVE2_BUILD_CLIENT)
         src/render/world_renderer.cpp
         src/render/entity_renderer.cpp
         src/render/hud_renderer.cpp
+        src/render/item_mesh.cpp
+        src/render/entity_models.cpp
         src/render/gui_assets.cpp
         src/render/item_atlas.cpp
         src/render/particle_renderer.cpp
@@ -119,6 +122,7 @@ if(SLIPPERSTEVE2_BUILD_CLIENT)
         src/game/entities.cpp
         src/game/combat.cpp
         src/game/hud_state.cpp
+        src/net/skin_store.cpp
         src/audio/sound_cues.cpp
         src/game/session.cpp
         src/world/block_palette.cpp

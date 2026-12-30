@@ -673,24 +673,33 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
     particles.scan_world(world, {0.0f, 67.0f, 4.0f}, 42.0f);
 
     ss::EntityRenderer entity_renderer;
-    const bool need_entity_gl = cfg.combat_stress || !window.is_headless();
+    const bool need_entity_gl = cfg.combat_stress || cfg.preset == "poses" || !window.is_headless();
     if (need_entity_gl) {
-        if (!entity_renderer.init()) {
+        if (!entity_renderer.init(cfg.pack_dir, cfg.jar_path)) {
             std::fprintf(stderr, "[showcase] Failed to init EntityRenderer\n");
             return 1;
         }
     }
+    ss::ItemTextureAtlas item_atlas;
+    item_atlas.load(cfg.pack_dir, cfg.jar_path);
     ss::EntityManager combat_em;
-    bool combat_active = cfg.combat_stress;
-    if (combat_active) {
-        ss::populate_combat_stress_entities(combat_em, 0.0f);
-    }
+    bool combat_active = cfg.combat_stress || cfg.preset == "poses";
+    const bool pose_sheet = cfg.preset == "poses";
+    auto fill_entities = [&](float t) {
+        if (pose_sheet) ss::populate_pose_sheet(combat_em);
+        else ss::populate_combat_stress_entities(combat_em, t);
+    };
+    if (combat_active) fill_entities(0.0f);
 
     ss::HudRenderer hud;
     const bool can_draw_hud = !cfg.headless || cfg.show_f3 || cfg.show_hud_in_bench;
     if (can_draw_hud) {
         hud.init(cfg.pack_dir, cfg.jar_path);
     }
+    // Entities can hold items even when the HUD is off, so the atlas always exists
+    if (need_entity_gl && !can_draw_hud) hud.init(cfg.pack_dir, cfg.jar_path);
+    if (need_entity_gl || can_draw_hud) hud.upload_item_atlas(item_atlas.pixels.data());
+    if (need_entity_gl) entity_renderer.set_item_textures(&item_atlas, hud.atlas_tex(), tworld.albedo_arr());
 
     ss::SoundCueEngine audio;
     const bool showcase_audio_ready = !cfg.headless && audio.init(cfg.enable_audio);
@@ -812,7 +821,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         ss::Mat4 lvp{};
         if (draw_ents) {
             entity_renderer.prepare_entities(&tworld.last_frustum(), fp.eye, combat_em, 0.0, -1, 0,
-                                             nullptr, nullptr, false, 8, 0.0f, cfg.capes, tworld.last_lighting().day_factor);
+                                             nullptr, nullptr, false, 8, 0.0f, cfg.capes, cfg.bendy_limbs);
         }
         if (tworld.prepare_shadows(fp, draw_ents, lvp)) {
             entity_renderer.draw_shadow(lvp, 0);
@@ -830,6 +839,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
             elp.capes_enabled = cfg.capes;
             elp.day_factor = wl.day_factor;
             entity_renderer.draw_prepared(fp.view_proj, fp.eye, 0, &elp);
+            entity_renderer.draw_items(fp.view_proj, fp.eye, elp, 0.0f);
         }
         tworld.end_hdr_and_resolve(fp, st, window.target_fbo());
     }
@@ -921,7 +931,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
                     cycle_gfx_option(cfg, 2, 1, combat_active);
                 } else if (ev.evdev_code == KEY_V && !gfx_menu_open) {
                     combat_active = !combat_active;
-                    if (combat_active) ss::populate_combat_stress_entities(combat_em, 0.0f);
+                    if (combat_active) fill_entities(0.0f);
                     else combat_em.clear();
                 } else if (gfx_menu_open) {
                     if (ev.evdev_code == KEY_PAGEDOWN || ev.evdev_code == KEY_PAGEUP) { g_gfx_tab = (g_gfx_tab + (ev.evdev_code == KEY_PAGEDOWN ? 1 : kGfxTabs - 1)) % kGfxTabs; gfx_menu_sel = 0; audio.play(ss::SoundCue::MenuClick); }
@@ -998,7 +1008,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         tworld.set_shadow_res(fp.shadow_res);
 
         if (combat_active) {
-            ss::populate_combat_stress_entities(combat_em, static_cast<float>(t_sec));
+            fill_entities(static_cast<float>(t_sec));
         }
         collect_dyn_lights(eye, -1, combat_active ? &combat_em : nullptr, 0.0, -1,
                            cfg.dynamic_lights, fp.dyn_lights, edl, fp.dyn_light_count);
@@ -1008,7 +1018,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         if (draw_ents) {
             entity_renderer.prepare_entities(&tworld.last_frustum(), fp.eye, combat_em, 0.0, -1, slot % 3u,
                                              nullptr, nullptr, false, 8, static_cast<float>(t_sec),
-                                             cfg.capes, tworld.last_lighting().day_factor);
+                                             cfg.capes, cfg.bendy_limbs);
         }
         if (tworld.prepare_shadows(fp, draw_ents, lvp)) {
             entity_renderer.draw_shadow(lvp, slot % 3u);
@@ -1027,6 +1037,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
             elp.day_factor = wl.day_factor;
             elp.direct_exp = tworld.direct_exposure();
             entity_renderer.draw_prepared(fp.view_proj, fp.eye, slot % 3u, &elp);
+            entity_renderer.draw_items(fp.view_proj, fp.eye, elp, static_cast<float>(t_sec));
             ++st.draw_calls;
         }
         const ss::Vec3 cam_fwd = ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg));
@@ -1296,8 +1307,12 @@ int main(int argc, char** argv) {
     hud.upload_item_atlas(item_atlas.pixels.data());
 
     ss::EntityRenderer entity_renderer;
-    if (streaming_mode && !entity_renderer.init()) {
+    if (streaming_mode && !entity_renderer.init(cfg.pack_dir, cfg.jar_path)) {
         return 1;
+    }
+    if (streaming_mode) {
+        entity_renderer.set_item_textures(&item_atlas, hud.atlas_tex(), use_textured_world ? tworld.albedo_arr() : 0u);
+        tworld.upload_destroy_stages(hud.gui().destroy_stages, hud.gui().destroy_res);
     }
 
     ss::SoundCueEngine audio;
@@ -2631,11 +2646,9 @@ int main(int argc, char** argv) {
                     const float sdt = std::clamp(static_cast<float>(dt_s), 0.001f, 0.1f);
                     const float k_sn = 1.0f - std::exp(-sdt * 14.0f);
                     const float k_sp = 1.0f - std::exp(-sdt * 10.0f);
-                    const float k_ai = 1.0f - std::exp(-sdt * 12.0f);
                     const float k_by = 1.0f - std::exp(-sdt * 11.0f);
                     const float mv = static_cast<float>(std::hypot(session.physics.motion_x, session.physics.motion_z));
-                    const bool sprinting_now = ((live_input.sprint_hold || (toggle_sprint && live_input.forward && mv > 0.16f)) && !live_input.sneak && mv > 0.12f);
-                    const bool airborne = (!session.physics.on_ground && std::fabs(session.physics.motion_y) > 0.03);
+                    const bool sprinting_now = session.physics.is_sprinting && !live_input.sneak;
                     auto wrap_d = [](float d) {
                         while (d < -180.0f) d += 360.0f;
                         while (d >= 180.0f) d -= 360.0f;
@@ -2671,15 +2684,15 @@ int main(int argc, char** argv) {
                     self_ent.prev_swing_progress = self_ent.swing_progress = swing_anim;
                     self_ent.prev_anim_sneak = self_ent.anim_sneak += ((live_input.sneak ? 1.0f : 0.0f) - self_ent.anim_sneak) * k_sn;
                     self_ent.prev_anim_sprint = self_ent.anim_sprint += ((sprinting_now ? 1.0f : 0.0f) - self_ent.anim_sprint) * k_sp;
-                    self_ent.prev_anim_air = self_ent.anim_air += ((airborne ? 1.0f : 0.0f) - self_ent.anim_air) * k_ai;
-                    if (!self_ent.prev_on_ground && session.physics.on_ground) self_ent.land_squash = 1.0f;
-                    else self_ent.land_squash *= std::exp(-sdt * 12.0f);
-                    if (self_ent.land_squash < 0.01f) self_ent.land_squash = 0.0f;
-                    self_ent.prev_land_squash = self_ent.land_squash;
                     self_ent.prev_on_ground = session.physics.on_ground;
 
-                    self_ent.prev_limb_swing_amount = self_ent.limb_swing_amount = std::clamp(mv * 3.5f, 0.0f, 1.0f);
-                    self_ent.limb_swing = walk_bob_phase * 1.4f;
+                    // Same walk cycle other players get, advanced per frame instead of per tick
+                    const float step = std::min(mv * 4.0f, 1.0f);
+                    self_ent.limb_swing_amount += (step - self_ent.limb_swing_amount) * (1.0f - std::exp(-sdt * 10.0f));
+                    self_ent.prev_limb_swing_amount = self_ent.limb_swing_amount;
+                    self_ent.limb_swing += self_ent.limb_swing_amount * sdt * 20.0f;
+                    self_ent.age_ticks = static_cast<int>(session.ticks_sent);
+                    if (const ss::PlayerTextures* t = session.hud_state.player_textures(std::string_view(cfg.username))) self_ent.textures = *t;
                     self_ent.equipment_id[0] = session.inv.held_item().id;
                     self_ent.equipment_damage[0] = session.inv.held_item().damage;
                     self_ent.equipment_rgba[0] = session.inv.held_item().leather_color;
@@ -2702,8 +2715,7 @@ int main(int argc, char** argv) {
                 entity_renderer.prepare_entities(&cur_frustum, cam_eye, session.entities, frame_alpha,
                                                  session.entity_id, online_slot, &world, &palette,
                                                  cfg.entity_culling, cfg.render_distance, t_anim_sec,
-                                                 cfg.capes, tworld.last_lighting().day_factor,
-                                                 cfg.bendy_limbs, self_override,
+                                                 cfg.capes, cfg.bendy_limbs, self_override,
                                                  (camera_mode == 0 && cfg.first_person_body));
             }
             ss::Mat4 lvp{};
@@ -2732,8 +2744,7 @@ int main(int argc, char** argv) {
             elp.direct_exp = tworld.direct_exposure();
             if (online_mode) {
                 entity_renderer.draw_prepared(vp, cam_eye, online_slot, &elp);
-                entity_renderer.draw_dropped_items(vp, cam_eye, &elp, hud.atlas_tex(), &item_atlas,
-                                                   tworld.albedo_arr(), &palette, t_anim_sec);
+                entity_renderer.draw_items(vp, cam_eye, elp, t_anim_sec);
             }
             const ss::Vec3 cfwd = ss::normalize(ss::mc_look_vector(cam_yaw, cam_pitch));
             const ss::Vec3 cright = mc_look_right(cam_yaw);
@@ -2779,10 +2790,14 @@ int main(int argc, char** argv) {
                 }
                 ss::EntityLightParams hand_elp = elp;
                 hand_elp.direct_exp = tworld.last_exposure();
-                const ss::IconUV held_uv = item_atlas.lookup_named(hst.item_id, hst.damage, online_mode && cfg.debug_hand_pose.empty() ? session.inv.held_item().display_name : std::string_view{});
-                entity_renderer.render_first_person_hand(
-                    window.width(), window.height(), hst, online_slot, &hand_elp,
-                    hud.atlas_tex(), &held_uv, tworld.albedo_arr(), &palette);
+                if (const ss::PlayerTextures* t = session.hud_state.player_textures(std::string_view(cfg.username))) hst.textures = *t;
+                hst.item_name = held.display_name;
+                {
+                    const int lx = static_cast<int>(std::floor(eye.x)), ly = static_cast<int>(std::floor(eye.y)), lz = static_cast<int>(std::floor(eye.z));
+                    const float lv = static_cast<float>(std::max(world.get_sky_light(lx, ly, lz), world.get_block_light(lx, ly, lz))) / 15.0f;
+                    hst.light = 0.10f + 0.90f * lv * lv;
+                }
+                entity_renderer.render_first_person_hand(window.width(), window.height(), hst, hand_elp, &palette);
             }
             rm.draw_calls = trs.draw_calls;
             rm.visible_sections = trs.visible_sections;

@@ -28,5 +28,7 @@ CameraPreset get_showcase_preset(const std::string& name);
 
 // Spawns 24 animated combat entities around the showcase village courtyard for worst-case combat FPS tests.
 void populate_combat_stress_entities(EntityManager& em, float time_sec);
+/// Contact sheet for checking models by eye: every phase of each walk cycle, items in hand, mobs and objects (--preset poses).
+void populate_pose_sheet(EntityManager& em);
 
 }  // namespace ss

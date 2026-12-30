@@ -97,6 +97,7 @@ void GameSession::sync_entity_hud_meta() {
             ent.name = resolved;
         }
         ent.spectator = hud_state.is_player_spectator(ent.uuid);
+        if (const PlayerTextures* t = hud_state.player_textures(ent.uuid)) ent.textures = *t;
         uint32_t col = ent.name.empty() ? 0u : hud_state.team_color_for(ent.name);
         if (col == 0u) {
             col = hud_state.player_display_color(ent.uuid);
