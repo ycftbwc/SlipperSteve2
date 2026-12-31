@@ -1140,18 +1140,7 @@ void EntityRenderer::draw_prepared(
     gl::glBindVertexArray(vao_);
 
     const uint32_t base_inst = slot * kMaxBoxes;
-    if (last_opaque_box_count_ > 0u) {
-        if (use_pvp_prog) {
-            gl::glUseProgram(use_dir ? pvp_program_direct_ : pvp_program_);
-            bind_pvp_u(use_dir ? pvp_op_dir_u_ : pvp_op_u_);
-        } else {
-            gl::glUseProgram(use_dir ? program_direct_ : program_);
-            bind_ent_u(use_dir ? ent_op_dir_u_ : ent_op_u_);
-        }
-        gl::glDrawElementsInstancedBaseInstance(
-            GL_TRIANGLES, 36, GL_UNSIGNED_BYTE, nullptr,
-            static_cast<GLsizei>(last_opaque_box_count_), base_inst);
-    }
+    // Armor and outer skin layers first: they cover most of a body, which then fails the depth test before shading
     const uint32_t cu_count = last_box_count_ - last_opaque_box_count_;
     if (cu_count > 0u) {
         if (use_pvp_prog) {
@@ -1164,6 +1153,18 @@ void EntityRenderer::draw_prepared(
         gl::glDrawElementsInstancedBaseInstance(
             GL_TRIANGLES, 36, GL_UNSIGNED_BYTE, nullptr,
             static_cast<GLsizei>(cu_count), base_inst + last_opaque_box_count_);
+    }
+    if (last_opaque_box_count_ > 0u) {
+        if (use_pvp_prog) {
+            gl::glUseProgram(use_dir ? pvp_program_direct_ : pvp_program_);
+            bind_pvp_u(use_dir ? pvp_op_dir_u_ : pvp_op_u_);
+        } else {
+            gl::glUseProgram(use_dir ? program_direct_ : program_);
+            bind_ent_u(use_dir ? ent_op_dir_u_ : ent_op_u_);
+        }
+        gl::glDrawElementsInstancedBaseInstance(
+            GL_TRIANGLES, 36, GL_UNSIGNED_BYTE, nullptr,
+            static_cast<GLsizei>(last_opaque_box_count_), base_inst);
     }
 }
 

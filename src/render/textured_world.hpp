@@ -92,6 +92,7 @@ struct TexturedSectionMesh {
     float bx = 0, by = 0, bz = 0;
     float ex = 8, ey = 8, ez = 8;
     float spawn_sec = -10.0f;
+    uint32_t occ_group = 0;
     bool is_air_only = false;
     bool alive = true;
 };
@@ -195,6 +196,7 @@ struct TexturedRenderStats {
     uint32_t draw_calls = 0;
     uint32_t visible_sections = 0;
     uint64_t quads_drawn = 0;
+    uint64_t quads_hidden = 0;  // behind closer blocks, left to the GPU's visibility test
     uint64_t gpu_elapsed_ns = 0;
     uint64_t cpu_submit_ns = 0;
     bool shadow_rebuilt = false;
@@ -477,6 +479,42 @@ private:
     WorldLightingState last_light_{};
     std::vector<TexturedSectionMesh> sections_;
     std::vector<uint32_t> vis_secs_;
+
+    // Occlusion of whole 32^3 groups. A group that was hidden lately is held back until everything else is drawn, then its
+    // bounding box is tested against that same frame's depth and the GPU itself skips the draw if no pixel passed. Results
+    // read back a few frames later only decide which groups are worth testing, so nothing ever pops in late.
+    struct OccGroup {
+        Vec3 mn{}, mx{};
+        uint64_t frame = 0;
+        uint32_t quads = 0;
+        int32_t draw = -1;       // index into occ_draws_ this frame
+        bool hidden = false;
+        bool keep_visible = false;
+    };
+    struct OccDraw {
+        uint32_t group = 0, query = 0;
+        std::vector<uint32_t> secs;
+    };
+    static constexpr uint32_t kOccLag = 5;         // one more than the frames the GPU can be behind
+    static constexpr uint32_t kOccQueries = 96;    // per frame
+    static constexpr uint32_t kOccMinQuads = 192;  // smaller groups are cheaper to draw than to test
+    uint32_t occ_group_for(const SectionKey& key);
+    void occ_split_visible(const TexturedFrameParams& p, bool enabled);
+    void occ_test_boxes(const TexturedFrameParams& p);
+    /// Draws one kind of geometry of every held back group. `push` appends a section's commands.
+    template <typename Push>
+    void occ_draw_hidden(uint32_t vbo, TexturedRenderStats& stats, Push&& push);
+    uint32_t occ_prog_ = 0;
+    int32_t occ_u_vp_ = -1, occ_u_min_ = -1, occ_u_max_ = -1;
+    uint32_t occ_queries_[kOccLag][kOccQueries]{};
+    std::vector<uint32_t> occ_pending_[kOccLag];   // group per query
+    std::unordered_map<SectionKey, uint32_t, SectionKeyHash> occ_map_;
+    std::vector<OccGroup> occ_groups_;
+    std::vector<uint32_t> occ_frame_groups_;
+    std::vector<uint32_t> occ_retest_;
+    std::vector<OccDraw> occ_draws_;
+    uint32_t occ_draw_count_ = 0;
+    uint64_t occ_frame_ = 0;
 
     struct WorldUniforms {
         int32_t vp = -1, light_vp = -1, eye = -1, sun_dir = -1, sun_col = -1;

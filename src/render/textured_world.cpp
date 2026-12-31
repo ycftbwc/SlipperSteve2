@@ -513,6 +513,22 @@ void main() {
 // ---- Lean vertex shader for opaque blocks ----
 // A big map sends about 300,000 of these vertices per frame, which made them the most expensive part of it. Whatever is
 // the same for the whole frame (ambient light per side, sun and fog colors, exposure) arrives ready-made in uniforms.
+// Bounding box of a section group as one 14-vertex strip, only ever tested against depth
+const char* kOccVS = R"GLSL(#version 460 core
+uniform mat4 uViewProj;
+uniform vec3 uMin;
+uniform vec3 uMax;
+void main() {
+    int b = 1 << gl_VertexID;
+    vec3 c = vec3((0x287A & b) != 0, (0x02AF & b) != 0, (0x31E3 & b) != 0);
+    gl_Position = uViewProj * vec4(mix(uMin, uMax, c), 1.0);
+}
+)GLSL";
+const char* kOccFS = R"GLSL(#version 460 core
+layout(early_fragment_tests) in;
+void main() {}
+)GLSL";
+
 std::string build_world_opaque_lean_vs(bool with_shadows, bool with_dyn) {
     std::string s = "#version 460 core\n";
     if (with_shadows) s += "#define WITH_SHADOWS 1\n";
@@ -561,19 +577,19 @@ uniform float uDynExp;
 
 #ifdef WITH_SHADOWS
 layout(location = 0) out vec3 vPos;
-layout(location = 1) out vec3 vUVLayer;
+layout(location = 1) out vec2 vUV;
 layout(location = 2) out vec3 vShadowLight;
 layout(location = 3) flat out uint vFlags;
-layout(location = 4) flat out vec3 vTintLin;
-layout(location = 5) out vec3 vLightDelta;
+layout(location = 4) flat out vec4 vTintLayer;
+layout(location = 5) out float vSun;
 layout(location = 6) out vec4 vFogRGBA;
 layout(location = 7) out float vShFade;
 layout(location = 8) out vec3 vShadowPos;
 #else
-layout(location = 0) out vec3 vUVLayer;
+layout(location = 0) out vec2 vUV;
 layout(location = 1) out vec3 vTotalLight;
 layout(location = 2) out vec4 vFogRGBA;
-layout(location = 3) flat out vec3 vTintLin;
+layout(location = 3) flat out vec4 vTintLayer;
 layout(location = 4) flat out uint vFlags;
 #ifdef WITH_DYN
 layout(location = 5) out vec3 vPos;
@@ -645,12 +661,12 @@ void main() {
             }
         }
     }
-    vUVLayer = vec3(aUV0 + aUVSize * c, float(layer));
+    vUV = aUV0 + aUVSize * c;
     vFlags = texFlags;
-    vTintLin = vec3(1.0);
+    vTintLayer = vec4(1.0, 1.0, 1.0, float(layer));
     if ((texFlags & 3u) != 0u) {
         vec3 tint = unpackUnorm4x8(aAoTint).yzw;
-        vTintLin = tint * tint * uSeasonTint * ((texFlags & 2u) != 0u ? 1.95 : 1.12);
+        vTintLayer.rgb = tint * tint * uSeasonTint * ((texFlags & 2u) != 0u ? 1.95 : 1.12);
     }
 
 #ifdef WITH_SHADOWS
@@ -668,7 +684,7 @@ void main() {
         if (fade < 0.999) vShadowPos = (uShadowMat * vec4(pos + n * 0.115, 1.0)).xyz;
     }
     vShFade = fade;
-    vLightDelta = uSunLight * sun;
+    vSun = sun;
 #else
     vTotalLight = light + uSunLight * sun;
 #ifdef WITH_DYN
@@ -690,7 +706,7 @@ layout(early_fragment_tests) in;
 layout(binding = 0) uniform sampler2DArray uAlbedoArray;
 layout(binding = 4) uniform sampler2DShadow uShadowMap;
 
-uniform float uShadowEnabled;
+uniform vec3 uSunLight;
 )GLSL";
     if (with_dyn) {
         s += R"GLSL(
@@ -702,11 +718,11 @@ uniform float uDirectExp;
     }
     s += R"GLSL(
 layout(location = 0) in vec3 vPos;
-layout(location = 1) in vec3 vUVLayer;
+layout(location = 1) in vec2 vUV;
 layout(location = 2) in vec3 vShadowLight;
 layout(location = 3) flat in uint vFlags;
-layout(location = 4) flat in vec3 vTintLin;
-layout(location = 5) in vec3 vLightDelta;
+layout(location = 4) flat in vec4 vTintLayer;
+layout(location = 5) in float vSun;
 layout(location = 6) in vec4 vFogRGBA;
 layout(location = 7) in float vShFade;
 layout(location = 8) in vec3 vShadowPos;
@@ -724,18 +740,18 @@ vec3 evalDynLight(vec4 posR, vec4 col, vec3 wp) {
     }
     s += R"GLSL(
 void main() {
-    vec4 alb = texture(uAlbedoArray, vUVLayer);
+    vec4 alb = texture(uAlbedoArray, vec3(vUV, vTintLayer.w));
     if ((vFlags & 2u) != 0u) {
         float lum = dot(alb.rgb, vec3(0.299, 0.587, 0.114));
-        alb.rgb = mix(alb.rgb, vec3(lum) * vTintLin, clamp(alb.a, 0.0, 1.0));
+        alb.rgb = mix(alb.rgb, vec3(lum) * vTintLayer.rgb, clamp(alb.a, 0.0, 1.0));
     } else {
-        alb.rgb *= vTintLin;
+        alb.rgb *= vTintLayer.rgb;
     }
     float shadow = 1.0;
-    if (uShadowEnabled > 0.5 && vShFade < 0.999) {
+    if (vShFade < 0.999) {
         shadow = mix(texture(uShadowMap, vShadowPos), 1.0, vShFade);
     }
-    vec3 totalLight = vShadowLight + vLightDelta * shadow;
+    vec3 totalLight = vShadowLight + uSunLight * (vSun * shadow);
 )GLSL";
     if (with_dyn) {
         if (direct_tonemap) {
@@ -781,10 +797,10 @@ uniform float uDirectExp;
 )GLSL";
     }
     s += R"GLSL(
-layout(location = 0) in vec3 vUVLayer;
+layout(location = 0) in vec2 vUV;
 layout(location = 1) in vec3 vTotalLight;
 layout(location = 2) in vec4 vFogRGBA;
-layout(location = 3) flat in vec3 vTintLin;
+layout(location = 3) flat in vec4 vTintLayer;
 layout(location = 4) flat in uint vFlags;
 )GLSL";
     if (with_dyn) {
@@ -801,12 +817,12 @@ vec3 evalDynLight(vec4 posR, vec4 col, vec3 wp) {
 layout(location = 0) out vec4 outColor;
 
 void main() {
-    vec4 alb = texture(uAlbedoArray, vUVLayer);
+    vec4 alb = texture(uAlbedoArray, vec3(vUV, vTintLayer.w));
     if ((vFlags & 2u) != 0u) {
         float lum = dot(alb.rgb, vec3(0.299, 0.587, 0.114));
-        alb.rgb = mix(alb.rgb, vec3(lum) * vTintLin, clamp(alb.a, 0.0, 1.0));
+        alb.rgb = mix(alb.rgb, vec3(lum) * vTintLayer.rgb, clamp(alb.a, 0.0, 1.0));
     } else {
-        alb.rgb *= vTintLin;
+        alb.rgb *= vTintLayer.rgb;
     }
     vec3 totalLight = vTotalLight;
 )GLSL";
@@ -4382,6 +4398,12 @@ bool TexturedWorldRenderer::create_shaders() {
     load_wu(tr_direct_prog_, tr_dir_u_);
     tr_dir_u_wave_cs_ = gl::glGetUniformLocation(tr_direct_prog_, "uWaveCS");
 
+    occ_prog_ = gl::build_or_load_cached_program("tworld_occ_v1", kOccVS, kOccFS);
+    if (!occ_prog_) return false;
+    occ_u_vp_ = gl::glGetUniformLocation(occ_prog_, "uViewProj");
+    occ_u_min_ = gl::glGetUniformLocation(occ_prog_, "uMin");
+    occ_u_max_ = gl::glGetUniformLocation(occ_prog_, "uMax");
+
     sky_bake_prog_ = gl::build_or_load_cached_program("tworld_sky_bake_v1", kSkyBakeVS, kSkyBakeFS);
     if (!sky_bake_prog_) return false;
     sb_u_sun_dir_ = gl::glGetUniformLocation(sky_bake_prog_, "uSunDir");
@@ -4918,6 +4940,7 @@ bool TexturedWorldRenderer::init_common(uint32_t win_w, uint32_t win_h, const st
     mdi_ptr_ = static_cast<DrawArraysIndirectCommand*>(gl::glMapNamedBufferRange(mdi_vbo_, 0, mdi_bytes, mdi_flags));
 
     gl::glGenQueries(1, &gpu_query_);
+    for (auto& ring : occ_queries_) gl::glGenQueries(static_cast<GLsizei>(kOccQueries), ring);
     gl::glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
     gl::glDisable(GL_DITHER);
     return true;
@@ -5021,6 +5044,9 @@ void TexturedWorldRenderer::upload_world_from_chunks(const ChunkWorld& world, co
     std::vector<TexturedQuad> all_op, all_cuc, all_cu, all_fl, all_tr;
     sections_.clear();
     section_map_.clear();
+    occ_map_.clear();
+    occ_groups_.clear();
+    for (auto& pending : occ_pending_) pending.clear();
     free_sections_.clear();
     live_section_count_ = 0;
 
@@ -5036,6 +5062,7 @@ void TexturedWorldRenderer::upload_world_from_chunks(const ChunkWorld& world, co
             sm.bz = static_cast<float>(sm.oz) + 8.0f;
             sm.ex = 8.5f; sm.ey = 8.5f; sm.ez = 8.5f;
             sm.spawn_sec = -10.0f;
+            sm.occ_group = occ_group_for(sm.key);
             sm.alive = true;
             if (!col.sections[sy]) {
                 sm.is_air_only = true;
@@ -5209,6 +5236,7 @@ void TexturedWorldRenderer::upsert_section(const SectionKey& key, const Textured
     sm.is_air_only = false;
     sm.alive = true;
     sm.spawn_sec = is_new ? now_sec : -10.0f;
+    sm.occ_group = occ_group_for(key);
     if (is_new) link_neighbors(idx);
 
     // Pack all 7 opaque face buckets in octant-coalesced order [+X,+Y,+Z,-X,-Y,-Z,bevel] with tight cull planes!
@@ -5283,6 +5311,9 @@ void TexturedWorldRenderer::clear_sections() {
     if (!streaming_) return;
     sections_.clear();
     section_map_.clear();
+    occ_map_.clear();
+    occ_groups_.clear();
+    for (auto& pending : occ_pending_) pending.clear();
     free_sections_.clear();
     op_pool_.reset(); cuc_pool_.reset(); cu_pool_.reset(); fl_pool_.reset(); tr_pool_.reset();
     op_count_ = cuc_count_ = cu_count_ = fl_count_ = tr_count_ = 0;
@@ -5486,6 +5517,134 @@ void TexturedWorldRenderer::end_entity_shadow_pass() {
     gl::glBindFramebuffer(GL_FRAMEBUFFER, direct_pvp_active_ ? last_target_fbo_ : hdr_fbo_);
     if (direct_pvp_active_) gl::glViewport(0, 0, static_cast<GLsizei>(win_w_), static_cast<GLsizei>(win_h_));
     else gl::glViewport(0, 0, static_cast<GLsizei>(hdr_w_), static_cast<GLsizei>(hdr_h_));
+}
+
+uint32_t TexturedWorldRenderer::occ_group_for(const SectionKey& key) {
+    const SectionKey g{key.cx >> 1, key.sy >> 1, key.cz >> 1};
+    const auto [it, fresh] = occ_map_.try_emplace(g, static_cast<uint32_t>(occ_groups_.size()));
+    if (fresh) occ_groups_.emplace_back();
+    return it->second;
+}
+
+void TexturedWorldRenderer::occ_split_visible(const TexturedFrameParams& p, bool enabled) {
+    ++occ_frame_;
+    occ_draw_count_ = 0;
+    occ_retest_.clear();
+    occ_frame_groups_.clear();
+
+    // What the tests of a few frames ago said; the GPU is long done with them
+    const uint32_t ring = static_cast<uint32_t>(occ_frame_ % kOccLag);
+    for (size_t i = 0; i < occ_pending_[ring].size(); ++i) {
+        GLint ready = 0;
+        gl::glGetQueryObjectiv(occ_queries_[ring][i], GL_QUERY_RESULT_AVAILABLE, &ready);
+        GLuint64 any = 1;
+        if (ready) gl::glGetQueryObjectui64v(occ_queries_[ring][i], GL_QUERY_RESULT, &any);
+        if (occ_pending_[ring][i] < occ_groups_.size()) occ_groups_[occ_pending_[ring][i]].hidden = (any == 0u);
+    }
+    occ_pending_[ring].clear();
+    if (!enabled || !p.occlusion_culling || !mdi_ptr_) return;
+
+    for (const uint32_t idx : vis_secs_) {
+        const TexturedSectionMesh& sm = sections_[idx];
+        OccGroup& g = occ_groups_[sm.occ_group];
+        const Vec3 mn{sm.bx - sm.ex, sm.by - sm.ey, sm.bz - sm.ez}, mx{sm.bx + sm.ex, sm.by + sm.ey, sm.bz + sm.ez};
+        if (g.frame != occ_frame_) {
+            g.frame = occ_frame_;
+            g.mn = mn;
+            g.mx = mx;
+            g.quads = 0;
+            g.draw = -1;
+            g.keep_visible = false;
+            occ_frame_groups_.push_back(sm.occ_group);
+        } else {
+            g.mn = {std::min(g.mn.x, mn.x), std::min(g.mn.y, mn.y), std::min(g.mn.z, mn.z)};
+            g.mx = {std::max(g.mx.x, mx.x), std::max(g.mx.y, mx.y), std::max(g.mx.z, mx.z)};
+        }
+        for (const uint32_t n : sm.op_count) g.quads += n;
+        g.quads += sm.cuc_count + sm.cu_count + sm.tr_count;
+        // Sections with their own shader state this frame stay on the normal path
+        if (sm.spawn_sec > -1.0f) g.keep_visible = true;
+        for (int i = 0; i < last_light_.dyn_light_count && !g.keep_visible; ++i) {
+            const DynamicLight& l = p.dyn_lights[i];
+            const float dx = l.pos.x - std::clamp(l.pos.x, mn.x, mx.x), dy = l.pos.y - std::clamp(l.pos.y, mn.y, mx.y),
+                        dz = l.pos.z - std::clamp(l.pos.z, mn.z, mx.z);
+            g.keep_visible = dx * dx + dy * dy + dz * dz <= l.radius * l.radius;
+        }
+    }
+    bool any_hidden = false;
+    for (const uint32_t gi : occ_frame_groups_) {
+        OccGroup& g = occ_groups_[gi];
+        const float dx = p.eye.x - std::clamp(p.eye.x, g.mn.x, g.mx.x), dy = p.eye.y - std::clamp(p.eye.y, g.mn.y, g.mx.y),
+                    dz = p.eye.z - std::clamp(p.eye.z, g.mn.z, g.mx.z);
+        // Within 24 blocks a box is rarely hidden, and short flora and relief shading live there
+        if (g.keep_visible || g.quads < kOccMinQuads || dx * dx + dy * dy + dz * dz < 576.0f) continue;
+        if (occ_draw_count_ + occ_retest_.size() >= kOccQueries) break;
+        if (g.hidden) {
+            if (occ_draws_.size() <= occ_draw_count_) occ_draws_.emplace_back();
+            OccDraw& d = occ_draws_[occ_draw_count_];
+            d.group = gi;
+            d.secs.clear();
+            g.draw = static_cast<int32_t>(occ_draw_count_++);
+            any_hidden = true;
+        } else if ((occ_frame_ + gi * 5u) % 12u == 0u) {
+            occ_retest_.push_back(gi);
+        }
+    }
+    if (!any_hidden) return;
+    size_t w = 0;
+    for (const uint32_t idx : vis_secs_) {
+        const int32_t draw = occ_groups_[sections_[idx].occ_group].draw;
+        if (draw >= 0) occ_draws_[static_cast<size_t>(draw)].secs.push_back(idx);
+        else vis_secs_[w++] = idx;
+    }
+    vis_secs_.resize(w);
+}
+
+void TexturedWorldRenderer::occ_test_boxes(const TexturedFrameParams& p) {
+    if (occ_draw_count_ == 0u && occ_retest_.empty()) return;
+    const uint32_t ring = static_cast<uint32_t>(occ_frame_ % kOccLag);
+    gl::glUseProgram(occ_prog_);
+    gl::glUniformMatrix4fv(occ_u_vp_, 1, GL_FALSE, p.view_proj.m);
+    gl::glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    gl::glDepthMask(GL_FALSE);
+    gl::glDisable(GL_CULL_FACE);
+    gl::glBindVertexArray(dummy_vao_);
+    auto test = [&](uint32_t gi) {
+        const OccGroup& g = occ_groups_[gi];
+        const uint32_t q = occ_queries_[ring][occ_pending_[ring].size()];
+        occ_pending_[ring].push_back(gi);
+        // Swaying plants and waves reach a little past their mesh
+        gl::glUniform3f(occ_u_min_, g.mn.x - 0.3f, g.mn.y - 0.3f, g.mn.z - 0.3f);
+        gl::glUniform3f(occ_u_max_, g.mx.x + 0.3f, g.mx.y + 0.3f, g.mx.z + 0.3f);
+        gl::glBeginQuery(GL_ANY_SAMPLES_PASSED_CONSERVATIVE, q);
+        gl::glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 14, 1);
+        gl::glEndQuery(GL_ANY_SAMPLES_PASSED_CONSERVATIVE);
+        return q;
+    };
+    for (uint32_t i = 0; i < occ_draw_count_; ++i) occ_draws_[i].query = test(occ_draws_[i].group);
+    for (const uint32_t gi : occ_retest_) test(gi);
+    gl::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    gl::glDepthMask(GL_TRUE);
+    gl::glEnable(GL_CULL_FACE);
+    gl::glBindVertexArray(quad_vao_);
+}
+
+template <typename Push>
+void TexturedWorldRenderer::occ_draw_hidden(uint32_t vbo, TexturedRenderStats& stats, Push&& push) {
+    if (occ_draw_count_ == 0u || !vbo) return;
+    gl::glVertexArrayVertexBuffer(quad_vao_, 0, vbo, 0, static_cast<GLsizei>(sizeof(TexturedQuad)));
+    for (uint32_t i = 0; i < occ_draw_count_; ++i) {
+        const uint32_t start = mdi_cursor_;
+        for (const uint32_t idx : occ_draws_[i].secs) push(sections_[idx]);
+        const uint32_t n = mdi_cursor_ - start;
+        if (n == 0u) continue;
+        gl::glBeginConditionalRender(occ_draws_[i].query, GL_QUERY_WAIT);
+        gl::glMultiDrawArraysIndirect(GL_TRIANGLE_STRIP,
+                                      reinterpret_cast<const void*>(static_cast<uintptr_t>(start) * sizeof(DrawArraysIndirectCommand)),
+                                      static_cast<GLsizei>(n), 0);
+        gl::glEndConditionalRender();
+        ++stats.draw_calls;
+    }
 }
 
 TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFrameParams& p) {
@@ -5847,6 +6006,8 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
         return false;
     };
 
+    occ_split_visible(p, !(p.wetness > 0.01f || p.underwater || p.in_lava));
+
     const uint32_t slot_end = (mdi_slot_ + 1u) * kMaxMdiCmds;
     auto push_op_cmds = [&](const TexturedSectionMesh& sm, uint64_t& q_acc) {
         const bool vis_f[7] = {
@@ -6001,6 +6162,16 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
                 }
             }
         }
+
+        occ_test_boxes(p);
+        if (occ_draw_count_ > 0u) {
+            gl::glUseProgram(lean_prog);
+            bind_world_uniforms(lean_u);
+            if (!pvp_lean && lean_u.dyn_vtx_start >= 0) gl::glUniform1i(lean_u.dyn_vtx_start, 1);
+            occ_draw_hidden(op_vbo_, stats, [&](const TexturedSectionMesh& sm) { push_op_cmds(sm, stats.quads_hidden); });
+        }
+    } else {
+        occ_draw_count_ = 0;
     }
 
     // Cutout passes: culled leaves/spawner (GL_CULL_FACE ON — halves overdraw!) + double-sided plants + <=20m flora
@@ -6033,6 +6204,9 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
                     static_cast<GLsizei>(cc), 0);
                 ++stats.draw_calls; stats.quads_drawn += cq;
             }
+            occ_draw_hidden(cuc_vbo_, stats, [&](const TexturedSectionMesh& sm) {
+                if (sm.cuc_count > 0u && mdi_cursor_ < slot_end) mdi_ptr_[mdi_cursor_++] = {4u, sm.cuc_count, 0u, sm.cuc_first};
+            });
         }
         gl::glDisable(GL_CULL_FACE);
         if (cu_vbo_ && cu_count_ > 0u && mdi_ptr_) {
@@ -6053,6 +6227,9 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
                     static_cast<GLsizei>(cc), 0);
                 ++stats.draw_calls; stats.quads_drawn += cq;
             }
+            occ_draw_hidden(cu_vbo_, stats, [&](const TexturedSectionMesh& sm) {
+                if (sm.cu_count > 0u && mdi_cursor_ < slot_end) mdi_ptr_[mdi_cursor_++] = {4u, sm.cu_count, 0u, sm.cu_first};
+            });
         }
         if (fl_vbo_ && fl_count_ > 0u && mdi_ptr_) {
             const uint32_t cs = mdi_cursor_;
@@ -6194,6 +6371,13 @@ void TexturedWorldRenderer::draw_translucent_pass(const TexturedFrameParams& p,
                 reinterpret_cast<const void*>(static_cast<uintptr_t>(ts) * sizeof(DrawArraysIndirectCommand)),
                 static_cast<GLsizei>(tc), 0);
             ++stats.draw_calls; stats.quads_drawn += tq;
+        }
+        if (occ_draw_count_ > 0u) {
+            gl::glBindVertexArray(quad_vao_);
+            gl::glBindBuffer(GL_DRAW_INDIRECT_BUFFER, mdi_vbo_);
+            occ_draw_hidden(tr_vbo_, stats, [&](const TexturedSectionMesh& sm) {
+                if (sm.tr_count > 0u && mdi_cursor_ < slot_end) mdi_ptr_[mdi_cursor_++] = {4u, sm.tr_count, 0u, sm.tr_first};
+            });
         }
         gl::glDisable(GL_BLEND);
         gl::glDepthMask(GL_TRUE);
@@ -6411,6 +6595,11 @@ void TexturedWorldRenderer::destroy() {
     }
     if (query_active_) { gl::glEndQuery(GL_TIME_ELAPSED); query_active_ = false; }
     if (gpu_query_) { gl::glDeleteQueries(1, &gpu_query_); gpu_query_ = 0; }
+    for (auto& ring : occ_queries_) {
+        if (ring[0]) gl::glDeleteQueries(static_cast<GLsizei>(kOccQueries), ring);
+        std::fill(std::begin(ring), std::end(ring), 0u);
+    }
+    if (occ_prog_) { gl::glDeleteProgram(occ_prog_); occ_prog_ = 0; }
     if (op_vbo_) { gl::glDeleteBuffers(1, &op_vbo_); op_vbo_ = 0; }
     if (cuc_vbo_) { gl::glDeleteBuffers(1, &cuc_vbo_); cuc_vbo_ = 0; }
     if (cu_vbo_) { gl::glDeleteBuffers(1, &cu_vbo_); cu_vbo_ = 0; }

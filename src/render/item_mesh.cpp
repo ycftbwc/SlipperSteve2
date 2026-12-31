@@ -102,7 +102,7 @@ void main() {
 constexpr float kHalfDepth = 0.5f / 16.0f;
 
 void push_quad(std::vector<ItemMeshRenderer::Vertex>& out, const Vec3 (&p)[4], const float (&uv)[4][2], const Vec3& n, uint8_t face) {
-    for (const int i : {0, 1, 2, 0, 2, 3}) {
+    for (int i = 0; i < 4; ++i) {
         ItemMeshRenderer::Vertex v{};
         v.pos[0] = p[i].x;
         v.pos[1] = p[i].y;
@@ -143,12 +143,25 @@ bool ItemMeshRenderer::is_block_model(int16_t id) {
     }
 }
 
-void ItemMeshRenderer::build_sprite(const uint8_t* rgba, uint32_t stride, uint32_t size, std::vector<Vertex>& out) {
-    const int n = static_cast<int>(size);
-    const float px = 1.0f / static_cast<float>(size);
-    auto solid = [&](int x, int y) {
-        return x >= 0 && y >= 0 && x < n && y < n && rgba[(static_cast<size_t>(y) * stride + static_cast<size_t>(x)) * 4u + 3u] >= 90u;
-    };
+void ItemMeshRenderer::build_sprite(const uint8_t* rgba, uint32_t stride, uint32_t size, uint32_t cell, std::vector<Vertex>& out) {
+    const int step = static_cast<int>(std::max(cell, 1u));
+    const int n = static_cast<int>(size) / step;
+    const float px = 1.0f / static_cast<float>(n);
+    // A coarse cell is solid once half of its pixels are
+    std::vector<uint8_t> mask(static_cast<size_t>(n) * static_cast<size_t>(n));
+    if (cell > 0u) {
+        for (int y = 0; y < n; ++y) {
+            for (int x = 0; x < n; ++x) {
+                int hits = 0;
+                for (int k = 0; k < step * step; ++k) {
+                    const size_t sx = static_cast<size_t>(x * step + k % step), sy = static_cast<size_t>(y * step + k / step);
+                    hits += rgba[(sy * stride + sx) * 4u + 3u] >= 90u;
+                }
+                mask[static_cast<size_t>(y * n + x)] = hits * 2 >= step * step;
+            }
+        }
+    }
+    auto solid = [&](int x, int y) { return x >= 0 && y >= 0 && x < n && y < n && mask[static_cast<size_t>(y * n + x)] != 0u; };
     constexpr float z = kHalfDepth;
     // A hair inside the icon, so rounding at the border never samples its neighbor in the atlas
     constexpr float a0 = 0.002f, a1 = 1.0f - a0;
@@ -157,6 +170,7 @@ void ItemMeshRenderer::build_sprite(const uint8_t* rgba, uint32_t stride, uint32
     push_quad(out, {{0.5f, -0.5f, -z}, {-0.5f, -0.5f, -z}, {-0.5f, 0.5f, -z}, {0.5f, 0.5f, -z}},
               {{a1, a1}, {a0, a1}, {a0, a0}, {a1, a0}}, {0, 0, -1}, 1);
 
+    if (cell == 0u) return;
     // Side faces: one quad per run of outline pixels, colored by the pixel it belongs to
     for (int line = 0; line < n; ++line) {
         for (int side = 0; side < 4; ++side) {
@@ -206,6 +220,13 @@ bool ItemMeshRenderer::init() {
 
     gl::glCreateBuffers(1, &vbo_);
     gl::glNamedBufferStorage(vbo_, static_cast<GLsizeiptr>(kMaxVertices * sizeof(Vertex)), nullptr, GL_DYNAMIC_STORAGE_BIT);
+    std::vector<uint16_t> idx;
+    idx.reserve(kMaxMeshQuads * 6u);
+    for (uint32_t q = 0; q < kMaxMeshQuads; ++q) {
+        for (const uint32_t c : {0u, 1u, 2u, 0u, 2u, 3u}) idx.push_back(static_cast<uint16_t>(q * 4u + c));
+    }
+    gl::glCreateBuffers(1, &ibo_);
+    gl::glNamedBufferStorage(ibo_, static_cast<GLsizeiptr>(idx.size() * sizeof(uint16_t)), idx.data(), 0);
     const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
     const GLsizeiptr bytes = static_cast<GLsizeiptr>(kSlots * kMaxInstances * sizeof(Instance));
     gl::glCreateBuffers(1, &inst_vbo_);
@@ -217,6 +238,7 @@ bool ItemMeshRenderer::init() {
     gl::glVertexArrayVertexBuffer(vao_, 0, vbo_, 0, static_cast<GLsizei>(sizeof(Vertex)));
     gl::glVertexArrayVertexBuffer(vao_, 1, inst_vbo_, 0, static_cast<GLsizei>(sizeof(Instance)));
     gl::glVertexArrayBindingDivisor(vao_, 1, 1);
+    gl::glVertexArrayElementBuffer(vao_, ibo_);
     auto attrib = [&](GLuint loc, GLuint binding, GLint n, GLenum type, GLboolean norm, size_t off) {
         gl::glEnableVertexArrayAttrib(vao_, loc);
         gl::glVertexArrayAttribFormat(vao_, loc, n, type, norm, static_cast<GLuint>(off));
@@ -237,7 +259,7 @@ bool ItemMeshRenderer::init() {
 void ItemMeshRenderer::destroy() {
     if (inst_vbo_ && inst_ptr_) gl::glUnmapNamedBuffer(inst_vbo_);
     inst_ptr_ = nullptr;
-    for (uint32_t* b : {&vbo_, &inst_vbo_}) {
+    for (uint32_t* b : {&vbo_, &ibo_, &inst_vbo_}) {
         if (*b) gl::glDeleteBuffers(1, b);
         *b = 0;
     }
@@ -261,13 +283,15 @@ const ItemMeshRenderer::Mesh* ItemMeshRenderer::mesh_for(uint32_t key) {
         build_cube(scratch_);
     } else {
         constexpr uint32_t t = ItemTextureAtlas::kTile;
-        const uint32_t x = (key % ItemTextureAtlas::kCols) * t, y = (key / ItemTextureAtlas::kCols) * t;
-        build_sprite(&atlas_->pixels[(static_cast<size_t>(y) * ItemTextureAtlas::kAtlasW + x) * 4u], ItemTextureAtlas::kAtlasW, t, scratch_);
+        constexpr uint32_t kCell[4] = {1u, 2u, 4u, 0u};
+        const uint32_t tile = key & ((1u << kLodShift) - 1u);
+        const uint32_t x = (tile % ItemTextureAtlas::kCols) * t, y = (tile / ItemTextureAtlas::kCols) * t;
+        build_sprite(&atlas_->pixels[(static_cast<size_t>(y) * ItemTextureAtlas::kAtlasW + x) * 4u], ItemTextureAtlas::kAtlasW, t, kCell[key >> kLodShift], scratch_);
     }
     const uint32_t n = static_cast<uint32_t>(scratch_.size());
-    if (vertex_end_ + n > kMaxVertices) return nullptr;
+    if (vertex_end_ + n > kMaxVertices || n > kMaxMeshQuads * 4u) return nullptr;
     gl::glNamedBufferSubData(vbo_, static_cast<GLintptr>(vertex_end_ * sizeof(Vertex)), static_cast<GLsizeiptr>(n * sizeof(Vertex)), scratch_.data());
-    const Mesh m{vertex_end_, n};
+    const Mesh m{vertex_end_, n / 4u * 6u};
     vertex_end_ += n;
     return &meshes_.emplace(key, m).first->second;
 }
@@ -308,6 +332,13 @@ void ItemMeshRenderer::add(const Mat4& model, int16_t id, int16_t damage, std::s
 
 void ItemMeshRenderer::flush(const Mat4& view_proj, const Vec3& eye, const EntityLightParams& lp, bool first_person, float time_sec) {
     if (queue_.empty()) return;
+    if (!first_person) {
+        for (Queued& q : queue_) {
+            if (q.mesh_key == kBlockKey) continue;
+            const float dx = q.inst.m[3] - eye.x, dy = q.inst.m[7] - eye.y, dz = q.inst.m[11] - eye.z;
+            q.mesh_key |= lod_for(dx * dx + dy * dy + dz * dz) << kLodShift;
+        }
+    }
     std::sort(queue_.begin(), queue_.end(), [](const Queued& a, const Queued& b) { return a.mesh_key < b.mesh_key; });
     slot_ = (slot_ + 1u) % kSlots;
     const uint32_t base = slot_ * kMaxInstances;
@@ -341,8 +372,8 @@ void ItemMeshRenderer::flush(const Mat4& view_proj, const Vec3& eye, const Entit
         size_t j = i + 1;
         while (j < queue_.size() && queue_[j].mesh_key == queue_[i].mesh_key) ++j;
         if (const Mesh* m = mesh_for(queue_[i].mesh_key)) {
-            gl::glDrawArraysInstancedBaseInstance(GL_TRIANGLES, static_cast<GLint>(m->first), static_cast<GLsizei>(m->count),
-                                                  static_cast<GLsizei>(j - i), base + static_cast<uint32_t>(i));
+            gl::glDrawElementsInstancedBaseVertexBaseInstance(GL_TRIANGLES, static_cast<GLsizei>(m->count), GL_UNSIGNED_SHORT, nullptr,
+                                                              static_cast<GLsizei>(j - i), static_cast<GLint>(m->first), base + static_cast<uint32_t>(i));
         }
         i = j;
     }

@@ -43,8 +43,11 @@ public:
     void flush(const Mat4& view_proj, const Vec3& eye, const EntityLightParams& light, bool first_person, float time_sec);
 
     static bool is_block_model(int16_t id);
-    /// Builds the extruded model of one square RGBA image (`stride` pixels per row). UVs are 0..1 inside the image.
-    static void build_sprite(const uint8_t* rgba, uint32_t stride, uint32_t size, std::vector<Vertex>& out);
+    /// Builds the extruded model of one square RGBA image (`stride` pixels per row), four vertices per quad. UVs are 0..1
+    /// inside the image. `cell` is the outline resolution in pixels: 1 follows every pixel, 0 leaves the sides out.
+    static void build_sprite(const uint8_t* rgba, uint32_t stride, uint32_t size, uint32_t cell, std::vector<Vertex>& out);
+    /// Outline detail for an item this far away: a coarser step is only used once it is about a screen pixel.
+    static uint32_t lod_for(float dist2) { return dist2 < 20.0f ? 0u : dist2 < 80.0f ? 1u : dist2 < 400.0f ? 2u : 3u; }
 
 private:
     struct Instance {
@@ -56,7 +59,7 @@ private:
     };
     static_assert(sizeof(Instance) == 84);
     struct Mesh {
-        uint32_t first = 0, count = 0;
+        uint32_t first = 0, count = 0;  // vertices, indices
     };
     struct Queued {
         uint32_t mesh_key;
@@ -67,12 +70,14 @@ private:
     static constexpr uint32_t kMaxInstances = 512;
     static constexpr uint32_t kMaxVertices = 262144;
     static constexpr uint32_t kBlockKey = 0xFFFFFFFFu;
+    static constexpr uint32_t kLodShift = 24;
+    static constexpr uint32_t kMaxMeshQuads = 16384;  // what 16-bit indices reach
 
     const Mesh* mesh_for(uint32_t key);
 
     const ItemTextureAtlas* atlas_ = nullptr;
     uint32_t atlas_tex_ = 0, block_array_ = 0;
-    uint32_t program_ = 0, vao_ = 0, vbo_ = 0, inst_vbo_ = 0;
+    uint32_t program_ = 0, vao_ = 0, vbo_ = 0, ibo_ = 0, inst_vbo_ = 0;
     Instance* inst_ptr_ = nullptr;
     uint32_t slot_ = 0, vertex_end_ = 0;
     std::unordered_map<uint32_t, Mesh> meshes_;

@@ -1611,6 +1611,7 @@ int main(int argc, char** argv) {
     float last_hover_pitch = 1e9f;
     uint32_t online_slot = 0;
     uint32_t last_vis_sections = 0;
+    uint64_t last_quads_drawn = 0, last_quads_hidden = 0;
     float adaptive_scale = cfg.effective_render_scale(window.width(), window.height());
     double ewma_gpu_ms = 8.0;
     int adapt_slow_frames = 0;
@@ -2797,6 +2798,8 @@ int main(int argc, char** argv) {
             }
             rm.draw_calls = trs.draw_calls;
             rm.visible_sections = trs.visible_sections;
+            last_quads_drawn = trs.quads_drawn;
+            last_quads_hidden = trs.quads_hidden;
             rm.gpu_elapsed_ns = trs.gpu_elapsed_ns;
             rm.cpu_submit_ns = trs.cpu_submit_ns;
             last_vis_sections = trs.visible_sections;
@@ -3595,10 +3598,10 @@ int main(int argc, char** argv) {
             if (!offline_bench) {
                 const double rss_mib = static_cast<double>(ss::read_rss_kib()) / 1024.0;
                 const uint64_t q = use_textured_world ? tworld.total_quads() : renderer.total_quads();
-                std::printf("[live] %.1f FPS | chunks=%zu quads=%llu vis=%u | gpu=%.3f ms | RSS=%.1f MiB\n",
+                std::printf("[live] %.1f FPS | chunks=%zu quads=%llu drawn=%llu hidden=%llu vis=%u | gpu=%.3f ms | RSS=%.1f MiB\n",
                             live_fps, world.chunk_count(),
-                            static_cast<unsigned long long>(q),
-                            rm.visible_sections, live_gpu_ms, rss_mib);
+                            static_cast<unsigned long long>(q), static_cast<unsigned long long>(last_quads_drawn),
+                            static_cast<unsigned long long>(last_quads_hidden), rm.visible_sections, live_gpu_ms, rss_mib);
             }
             t_last_report = t_frame_end;
             report_frames = 0;
