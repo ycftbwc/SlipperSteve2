@@ -15,7 +15,20 @@ python3 tools/ci_fetch.py
 ## Quick Start
 
 ```bash
-# Baseline / showcase run
-./bin/slippersteve2 --benchmark --chunks 8
-./bin/slippersteve2 --screenshot captures/test.png --camera 0,72,-28,0,15
+# Play (vanilla HUD, balanced quality)
+./bin/slippersteve2 --connect play.example.net --username NAME
+
+# Lowest input delay without tearing: one frame per refresh, sent just before it
+./bin/slippersteve2 --connect play.example.net --username NAME --vsync
+
+# More FPS: no shadows
+./bin/slippersteve2 --connect play.example.net --username NAME --quality pvp
+
+# Smaller or bigger HUD
+./bin/slippersteve2 --connect play.example.net --username NAME --gui-scale 1
+
+# Silent benchmark without a window
+./bin/slippersteve2 --headless --no-audio --benchmark --chunks 8
 ```
+
+`--help` lists every option. The first start after an update compiles shaders and takes longer; later starts take about half a second.

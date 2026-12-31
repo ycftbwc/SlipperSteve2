@@ -553,6 +553,8 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 "  --zoom-factor F         Zoom multiplier for C key (default 3.5)\n"
                 "  --f3 / --cinematic      Start with F3 debug / F8 cinematic camera\n"
                 "  --fps-hud/--no-fps-hud  Compact top-left FPS pill (Sodium Extra)\n"
+                "  --gui-scale 1|2|3       Size of the vanilla HUD (default 2)\n"
+                "  --hud-theme NAME        vanilla or one of the custom looks (default vanilla)\n"
                 "  --legacy-flat           Force Phase 0 flat renderer in online mode\n"
                 "  --log-gl-caps           Log GPU texture/compression/anisotropy caps\n"
                 "  --headless              Silent offscreen UHD 605 EGL mode (no window/audio)\n");

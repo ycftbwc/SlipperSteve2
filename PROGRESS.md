@@ -1,6 +1,6 @@
 # SlipperSteve2 - Progress & Benchmark Log
 
-Last updated: 2026-12-29
+Last updated: 2026-12-31
 Repository: https://github.com/ycftbwc/SlipperSteve2
 Forked from: https://github.com/ycftbwc/SlipperSteve (`cf60503`)
 Latest CI-verified binary commit: `8d41492` (`CI run 52515057433` **GREEN**, `1,033,432 B`, sha256 `58b5dd32ed29fe981c776362c1c1bf37bbc37f3f4eeca712cf798c35ef1977d8`, `AVX_COUNT=0`, zero `libX11`/`libGLX`/`libGL.so` linkage)
@@ -361,3 +361,30 @@ All 3 tests loaded `faithful_64_skins.bin` (`128x128x12`) cleanly in online mode
   - `demo_sugarcane.png`: 3-tall sugar cane and double tallgrass align seamlessly across vertical block boundaries with zero seam gap or dark banding; slabs, stairs, rails, ladder, chest, bed, and crops render intact.
   - `pika_balanced.png`: sharp shadows, crisp capes and 3D ground items, matched tone curve, clean HUD and held compass.
   - `big_map_balanced.png` & `big_map_pvp.png`: ornate cathedral, skybridge, stained glass, slabs, stairs, fences, cobble walls, giant 2×2 trees, sugar cane rows, and 60 hub players render with zero missing exterior faces, matching `balanced` vs `pvp` tone parity, and crisp shadows in `balanced`.
+
+## Phase 9 — Rework of every earlier request, upstream merge (`wip/rework`)
+
+- **Upstream**: merged SlipperSteve `eb908b8` (sky reuse, vblank-paced `--vsync`, exact ladders, reach and shapes, greedy merge across hidden cells, `--lobby N` mock).
+- **Animations**: players use the original Fresh Moves formulas on the vanilla skeleton, so parts turn around their real joints and cannot drift off. One deliberate change: sneaking legs sit 3.5 px further back. Idle players stand still.
+- **Items**: pack textures extruded like vanilla in first person, other hands, on the ground and in frames, placed with the transforms from the 1.8.9 jar.
+- **Players**: real skins and capes from the server's `textures` property, downloaded over HTTPS through the system `libcurl.so.4` and cached in `~/.cache/slippersteve2/skins`. The invented random capes are gone.
+- **HUD**: vanilla layout with the pack font (`--gui-scale 1..3`, `--hud-theme`).
+- **Sound**: only real 1.8.9 sounds. Reverb and synthesized wind, water and cave beds are removed, doubled server sounds are dropped, sounds pan left and right.
+- **World**: vanilla outline and pack crack texture on the real block shape, sealed hairline gaps, torches yield to daylight, natural sunlight.
+
+### Performance (N5000 / UHD 605, `1024x768`, `--headless --no-audio`, other CPU load <= 4%)
+
+| Scene | Quality | Before (`7f64e7b`) p50 / 1% low | Now p50 / 1% low |
+|---|---|---:|---:|
+| `--big-map` (529 chunks, 114 entities) | balanced | 8.64 ms / 105 FPS | **7.78 ms / 120 FPS** |
+| `--big-map` | pvp | 6.75 ms / 120 FPS | **6.54 ms / 147 FPS** |
+| `--pika-hub` | balanced | 5.19 ms / 139 FPS | **4.81 ms / 157-170 FPS** |
+
+- Use p50: the averages include the first loading frames and a short GPU turbo.
+- `INTEL_MEASURE=draw` gives GPU time per draw call and found the real costs. It adds about 16 us per draw, so passes with many small draws look too expensive.
+- Fully extruded 64 px items were 19% of a hub frame. They now use indexed quads and coarser outlines with distance.
+- Armor is drawn before bodies, so covered skin fails the depth test before shading.
+- Groups of 32^3 blocks that were hidden lately are tested as boxes against the same frame's depth and drawn under `glBeginConditionalRender`. Nothing can pop in late. `--no-occlusion` turns it off.
+- World vertex shader `431 -> 264` instructions.
+- **The GPU clock is the hard limit**: i915 asks for 750 MHz, the chip grants 200-250 MHz because the CPU cores hold 2.7 GHz. Other programs using the CPU push it to 100-170 MHz: the same big map dropped from about 128 to 67-80 FPS with 28-37% foreign CPU load.
+- **Not done**: horses use the cow model.
