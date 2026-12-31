@@ -249,7 +249,7 @@ bool HudRenderer::init(const std::string& pack_dir, const std::string& jar_path)
     gl::glTextureStorage2D(atlas_tex_, 3, GL_RGBA8, kAtlasW, kAtlasH);
     gl::glTextureSubImage2D(atlas_tex_, 0, 0, kGuiY, GuiAssets::kW, GuiAssets::kH, GL_RGBA, GL_UNSIGNED_BYTE, gui_.pixels.data());
     gui_.dirty.clear();
-    gl::glTextureParameteri(atlas_tex_, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
+    gl::glTextureParameteri(atlas_tex_, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);  // linear would blend in the neighboring icons
     gl::glTextureParameteri(atlas_tex_, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     gl::glTextureParameteri(atlas_tex_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     gl::glTextureParameteri(atlas_tex_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);

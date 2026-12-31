@@ -241,7 +241,7 @@ void main() {
     float skyN = clamp(sky / 15.0, 0.0, 1.0);
     float blkN = clamp(blk / 15.0, 0.0, 1.0);
     float skyLin = skyN * (0.45 + 0.55 * skyN);
-    float blkLin = blkN * blkN;
+    float blkLin = blkN * blkN * (1.0 - 0.75 * uDayFactor * skyLin);  // torches barely show in daylight
 
     vec3 geomN = kDirN[dirIdx];
     float hemi = geomN.y * 0.5 + 0.5;
@@ -544,6 +544,7 @@ uniform vec3 uAmbRise;    // what it gains when it looks up instead
 uniform vec4 uAmbBase;    // rgb: constant part, a: share left without any sky light
 uniform vec3 uBlockLight;
 uniform float uGlow;
+uniform float uBlockDay;  // how much daylight outshines torches
 uniform vec3 uSunLight;
 uniform vec3 uFogColor;
 uniform vec3 uFogSun;
@@ -612,7 +613,7 @@ void main() {
     float skySun = clamp(skyLin * 1.428571 - 0.25714278, 0.0, 1.0);
 
     vec3 light = ((uAmbDown + uAmbRise * (n.y * 0.5 + 0.5)) * (uAmbBase.a + (1.0 - uAmbBase.a) * skyLin) + uAmbBase.rgb) * ao
-               + uBlockLight * (blk * blk);
+               + uBlockLight * (blk * blk * (1.0 - uBlockDay * skyLin));
     uint texFlags = (lf >> 16u) & 0xFFu;
     if ((texFlags & 4u) != 0u) light += vec3(uGlow);
     float sun = skySun * max(dot(n, uSunDir), 0.0);
@@ -966,7 +967,7 @@ void main() {
     float skyN = clamp(sky / 15.0, 0.0, 1.0);
     float blkN = clamp(blk / 15.0, 0.0, 1.0);
     float skyLin = skyN * (0.45 + 0.55 * skyN);
-    float blkLin = blkN * blkN;
+    float blkLin = blkN * blkN * (1.0 - 0.75 * uDayFactor * skyLin);  // torches barely show in daylight
 
     vec3 norm = (isCross != 0u) ? vec3(0.0, 1.0, 0.0) : kFaceN[face];
     float hemi = norm.y * 0.5 + 0.5;
@@ -4281,6 +4282,7 @@ bool TexturedWorldRenderer::create_shaders() {
         u.amb_base = gl::glGetUniformLocation(prog, "uAmbBase");
         u.block_light = gl::glGetUniformLocation(prog, "uBlockLight");
         u.glow = gl::glGetUniformLocation(prog, "uGlow");
+        u.block_day = gl::glGetUniformLocation(prog, "uBlockDay");
         u.sun_light = gl::glGetUniformLocation(prog, "uSunLight");
         u.fog_color = gl::glGetUniformLocation(prog, "uFogColor");
         u.fog_sun = gl::glGetUniformLocation(prog, "uFogSun");
@@ -5700,6 +5702,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
             const float bl = torch_flicker * 3.1f * lean_exp;
             gl::glUniform3f(u.block_light, bl, bl * 0.56f, bl * 0.22f);
             gl::glUniform1f(u.glow, torch_flicker * 2.09f * lean_exp);
+            gl::glUniform1f(u.block_day, 0.75f * day_factor);
             gl::glUniform3f(u.sun_light, sun_light.x, sun_light.y, sun_light.z);
             gl::glUniform3f(u.fog_color, fog_color.x, fog_color.y, fog_color.z);
             gl::glUniform3f(u.fog_sun, fog_sun.x, fog_sun.y, fog_sun.z);

@@ -150,10 +150,12 @@ void ItemMeshRenderer::build_sprite(const uint8_t* rgba, uint32_t stride, uint32
         return x >= 0 && y >= 0 && x < n && y < n && rgba[(static_cast<size_t>(y) * stride + static_cast<size_t>(x)) * 4u + 3u] >= 90u;
     };
     constexpr float z = kHalfDepth;
+    // A hair inside the icon, so rounding at the border never samples its neighbor in the atlas
+    constexpr float a0 = 0.002f, a1 = 1.0f - a0;
     push_quad(out, {{-0.5f, -0.5f, z}, {0.5f, -0.5f, z}, {0.5f, 0.5f, z}, {-0.5f, 0.5f, z}},
-              {{0, 1}, {1, 1}, {1, 0}, {0, 0}}, {0, 0, 1}, 0);
+              {{a0, a1}, {a1, a1}, {a1, a0}, {a0, a0}}, {0, 0, 1}, 0);
     push_quad(out, {{0.5f, -0.5f, -z}, {-0.5f, -0.5f, -z}, {-0.5f, 0.5f, -z}, {0.5f, 0.5f, -z}},
-              {{1, 1}, {0, 1}, {0, 0}, {1, 0}}, {0, 0, -1}, 1);
+              {{a1, a1}, {a0, a1}, {a0, a0}, {a1, a0}}, {0, 0, -1}, 1);
 
     // Side faces: one quad per run of outline pixels, colored by the pixel it belongs to
     for (int line = 0; line < n; ++line) {

@@ -969,7 +969,8 @@ void EntityRenderer::prepare_entities(
         if (frustum && !frustum->aabb_visible(p.x - pad, p.y - 0.1f, p.z - pad, p.x + pad, p.y + top + 0.5f, p.z + pad)) continue;
         if (entity_culling && world && pal && !check_entity_occluded_cached(e, eye, alpha, *world, *pal)) continue;
 
-        if (may_tag) tag_candidates_.push_back({d2, &e});
+        // Holograms carry the information in a lobby, so they win over player names at the same distance
+        if (may_tag) tag_candidates_.push_back({is_stand ? d2 * 0.25f : d2, &e});
         if (!draws || shadow_staging_.size() + staging_.size() + 48u >= kMaxBoxes) continue;
 
         EntityModelInput in = model_input(e, p);
