@@ -141,6 +141,8 @@ struct Config {
     bool start_menu = false;
     bool auto_menu_test = false;
     bool auto_combat_test = false;
+    bool test_use = false;  // headless only: hold right / left click, to look at the poses
+    bool test_dig = false;
     double bench_seconds = 5.0;
     double bench_warmup_seconds = 0.5;
     double auto_walk_seconds = 0.0;
@@ -376,6 +378,8 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
         {"--benchmark", &Config::benchmark, true},
         {"--auto-menu-test", &Config::auto_menu_test, true},
         {"--auto-combat", &Config::auto_combat_test, true},
+        {"--test-use", &Config::test_use, true},
+        {"--test-dig", &Config::test_dig, true},
         {"--hud", &Config::show_hud_in_bench, true},
         {"--json", &Config::json_output, true},
         {"--showcase", &Config::showcase, true},

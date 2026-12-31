@@ -858,6 +858,9 @@ class ClientSession:
                 self.send_packet(0x2F, struct.pack(">bh", 0, 36) + pack_slot(345, 1, 0, "§aGame Selector", ["§7Right-click to open menu"]))
                 self.send_packet(0x2F, struct.pack(">bh", 0, 37) + pack_slot(276, 1, 0, "§bPvP Sword"))
                 self.send_packet(0x2F, struct.pack(">bh", 0, 38) + pack_slot(322, 8, 0, "§eGolden Apple"))
+                for k, item in enumerate((261, 2, 50, 278)):  # bow, grass block, torch, pickaxe
+                    self.send_packet(0x2F, struct.pack(">bh", 0, 39 + k) + pack_slot(item, 1, 0))
+                self.send_packet(0x2F, struct.pack(">bh", 0, 44) + pack_slot(262, 64, 0))
             # Send M7 Tab list (S38 + S47), Scoreboard Sidebar/Team (S3B..S3E), ActionBar (S02 pos=2)
             self_uuid = b"\x00" * 6 + b"\x30\x00\x80\x00" + b"\x00" * 5 + b"\x01"
             bot_uuid = b"\x00" * 15 + b"\x02"

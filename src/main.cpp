@@ -2055,6 +2055,11 @@ int main(int argc, char** argv) {
                     }
                 }
             }
+            if (window.is_headless() && (cfg.test_use || cfg.test_dig) && session.ticks_sent > 40u) {
+                live_input.rmb_held = cfg.test_use;
+                live_input.lmb_held = cfg.test_dig;
+                if (cfg.test_dig) session.physics.pitch = pitch_deg = 65.0f;
+            }
             session.update(t_input_now, cfg, live_input, &world);
             if (session.net_state() == ss::NetState::Failed) {
                 const ss::NetStats nst = session.net_stats();

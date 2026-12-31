@@ -386,5 +386,5 @@ All 3 tests loaded `faithful_64_skins.bin` (`128x128x12`) cleanly in online mode
 - Armor is drawn before bodies, so covered skin fails the depth test before shading.
 - Groups of 32^3 blocks that were hidden lately are tested as boxes against the same frame's depth and drawn under `glBeginConditionalRender`. Nothing can pop in late. `--no-occlusion` turns it off.
 - World vertex shader `431 -> 264` instructions.
-- **The GPU clock is the hard limit**: i915 asks for 750 MHz, the chip grants 200-250 MHz because the CPU cores hold 2.7 GHz. Other programs using the CPU push it to 100-170 MHz: the same big map dropped from about 128 to 67-80 FPS with 28-37% foreign CPU load.
+- **The GPU clock is the hard limit**: i915 asks for 750 MHz, the chip grants 200-250 MHz because the CPU cores hold 2.7 GHz. Other programs using the CPU push it to 100-170 MHz: at `1366x768` the big map dropped from about 96 to 67-80 FPS with 28-37% foreign CPU load.
 - **Not done**: horses use the cow model.
