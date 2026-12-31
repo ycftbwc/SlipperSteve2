@@ -1275,7 +1275,8 @@ void EntityRenderer::render_first_person_hand(uint32_t win_w, uint32_t win_h, co
     style.tint_top_only = st.item_id == 2;
     if (st.dye_rgba != 0u) style.rgb = st.dye_rgba & 0xFFFFFFu;
     else if (st.item_id == 2 || st.item_id == 18 || st.item_id == 161) style.rgb = 0x91BD59u;
-    items_.add(mat4_mul(M, first_person_item_transform(st.item_id)), st.item_id, st.damage, st.item_name, pal, style);
+    const int16_t damage = st.use_kind == ItemUseKind::BOW ? ItemTextureAtlas::drawn_bow_damage(st.damage, st.use_ticks) : st.damage;
+    items_.add(mat4_mul(M, first_person_item_transform(st.item_id)), st.item_id, damage, st.item_name, pal, style);
     items_.flush(proj, Vec3{}, lp, true, st.anim_time_sec);
 }
 

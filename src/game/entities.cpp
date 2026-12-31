@@ -209,6 +209,7 @@ void EntityManager::clear() {
 void EntityManager::tick() {
     for (auto& [eid, e] : entities) {
         (void)eid;
+        e.use_ticks = e.using_item ? e.use_ticks + 1 : 0;
         e.prev_x = e.pos_x;
         e.prev_y = e.pos_y;
         e.prev_z = e.pos_z;

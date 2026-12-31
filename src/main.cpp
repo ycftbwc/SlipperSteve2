@@ -2682,6 +2682,7 @@ int main(int argc, char** argv) {
                     self_ent.sneaking = live_input.sneak;
                     self_ent.on_ground = session.physics.on_ground;
                     self_ent.using_item = session.is_using_item();
+                    self_ent.use_ticks = self_ent.using_item ? session.item_use_ticks : 0;
                     self_ent.swing_ticks = (swing_anim > 0.0f) ? std::max(1, static_cast<int>(std::ceil((1.0f - swing_anim) * 6.0f))) : 0;
                     self_ent.prev_swing_progress = self_ent.swing_progress = swing_anim;
                     self_ent.prev_anim_sneak = self_ent.anim_sneak += ((live_input.sneak ? 1.0f : 0.0f) - self_ent.anim_sneak) * k_sn;

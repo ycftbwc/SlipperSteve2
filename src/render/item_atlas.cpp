@@ -135,6 +135,9 @@ constexpr ItemTexSpec kStaticItemSpecs[] = {
     {259, 0, "assets/minecraft/textures/items/flint_and_steel.png"},
     {260, 0, "assets/minecraft/textures/items/apple.png"},
     {261, 0, "assets/minecraft/textures/items/bow_standby.png"},
+    {261, ItemTextureAtlas::kBowPulling, "assets/minecraft/textures/items/bow_pulling_0.png"},
+    {261, ItemTextureAtlas::kBowPulling + 1, "assets/minecraft/textures/items/bow_pulling_1.png"},
+    {261, ItemTextureAtlas::kBowPulling + 2, "assets/minecraft/textures/items/bow_pulling_2.png"},
     {262, 0, "assets/minecraft/textures/items/arrow.png"},
     {263, 0, "assets/minecraft/textures/items/coal.png"},
     {264, 0, "assets/minecraft/textures/items/diamond.png"},
@@ -412,7 +415,7 @@ void ItemTextureAtlas::load(const std::string& pack_dir, const std::string& jar_
     constexpr size_t kPixBytes = static_cast<size_t>(kAtlasW) * kAtlasH * 4u;
     uint64_t cache_key = fnv1a_str("SS_IATLAS_V4", 14695981039346656037ULL);
     cache_key = fingerprint_files(cache_key, archive_paths);
-    const std::string cache_path = cache_dir_path() + "/item_atlas_v4.bin";
+    const std::string cache_path = cache_dir_path() + "/item_atlas_v5.bin";
 
     std::vector<uint8_t> cached;
     if (read_cache_file(cache_path, cached, sizeof(AtlasCacheHeader) + kPixBytes + kMaxSlots * sizeof(AtlasMapEntry)) &&

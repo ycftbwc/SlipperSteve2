@@ -219,7 +219,8 @@ void push_equipment(Sink& s, const EntityModelInput& in, const HumanoidPose& p, 
             m = mat4_mul(m, mat4_rotate_axis_deg(-10.0f, 1.0f, 0.0f, 0.0f));
             m = mat4_mul(m, mat4_rotate_axis_deg(-60.0f, 0.0f, 0.0f, 1.0f));
         }
-        items->add(apply_display(m, third_person_display(held)), held, e.equipment_damage[0], {}, pal,
+        items->add(apply_display(m, third_person_display(held)), held,
+                   held == 261 && e.using_item ? ItemTextureAtlas::drawn_bow_damage(e.equipment_damage[0], static_cast<float>(e.use_ticks)) : e.equipment_damage[0], {}, pal,
                    item_style(held, e.equipment_rgba[0], (e.equipment_enchant_mask & 1u) != 0u, in));
     }
     const int16_t hat = e.equipment_id[4];

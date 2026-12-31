@@ -32,6 +32,12 @@ public:
     void init_fallbacks();
     void load(const std::string& pack_dir, const std::string& jar_path);
     IconUV lookup(int16_t id, int16_t damage) const;
+    /// Pseudo damage values of the three drawn bow icons, far above what a bow can take.
+    static constexpr int16_t kBowPulling = 0x7F00;
+    /// RenderItem's choice for a bow that has been drawn for this many ticks.
+    static int16_t drawn_bow_damage(int16_t damage, float ticks) {
+        return ticks >= 18.0f ? static_cast<int16_t>(kBowPulling + 2) : ticks > 13.0f ? static_cast<int16_t>(kBowPulling + 1) : ticks > 0.0f ? kBowPulling : damage;
+    }
     // OF-26: Custom Item Textures (CIT) named-item lookup with case-insensitive match, falling back to lookup().
     void add_cit_rule(int16_t item_id, std::string_view name_pattern, uint32_t slot);
     uint32_t register_custom_slot(const uint8_t* rgba, uint32_t w, uint32_t h);

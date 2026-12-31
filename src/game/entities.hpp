@@ -77,6 +77,7 @@ struct Entity {
     bool sneaking = false;
     bool sprinting = false;
     bool using_item = false;
+    int use_ticks = 0;  // how long, for the drawn bow
     bool invisible = false;
     bool on_fire = false;
     bool dead = false;
