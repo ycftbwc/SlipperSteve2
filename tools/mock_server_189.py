@@ -694,6 +694,13 @@ def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_s
     return build_map_chunk_bulk_batches(radius, demo_blocks, lobby_stress, pika_hub, big_map)[0]
 
 
+REAL_SKINS: list[str] = []
+
+
+def skin_uuid(n: int) -> bytes:
+    return b"\x00" * 12 + struct.pack(">I", n)
+
+
 class ClientSession:
     def __init__(self, conn: socket.socket, radius: int, demo_blocks: bool = False,
                  lobby_stress: bool = False, hold_slot: int = -1, pika_hub: bool = False,
@@ -757,7 +764,7 @@ class ClientSession:
             r, a = 3.0 + (i * 7 % 40), i * 2.399
             x, z = int(r * math.cos(a) * 32), int(r * math.sin(a) * 32)
             eid = 1000 + i
-            uid = b"\x00" * 12 + struct.pack(">I", eid)
+            uid = b"\x00" * 12 + struct.pack(">I", n)
             self.send_packet(0x38, pack_varint(0) + pack_varint(1) + uid + pack_str(f"Lobby{i}") + pack_varint(0) +
                              pack_varint(0) + pack_varint(20) + b"\x00")
             self.send_packet(0x0C, pack_varint(eid) + uid + struct.pack(">iiibb", x, 63 * 32, z, i % 127, 0) +
@@ -858,6 +865,16 @@ class ClientSession:
             for u_b, uname, ping in [(self_uuid, username, 12), (bot_uuid, "BotPvP", 24)]:
                 tab_pl.extend(u_b + pack_str(uname) + pack_varint(0) + pack_varint(0) + pack_varint(ping) + b"\x00")
             self.send_packet(0x38, bytes(tab_pl))
+            if REAL_SKINS:
+                # Give the crowd real skins, like SkinsRestorer does on offline-mode servers
+                import base64
+                pl = bytearray(pack_varint(0) + pack_varint(60))
+                for n in range(60):
+                    h = REAL_SKINS[n % len(REAL_SKINS)]
+                    val = base64.b64encode(('{"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/%s"}}}' % h).encode()).decode()
+                    pl.extend(skin_uuid(200 + n) + pack_str(f"Player{n}") + pack_varint(1) + pack_str("textures") + pack_str(val) + b"\x00" +
+                              pack_varint(0) + pack_varint(20) + b"\x00")
+                self.send_packet(0x38, bytes(pl))
             self.send_packet(0x47, pack_str(json.dumps({"text": "SlipperSteve Arena"})) + pack_str(json.dumps({"text": "1.8.9 PvP"})))
             self.send_packet(0x3B, pack_str("pvp") + struct.pack(">b", 0) + pack_str("§eSLIPPER PVP") + pack_str("integer"))
             self.send_packet(0x3D, struct.pack(">b", 1) + pack_str("pvp"))
@@ -1076,7 +1093,9 @@ def main():
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--lobby", type=int, default=-1, metavar="PLAYERS",
                     help="serve a dense decorated hub with this many walking players")
+    ap.add_argument("--skins", default="", metavar="HASH,HASH", help="texture hashes to hand out to the crowd")
     args = ap.parse_args()
+    REAL_SKINS.extend(h for h in args.skins.split(",") if h)
     lobby = build_lobby_payloads(args.chunks) if args.lobby >= 0 else None
 
     chunks = 11 if (args.big_map and args.chunks == 8) else args.chunks

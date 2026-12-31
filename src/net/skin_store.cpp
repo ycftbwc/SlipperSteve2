@@ -5,11 +5,8 @@
 
 #include <algorithm>
 #include <cstring>
-#include <netdb.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
+#include <cstdio>
+#include <dlfcn.h>
 
 namespace ss {
 
@@ -61,41 +58,50 @@ std::string texture_hash(const std::string& json, const char* key, const char* o
     return is_hash(hash) ? hash : std::string{};
 }
 
-/// Plain HTTP GET; the texture host serves these links without TLS and the content is checked by the PNG decoder.
-std::vector<uint8_t> http_get(const std::string& path) {
-    addrinfo hints{}, *res = nullptr;
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    if (getaddrinfo(kHost, "80", &hints, &res) != 0) return {};
-    int fd = -1;
-    for (const addrinfo* a = res; a && fd < 0; a = a->ai_next) {
-        fd = socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC, a->ai_protocol);
-        if (fd < 0) continue;
-        const timeval tv{4, 0};
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-        if (connect(fd, a->ai_addr, a->ai_addrlen) != 0) {
-            close(fd);
-            fd = -1;
+/// HTTPS GET through the system's libcurl, loaded on first use so the game neither links nor requires it.
+std::vector<uint8_t> https_get(const std::string& path) {
+    using WriteFn = size_t (*)(char*, size_t, size_t, void*);
+    static const struct Curl {
+        void* (*init)() = nullptr;
+        int (*setopt)(void*, int, ...) = nullptr;
+        int (*perform)(void*) = nullptr;
+        void (*cleanup)(void*) = nullptr;
+        Curl() {
+            void* lib = dlopen("libcurl.so.4", RTLD_LAZY | RTLD_LOCAL);
+            if (!lib) {
+                std::fprintf(stderr, "[skins] libcurl.so.4 not found, players keep the default skin\n");
+                return;
+            }
+            init = reinterpret_cast<void* (*)()>(dlsym(lib, "curl_easy_init"));
+            setopt = reinterpret_cast<int (*)(void*, int, ...)>(dlsym(lib, "curl_easy_setopt"));
+            perform = reinterpret_cast<int (*)(void*)>(dlsym(lib, "curl_easy_perform"));
+            cleanup = reinterpret_cast<void (*)(void*)>(dlsym(lib, "curl_easy_cleanup"));
         }
-    }
-    freeaddrinfo(res);
-    if (fd < 0) return {};
+    } curl;
+    if (!curl.init || !curl.setopt || !curl.perform || !curl.cleanup) return {};
+    void* h = curl.init();
+    if (!h) return {};
 
-    const std::string req = "GET " + path + " HTTP/1.0\r\nHost: " + kHost + "\r\nConnection: close\r\n\r\n";
-    std::vector<uint8_t> reply;
-    if (send(fd, req.data(), req.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(req.size())) {
-        uint8_t buf[8192];
-        ssize_t n = 0;
-        while (reply.size() < kMaxReply && (n = recv(fd, buf, sizeof(buf), 0)) > 0) reply.insert(reply.end(), buf, buf + n);
-    }
-    close(fd);
-
-    constexpr char kSep[] = "\r\n\r\n";
-    const auto body = std::search(reply.begin(), reply.end(), kSep, kSep + 4);
-    const std::string head(reply.begin(), body);
-    if (body == reply.end() || head.compare(0, 5, "HTTP/") != 0 || head.find(" 200 ") > 12u) return {};
-    return {body + 4, reply.end()};
+    std::vector<uint8_t> body;
+    const WriteFn on_data = [](char* p, size_t size, size_t n, void* out) -> size_t {
+        auto& v = *static_cast<std::vector<uint8_t>*>(out);
+        if (v.size() + size * n > kMaxReply) return 0;  // aborts the transfer
+        v.insert(v.end(), p, p + size * n);
+        return size * n;
+    };
+    const std::string url = std::string("https://") + kHost + path;
+    // Option numbers are part of curl's stable ABI
+    curl.setopt(h, 10002, url.c_str());   // URL
+    curl.setopt(h, 20011, on_data);       // WRITEFUNCTION
+    curl.setopt(h, 10001, &body);         // WRITEDATA
+    curl.setopt(h, 45, 1L);               // FAILONERROR
+    curl.setopt(h, 78, 4L);               // CONNECTTIMEOUT
+    curl.setopt(h, 13, 8L);               // TIMEOUT
+    curl.setopt(h, 99, 1L);               // NOSIGNAL
+    const int rc = curl.perform(h);
+    curl.cleanup(h);
+    if (rc != 0) body.clear();
+    return body;
 }
 
 }  // namespace
@@ -162,7 +168,7 @@ std::vector<uint8_t> fetch_texture(const std::string& hash, bool cape) {
     const std::string path = dir + "/" + hash + ".png";
     std::vector<uint8_t> png;
     const bool cached = read_cache_file(path, png, kMaxReply);
-    if (!cached) png = http_get("/texture/" + hash);
+    if (!cached) png = https_get("/texture/" + hash);
     uint32_t w = 0, h = 0;
     std::vector<uint8_t> rgba;
     if (png.empty() || !decode_png_rgba(png.data(), png.size(), w, h, rgba)) return {};
