@@ -357,8 +357,11 @@ void ItemMeshRenderer::flush(const Mat4& view_proj, const Vec3& eye, const Entit
     const Vec3 dir = first_person ? Vec3{0.3422f, 0.8311f, 0.4400f} : lp.sun_dir;
     gl::glUniform3f(u_sun_dir_, dir.x, dir.y, dir.z);
     gl::glUniform3f(u_sun_, lp.sun_col.x * 0.70f + 0.30f, lp.sun_col.y * 0.70f + 0.30f, lp.sun_col.z * 0.70f + 0.30f);
-    gl::glUniform3f(u_amb_, (lp.sky_zen.x + lp.sky_hor.x) * 0.40f + 0.15f, (lp.sky_zen.y + lp.sky_hor.y) * 0.40f + 0.15f,
-                    (lp.sky_zen.z + lp.sky_hor.z) * 0.40f + 0.15f);
+    // Vanilla lights items with white light. Only a hint of the sky's blue stays, a full dose turns gold green
+    const Vec3 amb{(lp.sky_zen.x + lp.sky_hor.x) * 0.40f + 0.15f, (lp.sky_zen.y + lp.sky_hor.y) * 0.40f + 0.15f,
+                   (lp.sky_zen.z + lp.sky_hor.z) * 0.40f + 0.15f};
+    const float grey = amb.x * 0.30f + amb.y * 0.59f + amb.z * 0.11f;
+    gl::glUniform3f(u_amb_, grey + (amb.x - grey) * 0.15f, grey + (amb.y - grey) * 0.15f, grey + (amb.z - grey) * 0.15f);
     gl::glUniform1f(u_time_, time_sec);
     gl::glUniform1f(u_exp_, lp.direct_exp);
     if (first_person) gl::glUniform2f(u_fog_, 0.0f, 0.0f);
