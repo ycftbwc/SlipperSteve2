@@ -22,7 +22,7 @@ public:
         float light = 1.0f;          // local brightness 0..1
         float hurt = 0.0f;
         bool enchanted = false;
-        bool tint_top_only = false;  // grass block
+        bool tint_top_only = false;  // grass block: top and the fringe on its sides
     };
     struct Vertex {
         float pos[3];
@@ -54,7 +54,7 @@ private:
         float m[12];       // rows of the 3x4 model matrix
         float uv[4];       // atlas offset and size
         uint32_t color;    // RGB + light
-        uint32_t flags;    // hurt 0..7, enchanted 8, block 9, tint top only 10
+        uint32_t flags;    // hurt 0..7, enchanted 8, block 9, grass block 10, has holes 12
         uint16_t layer[6]; // +Z -Z +X -X +Y -Y
     };
     static_assert(sizeof(Instance) == 84);

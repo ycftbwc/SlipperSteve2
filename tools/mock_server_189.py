@@ -1017,6 +1017,8 @@ class ClientSession:
                     self.stats["digs"].append(st_val)
                 elif pid == 0x08:
                     self.stats["uses"] += 1
+                    if self.hold_slot > 0:
+                        continue  # holding something to look at, not the menu compass
                     slots = [pack_slot(-1) for _ in range(27)]
                     slots[11] = pack_slot(355, 1, 14, "§cBedWars", ["§7Click to join Arena-1!"])
                     slots[15] = pack_slot(368, 1, 0, "§bSkyWars", ["§7Solo Insane"])

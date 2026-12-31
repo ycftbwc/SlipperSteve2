@@ -45,7 +45,10 @@ void main() {
     if ((vFlags & 512u) != 0u) {
         uint pair = face < 2 ? aFlagsLayers.y : face < 4 ? aFlagsLayers.z : aFlagsLayers.w;
         vUV = vec3(aUV, float((face & 1) != 0 ? pair >> 16 : pair & 0xFFFFu));
-        if ((vFlags & 1024u) != 0u && face != 4) vTint.rgb = vec3(1.0);
+        if ((vFlags & 1024u) != 0u) {
+            if (face == 5) vTint.rgb = vec3(1.0);
+            if (face < 4) vFlags |= 2048u;
+        }
     } else {
         vUV = vec3(aUvRect.xy + aUV * aUvRect.zw, 0.0);
     }
@@ -80,8 +83,10 @@ void main() {
         tex = texture(uItemAtlas, vUV.xy);
         tex.rgb *= tex.rgb;
     }
-    if (tex.a < 0.35) discard;
+    // Solid blocks ignore alpha: on a grass side it marks where the grass color goes, not holes
+    if (tex.a < 0.35 && (vFlags & (512u | 4096u)) != 512u) discard;
     vec3 col = tex.rgb * vTint.rgb * vTint.rgb;
+    if ((vFlags & 2048u) != 0u) col = mix(tex.rgb, dot(tex.rgb, vec3(0.299, 0.587, 0.114)) * 1.95 * vTint.rgb * vTint.rgb, tex.a);
     float ndl = max(0.0, (dot(vNormal, uSunDir) + 0.35) * 0.74);
     vec3 lit = col * (uAmbient + uSunColor * ndl * 0.85) * vTint.a;
     lit = mix(lit, vec3(1.15, 0.14, 0.12), float(vFlags & 255u) * (0.55 / 255.0));
@@ -307,7 +312,8 @@ void ItemMeshRenderer::add(const Mat4& model, int16_t id, int16_t damage, std::s
     in.flags = static_cast<uint32_t>(std::clamp(style.hurt, 0.0f, 1.0f) * 255.0f) | (style.enchanted ? 256u : 0u);
     if (pal && block_array_ && is_block_model(id)) {
         q.mesh_key = kBlockKey;
-        in.flags |= 512u | (style.tint_top_only ? 1024u : 0u);
+        const bool cutout = id == 18 || id == 161 || id == 20 || id == 95 || id == 52;
+        in.flags |= 512u | (style.tint_top_only ? 1024u : 0u) | (cutout ? 4096u : 0u);
         const uint16_t st = static_cast<uint16_t>(((id & 0xFF) << 4) | (damage & 0xF));
         constexpr uint32_t kFace[6] = {4, 5, 0, 1, 2, 3};
         for (int f = 0; f < 6; ++f) {
