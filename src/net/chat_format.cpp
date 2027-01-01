@@ -17,11 +17,11 @@ struct Json {
     bool b = false;
     std::string str;  // also the raw text of numbers
     std::vector<Json> items;
-    std::vector<std::pair<std::string, Json>> fields;
+    std::vector<std::string> keys;  // of an object, one for each item
 
     const Json* get(std::string_view key) const {
-        for (const auto& [k, v] : fields) {
-            if (k == key) return &v;
+        for (size_t i = 0; i < keys.size(); ++i) {
+            if (keys[i] == key) return &items[i];
         }
         return nullptr;
     }
@@ -55,8 +55,8 @@ bool parse_json(detail::JsonCursor& c, Json& out, int depth) {
                 ++c.p;
             }
             if (!parse_json(c, v, depth + 1)) return false;
-            if (obj) out.fields.emplace_back(std::move(key), std::move(v));
-            else out.items.push_back(std::move(v));
+            if (obj) out.keys.push_back(std::move(key));
+            out.items.push_back(std::move(v));
             c.skip_ws();
             if (c.p >= c.end) return false;
             const char d = *c.p++;
