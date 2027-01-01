@@ -801,8 +801,10 @@ void main() {
 }
 
 /// Blocks within reach of the materials: the light of the lean shader, plus normals, roughness and glow from the pack.
-std::string build_world_opaque_pbr_fs(bool direct_tonemap) {
+/// With `with_dyn` also torches in hands, lava and burning players.
+std::string build_world_opaque_pbr_fs(bool direct_tonemap, bool with_dyn) {
     std::string s = "#version 460 core\n";
+    if (with_dyn) s += "#define WITH_DYN 1\n";
     if (direct_tonemap) s += "#define DIRECT_TONEMAP 1\n";
     s += R"GLSL(
 layout(early_fragment_tests) in;
@@ -819,6 +821,11 @@ uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform float uPbrStrength;
 uniform float uDynExp;
+#ifdef WITH_DYN
+uniform int uDynLightCount;
+uniform vec4 uDynLightPosR[4];
+uniform vec4 uDynLightCol[4];
+#endif
 
 layout(location = 0) in vec3 vPos;
 layout(location = 1) in vec2 vUV;
@@ -846,6 +853,14 @@ void main() {
     float sunVis = vSun;
     if (vShFade < 0.999) sunVis *= mix(texture(uShadowMap, vShadowPos), 1.0, vShFade);
 
+    vec3 blockLight = vShadowLight;
+#ifdef WITH_DYN
+    for (int i = 0; i < uDynLightCount; ++i) {
+        vec3 ld = uDynLightPosR[i].xyz - vPos;
+        float att = max(0.0, 1.0 - dot(ld, ld) * uDynLightPosR[i].w);
+        blockLight += uDynLightCol[i].rgb * (att * att * uDynExp);
+    }
+#endif
     vec3 toEye = uEyePos - vPos;
     float dist2 = dot(toEye, toEye);
     vec3 lit;
@@ -857,7 +872,7 @@ void main() {
         float nFade = clamp((9.0 - dist2 * invDist) * 0.2, 0.0, 1.0) * uPbrStrength;
         vec2 tn = (nrmTex.rg * 2.0 - 1.0) * nFade;
         vec3 N = normalize(vT * tn.x + cross(vN, vT) * tn.y + vN * sqrt(max(0.08, 1.0 - dot(tn, tn))));
-        vec3 light = vShadowLight * mix(1.0, mix(0.66, 1.0, nrmTex.b), nFade);
+        vec3 light = blockLight * mix(1.0, mix(0.66, 1.0, nrmTex.b), nFade);
 
         float smoothness = spcTex.r * nFade;
         float roughness = max(0.055, (1.0 - smoothness) * (1.0 - smoothness));
@@ -882,7 +897,7 @@ void main() {
         float glow = (vFlags & 4u) != 0u ? 0.0 : spcTex.a * nFade * 3.8 * uDynExp;
         lit = alb.rgb * (kD * (light + uSunLight * (sunVis * sun)) + glow) + spec + env;
     } else {
-        lit = alb.rgb * (vShadowLight + uSunLight * (sunVis * max(dot(vN, uSunDir), 0.0)));
+        lit = alb.rgb * (blockLight + uSunLight * (sunVis * max(dot(vN, uSunDir), 0.0)));
     }
     lit = mix(lit, vFogRGBA.rgb, vFogRGBA.a);
 #ifdef DIRECT_TONEMAP
@@ -4583,11 +4598,12 @@ bool TexturedWorldRenderer::create_shaders() {
     };
 
     const std::string op_pbr_vs = build_world_opaque_lean_vs(true, false, true);
-    for (const bool direct : {false, true}) {
-        const std::string fs = build_world_opaque_pbr_fs(direct);
-        op_pbr_prog_[direct] = gl::build_or_load_cached_program(direct ? "tworld_op_pbr_dir_v1" : "tworld_op_pbr_v1", op_pbr_vs.c_str(), fs.c_str());
-        if (!op_pbr_prog_[direct]) return false;
-        load_wu(op_pbr_prog_[direct], op_pbr_u_[direct]);
+    for (int v = 0; v < 4; ++v) {
+        static constexpr const char* kNames[4] = {"tworld_op_pbr_v2", "tworld_op_pbr_dir_v2", "tworld_op_pbr_dyn_v2", "tworld_op_pbr_dyn_dir_v2"};
+        const std::string fs = build_world_opaque_pbr_fs((v & 1) != 0, (v & 2) != 0);
+        op_pbr_prog_[v] = gl::build_or_load_cached_program(kNames[v], op_pbr_vs.c_str(), fs.c_str());
+        if (!op_pbr_prog_[v]) return false;
+        load_wu(op_pbr_prog_[v], op_pbr_u_[v]);
     }
 
     const std::string op_fx = build_world_opaque_fs(true);
@@ -6419,7 +6435,11 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
             if (fx_cnt > 0u) {
                 uint32_t fx_prog = op_fx_prog_;
                 const WorldUniforms* fx_u = &op_fx_u_;
-                if (use_bal_dyn) {
+                if (p.pbr_maps && !global_op_fx) {
+                    const int v = 2 + (direct_pvp_active_ ? 1 : 0);
+                    fx_prog = op_pbr_prog_[v];
+                    fx_u = &op_pbr_u_[v];
+                } else if (use_bal_dyn) {
                     if (pvp_lean && op_pvp_dyn_prog_) {
                         const bool d = direct_pvp_active_ && op_pvp_dyn_direct_prog_ != 0u;
                         fx_prog = d ? op_pvp_dyn_direct_prog_ : op_pvp_dyn_prog_;
