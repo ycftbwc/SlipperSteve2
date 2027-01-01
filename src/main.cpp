@@ -1372,8 +1372,6 @@ int main(int argc, char** argv) {
     uint64_t last_quads_drawn = 0, last_quads_hidden = 0;
     float adaptive_scale = cfg.effective_render_scale(window.width(), window.height());
     double ewma_gpu_ms = 8.0;
-    int adapt_slow_frames = 0;
-    int adapt_fast_frames = 0;
     float smooth_eye_offset = 0.0f;
     bool prev_on_ground = true;
     double prev_motion_y = 0.0;
@@ -2592,32 +2590,7 @@ int main(int argc, char** argv) {
             const bool fire_on_screen = self_on_fire && !cfg.hide_fire && !cfg.clean_screen;
             fp.on_fire_vignette = fire_on_screen ? 0.50f : 0.0f;
             if (cfg.adaptive_fps && !cfg.render_scale_explicit) {
-                if (ewma_gpu_ms > 13.0) {
-                    ++adapt_slow_frames;
-                    adapt_fast_frames = 0;
-                    if (adapt_slow_frames >= 20) {
-                        if (adaptive_scale >= 0.99f) {
-                            adaptive_scale = 0.72f;
-                        } else {
-                            adaptive_scale = std::max(0.55f, adaptive_scale - 0.06f);
-                        }
-                        adapt_slow_frames = 0;
-                    }
-                } else if (ewma_gpu_ms < 8.5) {
-                    ++adapt_fast_frames;
-                    adapt_slow_frames = 0;
-                    if (adapt_fast_frames >= 60) {
-                        if (adaptive_scale >= 0.78f) {
-                            adaptive_scale = 1.0f;
-                        } else {
-                            adaptive_scale = std::min(1.0f, adaptive_scale + 0.06f);
-                        }
-                        adapt_fast_frames = 0;
-                    }
-                } else {
-                    adapt_slow_frames = 0;
-                    adapt_fast_frames = 0;
-                }
+                fp.time_gpu_often = true;
                 fp.render_scale = adaptive_scale;
             } else {
                 fp.render_scale = cfg.effective_render_scale(window.width(), window.height());
@@ -2817,7 +2790,8 @@ int main(int argc, char** argv) {
                                                  session.entity_id, online_slot, &world, &palette,
                                                  cfg.entity_culling, cfg.render_distance, t_anim_sec,
                                                  cfg.capes, cfg.bendy_limbs, self_override,
-                                                 (view_mode == 0 && cfg.first_person_body));
+                                                 view_mode != 0 || !cfg.first_person_body ? ss::OwnBody::None
+                                                 : clean.hand() > 0.02f && !hide_hud ? ss::OwnBody::WithoutRightArm : ss::OwnBody::BothArms);
             }
             ss::Mat4 lvp{};
             const bool want_ent_shadow = online_mode && (entity_renderer.last_shadow_box_count() > 0u);
@@ -3611,7 +3585,10 @@ int main(int argc, char** argv) {
         if (use_textured_world) {
             if (rm.gpu_elapsed_ns > 0) {
                 const double gms = static_cast<double>(rm.gpu_elapsed_ns) * 1e-6;
-                ewma_gpu_ms = ewma_gpu_ms * 0.85 + gms * 0.15;
+                ewma_gpu_ms = ewma_gpu_ms * 0.65 + gms * 0.35;
+                // Just enough pixels to keep up with the monitor. The time covers the world, the rest of a frame takes about 0.8 ms
+                const double hz = window.refresh_mhz() > 30000 ? window.refresh_mhz() * 0.001 : 75.0;
+                adaptive_scale = ss::adapt_resolution(adaptive_scale, ewma_gpu_ms, 1000.0 / (hz * 1.04) - 0.8, tworld.is_direct_pvp_active());
             }
             tworld.mark_frame_complete(online_slot);
             online_slot = (online_slot + 1u) % 3u;
@@ -3788,10 +3765,11 @@ int main(int argc, char** argv) {
             if (!offline_bench) {
                 const double rss_mib = static_cast<double>(ss::read_rss_kib()) / 1024.0;
                 const uint64_t q = use_textured_world ? tworld.total_quads() : renderer.total_quads();
-                std::printf("[live] %.1f FPS | chunks=%zu quads=%llu drawn=%llu hidden=%llu vis=%u | gpu=%.3f ms | RSS=%.1f MiB\n",
+                std::printf("[live] %.1f FPS | chunks=%zu quads=%llu drawn=%llu hidden=%llu vis=%u | gpu=%.3f ms | res=%.0f%% of %.0f Hz | RSS=%.1f MiB\n",
                             live_fps, world.chunk_count(),
                             static_cast<unsigned long long>(q), static_cast<unsigned long long>(last_quads_drawn),
-                            static_cast<unsigned long long>(last_quads_hidden), rm.visible_sections, live_gpu_ms, rss_mib);
+                            static_cast<unsigned long long>(last_quads_hidden), rm.visible_sections, live_gpu_ms,
+                            static_cast<double>(tworld.hdr_scale()) * 100.0, static_cast<double>(window.refresh_mhz()) * 0.001, rss_mib);
             }
             std::fflush(stdout);
             t_last_report = t_frame_end;

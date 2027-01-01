@@ -129,7 +129,7 @@ void main() {
     if (vKind != 0u) {
         vec4 t = vKind == 1u ? texture(uSprites, vUV) : texture(uBlocks, vUV);
         if (vKind == 1u) t.rgb *= t.rgb;
-        else t.a = 1.0;
+        else t.a = t.a < 0.35 ? 0.0 : 1.0;
         float a = t.a * vColor.a;
         if (a < 0.04) discard;
         vec3 light = vMode == 1u ? vec3(1.5) : uLight;

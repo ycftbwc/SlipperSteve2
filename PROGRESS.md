@@ -443,3 +443,22 @@ Big map, 1366x768, real window, the player's own settings:
 Default settings did not change (114 FPS). Sustained, the GPU runs at 200-250 of 750 MHz although it is asked for 750 and stays at 52 degrees: CPU and GPU share the power budget. One busy CPU core next to the game: 63 to 49 FPS.
 
 **Trying shaders without a build**: `MESA_SHADER_DUMP_PATH` writes them out, `MESA_SHADER_READ_PATH` loads edited copies. Delete the matching `sh_*` files of an own `XDG_CACHE_HOME` first. `INTEL_MEASURE=draw,file=x.csv` times each pass.
+
+## Phase 13 - Twice the FPS with everything on, slopes, glass, trunks, own body
+
+- **One last pass** (`build_resolve_fs`): sharpening now is the same two blurred samples as the smooth edges, used the other way round. The old sharpening pass alone took half of a frame (6.6 of 13.6 ms). Three old passes are gone.
+- **Adaptive resolution** is on by default. The HDR texture keeps the window's size and the world fills a part of it, so a change costs nothing. `adapt_resolution` in `config.hpp` aims at the monitor's refresh rate, between 70 and 100 %. `[live]` shows `res=`.
+- **Natural slopes** (`NaturalSlopes` in `textured_world.cpp`): corners of grass, earth, sand, gravel, snow and clay meet halfway when the ground steps by one block. Bit 28 of an opaque quad says that its texture fields hold four corner heights. Plants move along. Collisions do not change.
+- **Glass**: each block's texture is cut where the same glass goes on. Panes, too, and their inner sides are gone.
+- **Trunks**: two trunks on top of each other with different cut corners left a hole.
+- **Bent limbs**: bits 12 and 13 of `EntityPartGPU::extra` keep the caps of both halves on the right texels, bit 14 draws a part into the shadow map only.
+- **Test scenes**: `MOCK_BUILDS=1`, `MOCK_PARTICLES=1` with `--gallery` or `--chunks 4`.
+
+Real window, 1366x768, the player's settings (`quality=ultra`, shadows, bloom, FXAA, PBR, sharpening), warm laptop:
+
+| | Before | Full resolution | Adaptive |
+|---|---|---|---|
+| `--big-map` | 42-43 FPS | 69 FPS | 82-87 FPS |
+| `--lobby 60` with skins | 46-48 FPS | not measured | 82 FPS |
+
+The same at full GPU clock: 13.6 ms before, 8.9 ms now per frame at full resolution.

@@ -70,7 +70,8 @@ struct EntityModelInput {
     uint32_t skull_layer = LAYER_STEVE;       // worn player head
     BodyMotion motion;
     bool climbing = false;
-    bool legs_only = false;                   // own body seen from first person
+    bool own_body = false;                    // seen through its own eyes: no head, and it stands a little behind them
+    bool own_right_arm = false;               // not while the hand in view stands for it
     int lod = 0;                              // 0 full, 1 no outer skin layer, 2 also no armor trim or cape
 };
 

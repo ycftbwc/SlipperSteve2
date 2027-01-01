@@ -51,7 +51,11 @@ layout(location = 1) flat in vec3 vLit;
 layout(location = 0) out vec4 outColor;
 void main() {
     vec3 lit = vLit;
-    if (vUV.z >= 0.0) lit *= texture(uBlocks, vUV).rgb;
+    if (vUV.z >= 0.0) {
+        vec4 t = texture(uBlocks, vUV);
+        if (t.a < 0.35) discard;
+        lit *= t.rgb;
+    }
     if (uDirectExp > 0.0) {
         vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.039);
         lit = clamp(0.974046 + r * (0.167320 + r * (-0.317983 + r * (0.084250 - r * 0.006989))), 0.0, 1.0);

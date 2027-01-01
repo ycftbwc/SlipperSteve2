@@ -242,6 +242,7 @@ struct TexturedFrameParams {
     float rcas_strength = 0.25f;
     bool bloom_enabled = false;
     float saturation = 1.0f;
+    bool time_gpu_often = false;  // for the adaptive resolution
     uint32_t trail_tex = 0;    // motion blur: the last picture and how much of it stays
     float trail_keep = 0.0f;
     float wind_x = 1.0f;
@@ -281,6 +282,7 @@ public:
     void mark_shadow_dirty() { shadow_world_dirty_ = true; }
     void wait_slot(uint32_t slot);
     void mark_frame_complete(uint32_t slot);
+    float hdr_scale() const { return hdr_scale_; }
     /// The last resolve mixed in the trail already.
     bool trail_applied() const { return trail_applied_; }
     bool is_direct_pvp_active() const { return direct_pvp_active_; }
@@ -349,6 +351,7 @@ private:
                      const std::string& tex_compress, BlockPalette& pal, int shadow_res, bool streaming);
     bool create_shaders();
     bool create_hdr_fbo();
+    void set_hdr_scale(float scale);
     void destroy_hdr_fbo();
     bool create_shadow_fbos(int res);
     void destroy_shadow_fbos();
@@ -396,10 +399,7 @@ private:
     uint32_t bloom_blur_prog_ = 0;
     uint32_t shadow_op_prog_ = 0;
     uint32_t shadow_cu_prog_ = 0;
-    uint32_t resolve_fxaa_prog_ = 0;
-    uint32_t resolve_fxaa_mood_prog_ = 0;
-    uint32_t resolve_lite_prog_[2]{};  // without and with smooth edges
-    uint32_t resolve_fast_prog_ = 0;
+    uint32_t resolve_prog_[2]{};  // without and with smooth or sharp edges
     uint32_t resolve_blit_prog_ = 0;
     uint32_t crack_prog_ = 0;
     int32_t crack_u_vp_ = -1, crack_u_lo_ = -1, crack_u_hi_ = -1, crack_u_stage_ = -1;
@@ -483,6 +483,7 @@ private:
     uint32_t bloom_h_ = 192;
     uint32_t win_w_ = 1024;
     uint32_t win_h_ = 768;
+    uint32_t hdr_tex_w_ = 1024, hdr_tex_h_ = 768;  // size of the texture, the world fills hdr_w_ x hdr_h_ of it
     uint32_t hdr_w_ = 1024;
     uint32_t hdr_h_ = 768;
     float hdr_scale_ = 1.0f;
@@ -582,12 +583,6 @@ private:
     SkySampleLocs ss_u_{}, ss_dir_u_{};
     int32_t bl_ext_inv_hdr_ = -1;
     int32_t bl_blur_inv_bloom_ = -1;
-    int32_t r_fxaa_inv_res_ = -1, r_fxaa_exposure_ = -1, r_fxaa_rcas_ = -1;
-    int32_t r_fxaa_m_inv_res_ = -1, r_fxaa_m_exposure_ = -1, r_fxaa_m_mood_ = -1, r_fxaa_m_vig_ = -1, r_fxaa_m_uw_ = -1, r_fxaa_m_extra_ = -1, r_fxaa_m_rcas_ = -1;
-    int32_t r_fxaa_m_sun_ = -1, r_fxaa_m_wetness_ = -1, r_fxaa_m_time_ = -1;
-    int32_t r_fast_inv_res_ = -1, r_fast_exposure_ = -1, r_fast_mood_ = -1, r_fast_vig_ = -1, r_fast_uw_ = -1, r_fast_extra_ = -1, r_fast_rcas_ = -1;
-    int32_t r_fast_sun_ = -1, r_fast_wetness_ = -1, r_fast_time_ = -1;
-    int32_t r_fxaa_m_bloom_ = -1, r_fast_bloom_ = -1;
     int32_t r_blit_exposure_ = -1;
 };
 
