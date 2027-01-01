@@ -896,7 +896,7 @@ void push_entity_model(const EntityModelInput& in, std::vector<EntityPartGPU>& o
     }
 }
 
-void push_chest_lid(const Vec3& pos, float yaw, float light, float open, uint32_t layer, std::vector<EntityPartGPU>& out) {
+void push_open_chest(const Vec3& pos, float yaw, float light, float open, uint32_t layer, std::vector<EntityPartGPU>& out) {
     EntityModelInput in;
     in.pos = pos;
     in.body_yaw = yaw;
@@ -905,7 +905,7 @@ void push_chest_lid(const Vec3& pos, float yaw, float light, float open, uint32_
     // ModelChest, TileEntityChestRenderer
     const float f = 1.0f - (1.0f - open) * (1.0f - open) * (1.0f - open);
     const Quat up = pitch_quat(-f * kPi * 0.5f);
-    s.box(PartXform{{-7.0f * kPx, 10.0f * kPx, 7.0f * kPx}, {}}, {0, 0, 0, 14, 10, 14, 0, 19, -0.05f}, layer);
+    s.box(PartXform{{-7.0f * kPx, 10.0f * kPx, 7.0f * kPx}, {}}, {0, 0, 0, 14, 10, 14, 0, 19}, layer);
     s.box(PartXform{{-7.0f * kPx, 9.0f * kPx, -7.0f * kPx}, up}, {0, -5, -14, 14, 5, 14, 0, 0}, layer);
     s.box(PartXform{{0.0f, 9.0f * kPx, -7.0f * kPx}, up}, {-1, -2, -15, 2, 4, 1, 0, 0}, layer);
 }

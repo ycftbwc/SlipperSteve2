@@ -73,8 +73,8 @@ struct EntityModelInput {
 /// Appends all boxes of the entity and queues the items it holds or wears.
 void push_entity_model(const EntityModelInput& in, std::vector<EntityPartGPU>& out, ItemMeshRenderer* items, const BlockPalette* pal);
 
-/// The lid of a chest and the inside under it. `pos` is the middle of the block's underside, `open` goes from 0 to 1.
-void push_chest_lid(const Vec3& pos, float yaw, float light, float open, uint32_t layer, std::vector<EntityPartGPU>& out);
+/// A chest with its lid up. `pos` is the middle of the block's underside, `open` goes from 0 to 1.
+void push_open_chest(const Vec3& pos, float yaw, float light, float open, uint32_t layer, std::vector<EntityPartGPU>& out);
 /// A player or mob head standing on its own, as a block or a dropped item.
 void push_skull(const Vec3& pos, float yaw, float scale, float light, uint8_t type, uint32_t player_layer, std::vector<EntityPartGPU>& out);
 

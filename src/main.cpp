@@ -520,6 +520,8 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
             entity_renderer.draw_items(fp.view_proj, fp.eye, elp, 0.0f);
         }
         tworld.end_hdr_and_resolve(fp, st, window.target_fbo());
+        // Without this the loop overwrote the draw commands of the first shadow map before the GPU had read them
+        tworld.mark_frame_complete(0);
     }
     window.swap_buffers();
     const double launch_ms = static_cast<double>(ss::now_ns() - t_launch_start) * 1e-6;

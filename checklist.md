@@ -24,7 +24,8 @@ A Minecraft 1.8.9 client made for PvP on a weak laptop (Intel N5000).
 - ✅ Real Minecraft particles, bubbles that face you
 - ✅ Text on signs, maps, player heads, paintings, XP orbs
 - ✅ Motion blur, blur behind menus, saturation, brightness, block outlines
-- 🧪 Horses, lightning
+- ✅ Lightning
+- 🧪 Horses
 - ✅ Warmer sun and richer water, in the direction of Complementary and BSL
 
 ## 4. Players and animations
@@ -51,7 +52,7 @@ A Minecraft 1.8.9 client made for PvP on a weak laptop (Intel N5000).
 - ✅ Compass needle points at its target
 - ✅ Shop window with all its items
 - ✅ Fireballs, pearls, bridge eggs, milk, potions and blocks are used the right way
-- 🧪 Chest lids open and close
+- ✅ Chest lids open and close
 - 🧪 A whole BedWars round on a real server
 
 ## 8. Mods

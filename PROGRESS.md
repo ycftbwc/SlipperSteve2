@@ -399,7 +399,8 @@ All 3 tests loaded `faithful_64_skins.bin` (`128x128x12`) cleanly in online mode
 - **BedWars**: compass needle and clock move, items can be used with a player in front, fireballs are not thrown twice, explosions have smoke and sound.
 - **Mesh jobs**: edited blocks go first, new columns wait up to 150 ms for their neighbors, identical meshes are not uploaded again, the second worker only helps with a backlog.
 - **Maximum real screen estate** (`clean_screen`, F10): `CleanScreen` in `hud_widgets.*` remembers when hearts, food, experience and the held item last changed and fades the pieces through `HudRenderer::set_fade`. Scoreboard, boss bar and movable parts only show while Tab is held, chat only when somebody writes the player's name. `hide_fire` removes the own flames.
-- **Chest lids**: S24 BlockAction. An open chest gets meta bit 8, which takes the lid out of the mesh, and the entity renderer draws it.
+- **Chest lids**: S24 BlockAction. An open chest gets meta bit 8, which takes it out of the mesh, and the entity renderer draws it. The other half of a double chest moves along.
+- **Showcase**: the first frame had no fence, so the shadow map was sometimes built from overwritten draw commands.
 
 Cost of the whole phase, old `main` build against `de158e0`, `1024x768` balanced, three interleaved runs each, GPU work in megacycles per frame because the clock wanders:
 

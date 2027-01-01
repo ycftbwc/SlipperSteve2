@@ -1141,7 +1141,7 @@ void EntityRenderer::prepare_entities(
     for (const WorldLid& l : world_lids_) {
         if (staging_.size() + shadow_staging_.size() + 3u >= kMaxBoxes) break;
         if (frustum && !frustum->aabb_visible(l.pos.x - 0.5f, l.pos.y, l.pos.z - 0.5f, l.pos.x + 0.5f, l.pos.y + 1.5f, l.pos.z + 0.5f)) continue;
-        push_chest_lid(l.pos, l.yaw, block_light(l.pos), l.open, LAYER_CHEST + std::min(l.kind, 2u), staging_);
+        push_open_chest(l.pos, l.yaw, block_light(l.pos), l.open, LAYER_CHEST + std::min(l.kind, 2u), staging_);
     }
     for (const WorldSkull& k : world_skulls_) {
         const float dx = k.pos.x - eye.x, dy = k.pos.y - eye.y, dz = k.pos.z - eye.z;

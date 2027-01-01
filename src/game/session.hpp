@@ -166,7 +166,7 @@ public:
         int8_t stage = 0;
         uint64_t time_ns = 0;
     };
-    /// A chest somebody looks into. While its lid is up, the block's meta has kChestOpen set, which takes the lid out of the mesh.
+    /// A chest somebody looks into. While its lid is up, the block's meta has kChestOpen set, which takes it out of the mesh.
     struct ChestLid {
         int32_t x = 0, y = 0, z = 0;
         bool open = false;
