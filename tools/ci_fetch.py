@@ -121,7 +121,12 @@ def main() -> int:
                         f"https://api.github.com/repos/{REPO}/actions/jobs/{job['id']}/logs",
                         token,
                     ).decode("utf-8", "replace")
-                    tail = "\n".join(raw_log.splitlines()[-120:])
+                    lines = [ln[29:] if ln[4:5] == "-" else ln for ln in raw_log.splitlines()]
+                    errors = []
+                    for i, ln in enumerate(lines):
+                        if " error: " in ln or "undefined symbol" in ln or "FAIL" in ln or "ERROR" in ln:
+                            errors += lines[i:i + 3]
+                    tail = "\n".join(errors[:240] + ["..."] + lines[-15:])
                     print(f"--- Log tail for {job['name']} ---\n{tail}\n--- End log ---", file=sys.stderr)
                 except Exception as exc:
                     print(f"  Could not download log for job {job['id']}: {exc}", file=sys.stderr)

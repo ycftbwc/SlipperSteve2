@@ -1,7 +1,9 @@
 #include "net/net_client.hpp"
 #include "core/clock.hpp"
 #include "net/byte_buf.hpp"
+#include "net/chat_format.hpp"
 #include "net/chat_json.hpp"
+#include "net/srv_lookup.hpp"
 
 #include <algorithm>
 #include <arpa/inet.h>
@@ -250,6 +252,25 @@ constexpr bool is_handled_play_packet(int32_t pid) {
         case p47::kS_Title:
         case p47::kS_PlayerListHeaderFooter:
         case p47::kS_ResourcePackSend:
+        case p47::kS_UpdateTime:
+        case p47::kS_SpawnPosition:
+        case p47::kS_SoundEffect:
+        case p47::kS_SetExperience:
+        case p47::kS_UpdateSign:
+        case p47::kS_SpawnPainting:
+        case p47::kS_SpawnXpOrb:
+        case p47::kS_AttachEntity:
+        case p47::kS_BlockAction:
+        case p47::kS_BlockBreakAnim:
+        case p47::kS_Effect:
+        case p47::kS_Particles:
+        case p47::kS_SpawnGlobalEntity:
+        case p47::kS_WindowProperty:
+        case p47::kS_Map:
+        case p47::kS_UpdateTileEntity:
+        case p47::kS_OpenSignEditor:
+        case p47::kS_CombatEvent:
+        case p47::kS_Camera:
             return true;
         default:
             return false;
@@ -269,6 +290,22 @@ constexpr bool is_causal_play_packet(int32_t pid) {
         case p47::kS_Teams:
         case p47::kS_Title:
         case p47::kS_PlayerListHeaderFooter:
+        case p47::kS_UpdateTime:
+        case p47::kS_SpawnPosition:
+        case p47::kS_SoundEffect:
+        case p47::kS_SetExperience:
+        case p47::kS_UpdateSign:
+        case p47::kS_SpawnPainting:
+        case p47::kS_SpawnXpOrb:
+        case p47::kS_BlockAction:
+        case p47::kS_BlockBreakAnim:
+        case p47::kS_Effect:
+        case p47::kS_Particles:
+        case p47::kS_SpawnGlobalEntity:
+        case p47::kS_WindowProperty:
+        case p47::kS_Map:
+        case p47::kS_UpdateTileEntity:
+        case p47::kS_CombatEvent:
             return false;
         default:
             return true;
@@ -443,6 +480,7 @@ void NetClient::start_connect(const std::string& host, uint16_t port, const std:
     state_.store(static_cast<int>(NetState::Connecting), std::memory_order_release);
     compression_threshold_.store(-1, std::memory_order_release);
     rx_packets_.store(0, std::memory_order_relaxed);
+    last_rx_ns_.store(0, std::memory_order_relaxed);
     tx_packets_.store(0, std::memory_order_relaxed);
     keepalives_echoed_.store(0, std::memory_order_relaxed);
     tx_confirms_fast_echoed_.store(0, std::memory_order_relaxed);
@@ -456,6 +494,7 @@ void NetClient::start_connect(const std::string& host, uint16_t port, const std:
     {
         std::lock_guard<std::mutex> lk(status_mu_);
         status_text_ = "Connecting to " + host + ":" + std::to_string(port);
+        kick_reason_.clear();
     }
     {
         std::lock_guard<std::mutex> lk(tx_mu_);
@@ -501,6 +540,17 @@ void NetClient::wake_io() {
         const uint64_t one = 1;
         [[maybe_unused]] ssize_t n = write(wake_fd_, &one, sizeof(one));
     }
+}
+
+void NetClient::set_kick_reason(const std::string& json) {
+    std::string text = chat_or_plain_formatted(json);
+    std::lock_guard<std::mutex> lk(status_mu_);
+    kick_reason_ = std::move(text);
+}
+
+std::string NetClient::kick_reason() const {
+    std::lock_guard<std::mutex> lk(status_mu_);
+    return kick_reason_;
 }
 
 void NetClient::fail_with(const std::string& msg) {
@@ -746,6 +796,16 @@ void NetClient::io_loop() {
         }
     }
 
+    if (port_ == 25565) {
+        std::string srv_host;
+        uint16_t srv_port = 0;
+        if (lookup_minecraft_srv(host_, srv_host, srv_port)) {
+            std::printf("[net] %s is hosted at %s:%u\n", host_.c_str(), srv_host.c_str(), srv_port);
+            host_ = srv_host;
+            port_ = srv_port;
+        }
+        if (stop_flag_.load(std::memory_order_acquire)) return;
+    }
     const std::string port_str = std::to_string(port_);
     int fd = -1;
     int32_t conn_rtt_us = 0;
@@ -1029,6 +1089,7 @@ void NetClient::io_loop() {
                                 if (pr == 0) break;
 
                                 rx_packets_.fetch_add(1, std::memory_order_relaxed);
+                                last_rx_ns_.store(now_ns(), std::memory_order_relaxed);
                                 const NetState cur_st = static_cast<NetState>(state_.load(std::memory_order_acquire));
 
                                 if (cur_st == NetState::Login) {
@@ -1037,6 +1098,7 @@ void NetClient::io_loop() {
                                         std::string raw_reason;
                                         br.read_string(raw_reason);
                                         const std::string msg = "Login disconnect: " + parse_chat_component(raw_reason);
+                                        set_kick_reason(raw_reason);
                                         std::fprintf(stderr, "[net] %s\n", msg.c_str());
                                         fail_with(msg);
                                         return;
@@ -1117,6 +1179,7 @@ void NetClient::io_loop() {
                                         std::string raw_reason;
                                         br.read_string(raw_reason);
                                         const std::string msg = "Disconnected: " + parse_chat_component(raw_reason);
+                                        set_kick_reason(raw_reason);
                                         std::fprintf(stderr, "[net] %s\n", msg.c_str());
                                         fail_with(msg);
                                         return;

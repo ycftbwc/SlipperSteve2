@@ -1,5 +1,7 @@
 #include "world/chunk_world.hpp"
 
+#include "core/clock.hpp"
+
 #include "net/byte_buf.hpp"
 #include "net/protocol47.hpp"
 
@@ -66,6 +68,7 @@ ChunkColumn16& ChunkWorld::get_or_create(int32_t cx, int32_t cz) {
     if (inserted) {
         it->second.cx = cx;
         it->second.cz = cz;
+        it->second.loaded_ns = now_ns();
     }
     return it->second;
 }
@@ -81,6 +84,15 @@ void ChunkWorld::unload_chunk(int32_t cx, int32_t cz) {
     }
     chunks_.erase(it);
     ++edit_version_;
+}
+
+void ChunkWorld::mark_all_dirty() {
+    ++edit_version_;
+    for (auto& [pos, col] : chunks_) {
+        for (int sy = 0; sy < 16; ++sy) {
+            if (col.sections[sy]) col.dirty_mask |= static_cast<uint16_t>(1u << sy);
+        }
+    }
 }
 
 void ChunkWorld::mark_dirty_with_neighbors(int32_t cx, int32_t sy, int32_t cz) {
@@ -539,12 +551,19 @@ void ChunkWorld::pop_dirty_snapshots(
     if (max_jobs == 0u || clean_version_ == edit_version_) return;
 
     dirty_candidates_.clear();
+    const uint64_t now = now_ns();
+    bool waiting = false;
     for (auto& [coord, col] : chunks_) {
         uint16_t dm = col.dirty_mask;
         if (dm == 0u) continue;
         const int64_t dx = static_cast<int64_t>(coord.cx) - cam_cx;
         const int64_t dz = static_cast<int64_t>(coord.cz) - cam_cz;
         const int64_t horiz_d2 = dx * dx + dz * dz;
+        // Every neighbor that arrives changes the faces at the border. A new column waits a moment for all four
+        // instead of being built up to five times.
+        const int32_t cx = coord.cx, cz = coord.cz;
+        const bool settled = now - col.loaded_ns >= settle_ns_ ||
+                             (chunks_.contains({cx + 1, cz}) && chunks_.contains({cx - 1, cz}) && chunks_.contains({cx, cz + 1}) && chunks_.contains({cx, cz - 1}));
         while (dm != 0u) {
             const int sy = __builtin_ctz(static_cast<unsigned>(dm));
             const uint16_t bit = static_cast<uint16_t>(1u << sy);
@@ -559,11 +578,15 @@ void ChunkWorld::pop_dirty_snapshots(
             const uint32_t d2 = static_cast<uint32_t>(
                 std::min<int64_t>(horiz_d2 + dy * dy, 0xFFFFFFFFLL));
             const bool prio = (col.priority_dirty_mask & bit) != 0u;
+            if (!settled && !prio) {
+                waiting = true;
+                continue;
+            }
             const uint64_t key = (prio ? 0ULL : (1ULL << 32)) | static_cast<uint64_t>(d2);
             dirty_candidates_.push_back({key, &col, sy});
         }
     }
-    if (dirty_candidates_.size() <= max_jobs) clean_version_ = edit_version_;
+    if (dirty_candidates_.size() <= max_jobs && !waiting) clean_version_ = edit_version_;
     if (dirty_candidates_.empty()) return;
 
     const size_t take = std::min(max_jobs, dirty_candidates_.size());
@@ -770,6 +793,8 @@ void ChunkWorld::pop_dirty_textured_snapshots(
         DirtyTexturedSnapshot snap;
         snap.key = {col.cx, sy, col.cz};
         snap.generation = generation_;
+        snap.seq = ++snapshot_seq_;
+        snap.urgent = (dirty_candidates_[i].priority_key >> 32) == 0u;
         build_padded_textured_snapshot(col.cx, sy, col.cz, snap.padded);
         out.push_back(std::move(snap));
     }

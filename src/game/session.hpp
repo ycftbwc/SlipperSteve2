@@ -6,6 +6,7 @@
 #include "game/entities.hpp"
 #include "game/hud_state.hpp"
 #include "game/inventory.hpp"
+#include "net/chat_format.hpp"
 #include "net/net_client.hpp"
 #include "physics/player_physics.hpp"
 #include "world/chunk_world.hpp"
@@ -60,20 +61,44 @@ public:
         uint64_t now_ns_val, ChunkWorld& world,
         bool record_cps = true, double override_alpha = -1.0);
 
-    void open_chat(const std::string& initial_prefix = "");
-    void close_chat();
-    void handle_char_input(const char* utf8);
-    void handle_backspace();
-    void handle_enter();
-    void handle_tab();
+    struct ChatLine {
+        std::string text;  // formatted, clickable parts in span markers
+        std::vector<ChatAction> actions;
+        uint64_t time_ns = 0;
+        int64_t clock = 0;     // wall time, for timestamps
+        uint32_t repeats = 1;
+        bool mentions_me = false;
+        uint64_t serial = 0;
+        // Filled by the chat box when the line is first drawn
+        mutable bool head_known = false;
+        mutable std::string head_name, head_skin;
+    };
+
+    void open_chat() { chat_open_ = true; }
+    void close_chat() { chat_open_ = false; }
+    /// Line that only this client sees.
+    void add_local_chat(const std::string& formatted);
+    /// Answer to the last request_tab_complete(); empties it.
+    bool take_tab_matches(std::vector<std::string>& out);
+
+    bool is_dead() const { return has_spawned && health <= 0.0f; }
+    void respawn();
+    /// Picks the block under the crosshair from the hotbar, or from nowhere in creative mode.
+    void pick_block(const RaycastResult& hit, ChunkWorld& world);
+    void drag_split(const std::vector<int16_t>& slots, bool one_each);
+    void send_enchant(uint8_t option);
+    void send_sign_text(const std::string (&lines)[4]);
+    void send_client_settings(const Config& cfg);
 
     bool is_active() const { return active_; }
     bool is_chat_open() const { return chat_open_; }
-    const std::string& chat_input() const { return chat_input_; }
-    const std::deque<std::string>& chat_log() const { return chat_log_; }
+    const std::deque<ChatLine>& chat_log() const { return chat_log_; }
     uint64_t chat_version() const { return chat_version_; }
     NetStats net_stats() const { return net_.stats(); }
     NetState net_state() const { return net_.state(); }
+    std::string kick_reason() const { return net_.kick_reason(); }
+    /// Time of the last packet, to notice a server that stopped answering.
+    uint64_t last_rx_ns() const { return net_.last_rx_ns(); }
     int32_t net_tcp_rtt_ms() const { return net_.tcp_rtt_ms(); }
     /// PlayerControllerMP.getBlockReachDistance and EntityRenderer.getMouseOver
     double block_reach() const { return (gamemode == 1) ? 5.0 : 4.5; }
@@ -115,8 +140,53 @@ public:
         int32_t x = 0;
         int32_t y = 0;
         int32_t z = 0;
-        std::string text;
+        std::string line[4];  // formatted
     };
+    struct ActiveEffect {
+        uint8_t id = 0;
+        int8_t amp = 0;
+        int32_t ticks = 0;     // at `start_ns`
+        uint64_t start_ns = 0;
+    };
+    /// S2A, as the server asks for it.
+    struct WorldParticles {
+        int32_t id = 0;
+        bool far = false;
+        float x = 0, y = 0, z = 0, ox = 0, oy = 0, oz = 0, speed = 0;
+        int32_t count = 0;
+        int32_t data[2] = {0, 0};
+    };
+    /// S28 (sounds and particles of doors, potions, records, ...) and S2C lightning (id -1).
+    struct WorldEffect {
+        int32_t id = 0, x = 0, y = 0, z = 0, data = 0;
+        bool global = false;
+    };
+    struct BlockCrack {
+        int32_t entity = 0, x = 0, y = 0, z = 0;
+        int8_t stage = 0;
+        uint64_t time_ns = 0;
+    };
+    /// A chest somebody looks into. While its lid is up, the block's meta has kChestOpen set, which takes it out of the mesh.
+    struct ChestLid {
+        int32_t x = 0, y = 0, z = 0;
+        bool open = false;
+        bool follows = false;             // the other half of a double chest
+        float angle = 0.0f, prev = 0.0f;  // 0..1, like TileEntityChest.lidAngle
+    };
+    static constexpr uint16_t kChestOpen = 8;
+    struct MapImage {
+        std::vector<uint8_t> colors;  // 128x128 palette indices
+        uint32_t version = 0;
+    };
+    struct Skull {
+        uint8_t type = 0, rotation = 0;
+        std::string skin;
+    };
+    static uint64_t block_key(int32_t x, int32_t y, int32_t z) {
+        return (static_cast<uint64_t>(static_cast<uint32_t>(x) & 0x3FFFFFFu) << 38) |
+               (static_cast<uint64_t>(static_cast<uint32_t>(y) & 0xFFFu) << 26) |
+               static_cast<uint64_t>(static_cast<uint32_t>(z) & 0x3FFFFFFu);
+    }
     void drain_server_sounds(std::vector<PendingServerSound>& out) {
         out.swap(pending_server_sounds_);
         pending_server_sounds_.clear();
@@ -139,15 +209,51 @@ public:
     int8_t dimension = 0;
     float health = 20.0f;
     int32_t food = 20;
+    float saturation = 5.0f;
+    int air_ticks = 300;
+    float max_health() const { return physics.max_health; }
     float xp_progress = 0.0f;
     int32_t xp_level = 0;
     std::unordered_map<uint64_t, WorldSign> world_signs;
+    uint64_t signs_version = 0;
+    std::vector<ActiveEffect> effects;
+    std::vector<WorldParticles> pending_particles;
+    std::vector<WorldEffect> pending_effects;
+    std::vector<BlockCrack> block_cracks;
+    std::vector<ChestLid> chest_lids;
+    std::unordered_map<int32_t, MapImage> maps;
+    std::unordered_map<uint64_t, Skull> skulls;
+    uint64_t skulls_version = 0;
+    std::string death_message;
+    int32_t camera_entity = -1;
+    int32_t vehicle_entity = -1;
+    bool sign_editor_open = false;
+    int32_t sign_x = 0, sign_y = 0, sign_z = 0;
+    std::string pending_pack_url, pending_pack_hash;
+    // Combat readout: hits landed in a row and the distance of the last one
+    int combo = 0;
+    uint64_t last_hit_ns = 0;
+    float last_reach = 0.0f;
+    int32_t last_hit_entity = -1;
     int64_t world_age = 0;
     int64_t world_time = 1800;
     bool has_world_time = false;
     float rain_strength = 0.0f;
     float thunder_strength = 0.0f;
     bool pending_hurt_cue = false;
+
+    // S05: where compasses point. Servers move it to let a compass track somebody.
+    int32_t compass_x = 0, compass_z = 0;
+    /// Steps of the compass needle (32) and the clock (64), with vanilla's inertia.
+    int compass_frame = 16, clock_frame = 0;
+    void tick_dials();
+    void set_chest_open(int32_t x, int32_t y, int32_t z, bool open);
+    void tick_chest_lids(ChunkWorld& world);
+
+    // Last push from the server. 1.8 never says where a hit came from, but the knockback points away from it.
+    float knock_x = 0.0f, knock_z = 0.0f;
+    uint64_t knock_ns = 0;
+    double compass_angle_ = 3.14159265358979, compass_speed_ = 0.0, clock_angle_ = 0.0, clock_speed_ = 0.0;
     bool pending_block_cue = false;
     bool cue_is_break = false;   // last block cue was a break (not a place)
     int32_t cue_x = 0, cue_y = 0, cue_z = 0;
@@ -202,7 +308,8 @@ private:
     };
 
     void handle_packet(int32_t pkt_id, const uint8_t* payload, size_t payload_len, const Config& cfg);
-    void push_chat_line(const std::string& line);
+    void push_chat_line(std::string formatted, std::vector<ChatAction> actions = {});
+    void reset_world_state();
     void sync_entity_hud_meta();
     void select_hotbar_slot_impl(uint8_t slot);
     void restore_autotool_slot();
@@ -226,9 +333,11 @@ private:
     NetClient net_;
     bool active_ = false;
     bool chat_open_ = false;
-    std::string chat_input_;
-    std::deque<std::string> chat_log_;
+    std::deque<ChatLine> chat_log_;
+    std::string own_name_;
+    bool chat_compact_ = true;
     uint64_t chat_version_ = 1;
+    uint64_t chat_serial_ = 0;
     std::vector<std::string> pending_auto_cmds_;
     size_t next_auto_cmd_ = 0;
     uint64_t spawn_time_ns_ = 0;
@@ -246,6 +355,8 @@ private:
 
     RxBatch rx_scratch_;
     std::vector<std::string> tab_matches_;
+    bool has_tab_matches_ = false;
+    bool hud_meta_dirty_ = false;
 
     WorldResetFn on_world_reset_;
     ChunkPacketFn on_chunk_packet_;

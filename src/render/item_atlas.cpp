@@ -413,7 +413,7 @@ void ItemTextureAtlas::load(const std::string& pack_dir, const std::string& jar_
     };
     constexpr uint32_t kAtlasMagic = 0x53534933u;
     constexpr size_t kPixBytes = static_cast<size_t>(kAtlasW) * kAtlasH * 4u;
-    uint64_t cache_key = fnv1a_str("SS_IATLAS_V4", 14695981039346656037ULL);
+    uint64_t cache_key = fnv1a_str("SS_IATLAS_V5", 14695981039346656037ULL);
     cache_key = fingerprint_files(cache_key, archive_paths);
     const std::string cache_path = cache_dir_path() + "/item_atlas_v5.bin";
 
@@ -575,6 +575,33 @@ void ItemTextureAtlas::load(const std::string& pack_dir, const std::string& jar_
                  std::string("assets/minecraft/textures/items/dye_powder_") + nm + ".png");
     }
 
+    // Every position of the compass needle and the clock: one file each in modern packs, one tall strip in 1.8 packs
+    auto load_dial = [&](int16_t id, int count, const char* name) {
+        for (const ZipArchive& za : archives) {
+            char path[96];
+            std::snprintf(path, sizeof(path), "assets/minecraft/textures/item/%s_%02d.png", name, count - 1);
+            const bool modern = za.has(path);
+            std::snprintf(path, sizeof(path), "assets/minecraft/textures/items/%s.png", name);
+            if (!modern && !za.has(path)) continue;
+            uint32_t w = 0, h = 0;
+            if (!modern && (!za.read_file(path, png_bytes) || !decode_png_rgba(png_bytes.data(), png_bytes.size(), w, h, rgba) || w == 0 || h < w * static_cast<uint32_t>(count))) continue;
+            for (int f = 0; f < count && next_slot_ < kMaxSlots; ++f) {
+                const uint8_t* src = rgba.data() + (modern ? 0u : static_cast<size_t>(f) * w * w * 4u);
+                if (modern) {
+                    std::snprintf(path, sizeof(path), "assets/minecraft/textures/item/%s_%02d.png", name, f);
+                    if (!za.read_file(path, png_bytes) || !decode_png_rgba(png_bytes.data(), png_bytes.size(), w, h, rgba)) continue;
+                    src = rgba.data();
+                }
+                const uint32_t slot = next_slot_++;
+                blit_rgba_tile(slot, src, w, w);
+                slot_map_[make_key(id, static_cast<int16_t>(kDial + f))] = slot;
+            }
+            return;
+        }
+    };
+    load_dial(345, 32, "compass");
+    load_dial(347, 64, "clock");
+
     // OF-26: Scan OptiFine/MCPatcher CIT .properties rules inside loaded resource packs
     cit_rules_.clear();
     auto trim_sv = [](std::string_view sv) -> std::string_view {
@@ -668,6 +695,8 @@ uint32_t ItemTextureAtlas::fallback_slot_for(int16_t id) const {
 }
 
 IconUV ItemTextureAtlas::lookup(int16_t id, int16_t damage) const {
+    if (id == 345) damage = static_cast<int16_t>(kDial + compass_frame);
+    else if (id == 347) damage = static_cast<int16_t>(kDial + clock_frame);
     if (damage == 0 && id >= 0 && id < 512 && fast_slot_[id] != 0xFFFFu) {
         return slot_uv(fast_slot_[id], false);
     }

@@ -38,6 +38,11 @@ public:
 
     /// Model space spans -0.5..0.5 like vanilla's centered item quads.
     void add(const Mat4& model, int16_t id, int16_t damage, std::string_view name, const BlockPalette* pal, Style style);
+    void set_look(const Vec3& hit_color, float hit_strength, const Vec3& glint) {
+        hit_color_ = hit_color;
+        hit_strength_ = hit_strength;
+        glint_ = glint;
+    }
     bool empty() const { return queue_.empty(); }
     /// Draws and clears the queue.
     void flush(const Mat4& view_proj, const Vec3& eye, const EntityLightParams& light, bool first_person, float time_sec);
@@ -83,7 +88,9 @@ private:
     std::unordered_map<uint32_t, Mesh> meshes_;
     std::vector<Queued> queue_;
     std::vector<Vertex> scratch_;
-    int32_t u_vp_ = -1, u_eye_ = -1, u_sun_dir_ = -1, u_sun_ = -1, u_amb_ = -1, u_time_ = -1, u_exp_ = -1, u_fog_ = -1, u_sky_ = -1;
+    int32_t u_vp_ = -1, u_eye_ = -1, u_sun_dir_ = -1, u_sun_ = -1, u_amb_ = -1, u_time_ = -1, u_exp_ = -1, u_fog_ = -1, u_sky_ = -1, u_hit_ = -1, u_glint_ = -1;
+    Vec3 hit_color_{1.0f, 0.12f, 0.10f}, glint_{0.42f, 0.16f, 0.68f};
+    float hit_strength_ = 0.68f;
 };
 
 }  // namespace ss

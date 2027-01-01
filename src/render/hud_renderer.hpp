@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/mc_text.hpp"
 #include "render/gui_assets.hpp"
 #include "render/item_atlas.hpp"
 #include "render/sky_tiles.hpp"
@@ -41,9 +42,24 @@ public:
     void push_rect(float x, float y, float w, float h, uint32_t rgba);
     void push_textured_rect(float x, float y, float w, float h,
                             float u0, float v0, float u1, float v1, uint32_t rgba = 0xFFFFFFFFu);
-    void push_text(float x, float y, float scale, uint32_t rgba, std::string_view text);
+    /// Draws text with section-sign formatting; `rgba` colors what has no color code of its own.
+    void push_text(float x, float y, float scale, uint32_t rgba, std::string_view text, bool shadow = true);
     /// Pixel width push_text() will use, so labels can be centered with the proportional font.
     float text_width(std::string_view text, float scale = 1.0f);
+    /// Breaks formatted text into lines of at most `max_w` pixels; colors continue on the next line.
+    void wrap_text(std::string_view text, float max_w, float scale, std::vector<std::string>& out, std::string_view indent = {});
+    /// Drives the scrambling of obfuscated text, 20 per second.
+    void set_tick(uint64_t tick) { tick_ = tick; }
+    void push_part(float x, float y, float w, float h, const GuiAssets::Rect& r, uint32_t rgba = 0xFFFFFFFFu) { push_atlas_rect(x, y, w, h, r, rgba); }
+    void push_face(uint32_t index, float x, float y, float size, uint32_t rgba = 0xFFFFFFFFu) { push_atlas_rect(x, y, size, size, gui_.face(index), rgba); }
+    void push_border(float x, float y, float w, float h, float t, uint32_t rgba);
+    /// Vertical gradient in a few bands.
+    void push_gradient(float x, float y, float w, float h, uint32_t top, uint32_t bottom);
+    GuiAssets& gui_mut() { return gui_; }
+    /// Opacity of everything pushed from now on, until the next frame or the next call.
+    void set_fade(float a) { fade_ = a < 0.02f ? 0.0f : a > 1.0f ? 1.0f : a; }
+    /// Copies a piece of a framebuffer (top left origin) into the atlas.
+    void copy_to_atlas(uint32_t fbo, uint32_t fb_h, int x, int y, const GuiAssets::Rect& to);
     void push_sprite(GuiAssets::Sprite s, float x, float y, uint32_t gui_scale, float fraction = 1.0f, uint32_t rgba = 0xFFFFFFFFu);
     const GuiAssets& gui() const { return gui_; }
     void push_crosshair(uint32_t win_w, uint32_t win_h, uint32_t rgba = 0xE6FFFFFFu);
@@ -53,11 +69,12 @@ public:
     uint32_t last_quad_count() const { return last_quad_count_; }
 
 private:
-    void push_glyphs(float x, float y, float scale, uint32_t rgba, std::string_view text);
+    void push_glyphs(float x, float y, float scale, uint32_t rgba, std::string_view text, bool shadow_pass);
     void push_atlas_rect(float x, float y, float w, float h, const GuiAssets::Rect& r, uint32_t rgba);
 
     GuiAssets gui_;
     std::vector<uint8_t> dirty_px_;
+    uint64_t tick_ = 0;
     static constexpr uint32_t kHudSlots = 4;
     static constexpr uint32_t kMaxQuads = 8192;
 
@@ -65,6 +82,9 @@ private:
     int32_t u_screen_loc_ = -1;
     uint32_t vao_ = 0;
     uint32_t atlas_tex_ = 0;
+    uint32_t atlas_fbo_ = 0;
+    float fade_ = 1.0f;
+    uint32_t faded(uint32_t c) const { return (c & 0xFFFFFFu) | (static_cast<uint32_t>(static_cast<float>(c >> 24) * fade_) << 24); }
     uint32_t ring_vbo_ = 0;
     HudQuad* ring_ptr_ = nullptr;
     std::vector<HudQuad> staging_;

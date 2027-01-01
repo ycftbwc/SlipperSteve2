@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/keybinds.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -143,6 +145,7 @@ struct Config {
     bool auto_combat_test = false;
     bool test_use = false;  // headless only: hold right / left click, to look at the poses
     bool test_dig = false;
+    std::string test_screen;  // headless only: open this screen, to look at it
     double bench_seconds = 5.0;
     double bench_warmup_seconds = 0.5;
     double auto_walk_seconds = 0.0;
@@ -201,11 +204,90 @@ struct Config {
     bool bloom_explicit = false;
     bool first_person_body = false;
     bool bendy_limbs = true;
+    bool clean_screen = false;          // hides everything that is not needed at the moment
+    bool hide_fire = false;             // no flames in front of the camera at all
+    bool nametag_health = true;         // health of other players next to their name
+    bool limb_joints = true;            // knees and elbows, part of the player animations
     bool smooth_terrain = false;
     bool opaque_ice = false;
     std::string hud_theme = "vanilla";  // vanilla|dark|classic|minimal
     int gui_scale = 2;                  // Screen pixels per vanilla HUD pixel (1..3)
     std::string debug_hand_pose;
+
+    // Look: what PvP clients and texture packs usually change
+    bool item_physics = true;           // dropped items lie flat on the ground and tumble while falling
+    bool skin_layers_3d = true;         // hats, jackets and sleeves as raised pixels instead of a flat shell
+    int motion_blur = 0;                // 0..90 percent of the previous frame that stays visible
+    uint32_t hit_color = 0xFF1F1A;      // tint of entities that just got hit, 0xRRGGBB
+    int hit_color_strength = 68;        // percent
+    int particle_multiplier = 1;        // crit and sharpness particles per hit
+    bool always_sharpness = false;      // show sharpness particles on every hit
+    std::string crosshair = "cross";    // cross | vanilla | dot | circle | t | off
+    uint32_t crosshair_color = 0xFFFFFF;
+    int crosshair_size = 5;
+    int crosshair_gap = 3;
+    int crosshair_thickness = 2;
+    bool crosshair_outline = false;
+    bool crosshair_dynamic = true;      // spreads while swinging, red over an enemy
+    bool hitmarker = true;
+    bool block_outline = true;
+    uint32_t block_outline_color = 0x000000;
+    int block_outline_width = 2;        // pixels
+    int block_outline_opacity = 40;     // percent
+    int block_overlay_opacity = 0;      // percent, filled faces
+    int hurt_shake = 70;                // percent of vanilla's camera tilt when hit, away from where the hit came from
+    bool view_bobbing = false;          // camera moves while walking, the hand always does
+    uint32_t glint_color = 0x8040CC;
+    int saturation = 100;               // percent
+    int brightness = 0;                 // percent of extra light in dark places
+    std::string time_mode = "server";   // server | real (this computer's clock) | day | noon | sunset | night
+    bool server_weather = true;         // rain sent by the server
+    bool menu_blur = true;
+    float hand_x = 0.0f, hand_y = 0.0f, hand_z = 0.0f;
+    bool nametag_background = true;
+    bool nametag_shadow = true;
+    bool own_nametag = false;           // in third person
+    bool nametag_armor = true;
+    bool smooth_zoom = true;
+    bool smooth_hotbar = true;          // the selection slides to the next slot
+    bool smooth_chat = true;
+
+    // HUD parts and chat
+    bool vanilla_gui = true;            // chests and menus with the resource pack's own textures
+    bool show_potions = true;
+    bool show_sprint_status = false;
+    bool show_combat_info = false;      // combo counter and reach of the last hit
+    bool show_clock = false;
+    bool show_boss_bar = true;
+    bool show_damage_bars = true;       // durability on item icons
+    bool keystrokes_mouse = true;
+    bool keystrokes_cps = true;
+    bool keystrokes_space = true;
+    bool armor_percent = true;
+    bool item_name_popup = true;        // held item name above the hotbar
+    bool advanced_tooltips = false;     // item ids
+    uint32_t hud_text_color = 0xFFFFFF;
+    bool hud_chroma = false;
+    int hud_background = 50;            // percent
+    int text_scale = 1;                 // chat, scoreboard, tab list and HUD text, 1..3 pixels per font pixel
+    bool scoreboard_background = true;
+    bool tab_heads = true;
+    bool tab_ping_numbers = false;
+    bool chat_background = false;
+    bool chat_heads = true;
+    bool chat_compact = true;           // repeated lines become one with a counter
+    bool chat_timestamps = false;
+    bool chat_highlight = true;         // lines with your name
+    int chat_lines = 10;                // while playing, twice as many when open
+    bool toggle_sneak = false;
+    bool mute_unfocused = false;
+    bool lag_warning = true;
+
+    Keybinds keys;
+    HudLayout hud;
+    std::string settings_path;          // empty = nothing is loaded or saved
+    bool settings_loaded = false;
+    bool username_chosen = false;       // typed into the menu or saved, not random
 
     float effective_render_scale(uint32_t win_w, uint32_t win_h) const {
         if (!render_scale_explicit && quality == "balanced" &&
@@ -418,6 +500,9 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
         {"--no-anim-17", &Config::anim_17, false},
         {"--low-fire", &Config::low_fire, true},
         {"--no-low-fire", &Config::low_fire, false},
+        {"--hide-fire", &Config::hide_fire, true},
+        {"--clean-screen", &Config::clean_screen, true},
+        {"--no-clean-screen", &Config::clean_screen, false},
         {"--first-person-body", &Config::first_person_body, true},
         {"--no-first-person-body", &Config::first_person_body, false},
         {"--bendy-limbs", &Config::bendy_limbs, true},
@@ -429,12 +514,20 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
     };
 
     bool port_overridden = false;
-    bool shadows_explicit = false;
-    bool dyn_lights_explicit = false;
-    bool particles_explicit = false;
-    bool fxaa_explicit = false;
-    bool rcas_explicit = false;
-    bool pbr_explicit = false;
+    // Values from the settings file are choices too; --quality on the command line starts over
+    bool keep_saved = cfg.settings_loaded;
+    for (int i = 1; i < argc && keep_saved; ++i) {
+        if (std::strncmp(argv[i], "--quality", 9) == 0) {
+            keep_saved = false;
+            cfg.shadows = cfg.dynamic_lights = true;
+        }
+    }
+    bool shadows_explicit = keep_saved;
+    bool dyn_lights_explicit = keep_saved;
+    bool particles_explicit = keep_saved;
+    bool fxaa_explicit = keep_saved;
+    bool rcas_explicit = keep_saved;
+    bool pbr_explicit = keep_saved;
     for (int i = 1; i < argc; ++i) {
         const char* raw_a = argv[i];
         const char* eq = (std::strncmp(raw_a, "--", 2) == 0) ? std::strchr(raw_a, '=') : nullptr;
@@ -559,6 +652,12 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 "  --fps-hud/--no-fps-hud  Compact top-left FPS pill (Sodium Extra)\n"
                 "  --gui-scale 1|2|3       Size of the vanilla HUD (default 2)\n"
                 "  --hud-theme NAME        vanilla or one of the custom looks (default vanilla)\n"
+                "  --settings PATH         Settings file (default ~/.config/slippersteve2/settings.conf)\n"
+                "  --no-settings           Ignore the settings file and do not write it\n"
+                "  --set KEY=VALUE         Change one line of the settings file for this run only\n"
+                "  --test-screen NAME      Headless: open a screen for a screenshot (pause, settingsN, controls, servers,\n"
+                "                          direct, hud, sign, inventory, chat, disconnected)\n"
+                "\nIn the game: Esc opens the menu, O the settings, right Shift moves HUD parts.\n\n"
                 "  --legacy-flat           Force Phase 0 flat renderer in online mode\n"
                 "  --log-gl-caps           Log GPU texture/compression/anisotropy caps\n"
                 "  --headless              Silent offscreen UHD 605 EGL mode (no window/audio)\n");
@@ -816,6 +915,14 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;
             cfg.hand_scale = std::clamp(static_cast<float>(std::strtod(v, nullptr)), 0.4f, 1.5f);
+        } else if (key == "--settings" || key == "--set") {
+            if (!need_val(key.c_str())) return CliParseStatus::Error;  // read before parse_cli()
+        } else if (key == "--no-settings") {
+            if (reject_eq()) return CliParseStatus::Error;
+        } else if (key == "--test-screen") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.test_screen = v;
         } else if (key == "--debug-hand-pose") {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;

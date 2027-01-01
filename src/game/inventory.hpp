@@ -54,6 +54,21 @@ struct ItemStack {
     std::vector<uint8_t> raw_nbt;
     std::string display_name;
     std::vector<std::string> lore;
+    // For tooltips: the same with formatting codes, and everything else an item can say about itself
+    std::string name_fmt;
+    std::vector<std::string> lore_fmt;
+    struct Enchant {
+        int16_t id = 0, level = 0;
+    };
+    struct CustomEffect {
+        int8_t id = 0, amp = 0;
+        int32_t ticks = 0;
+    };
+    std::vector<Enchant> enchants;
+    std::vector<CustomEffect> effects;
+    bool unbreakable = false;
+    int32_t hide_flags = 0;
+    std::string skull_skin;  // texture hash of a player head
 
     bool empty() const { return id < 0 || count <= 0; }
 
@@ -69,7 +84,17 @@ struct ItemStack {
         raw_nbt.clear();
         display_name.clear();
         lore.clear();
+        name_fmt.clear();
+        lore_fmt.clear();
+        enchants.clear();
+        effects.clear();
+        unbreakable = false;
+        hide_flags = 0;
+        skull_skin.clear();
     }
+
+    /// Name with formatting as the client shows it: renamed items are italic (ItemStack.getDisplayName).
+    std::string label_formatted() const;
 
     uint8_t max_stack_size() const {
         return empty() ? 64u : item_meta_for(id, damage).max_stack;
@@ -115,6 +140,8 @@ public:
     std::string container_title;
     uint8_t container_slot_count = 0;
     std::vector<ItemStack> container_slots;
+    std::array<int16_t, 16> properties{};  // S31: furnace progress, enchantment costs, ...
+    std::string container_title_fmt;
 
     ItemStack cursor_item;
     uint8_t selected_hotbar = 0;
@@ -143,6 +170,8 @@ public:
 
     // Client interactions producing exact C0E / ItemScroller queues
     bool click_slot(int16_t slot, int8_t button, int8_t mode, InventoryClickWire& out_wire);
+    /// Spreads the held stack over `slots` (Container.slotClick mode 5). Returns the clicks to send, in order.
+    void drag_split(const std::vector<int16_t>& slots, bool one_each, std::vector<InventoryClickWire>& out);
     void queue_item_scroller_slot(int16_t slot);
     void reset_item_scroller_drag();
     void flush_item_scroller_tick(const Config& cfg, std::vector<InventoryClickWire>& out_wires);
@@ -153,5 +182,13 @@ private:
     int16_t alloc_action_num();
     bool shift_merge_into_range(ItemStack& src, int16_t begin_slot, int16_t end_slot, bool reverse);
 };
+
+/// Durability of tools, weapons and armor, 0 for everything else.
+int item_max_damage(int16_t id);
+const char* enchantment_name(int16_t id);
+const char* effect_name(int id);
+std::string roman_numeral(int n);
+/// Tooltip lines as vanilla writes them, with formatting codes.
+void build_tooltip(const ItemStack& st, bool advanced, std::vector<std::string>& out);
 
 }  // namespace ss

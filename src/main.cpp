@@ -6,6 +6,7 @@
 #include "core/clock.hpp"
 #include "core/config.hpp"
 #include "core/disk_cache.hpp"
+#include "core/settings.hpp"
 #include "core/types.hpp"
 #include "game/server_list.hpp"
 #include "game/session.hpp"
@@ -15,8 +16,16 @@
 #include "render/frustum.hpp"
 #include "render/gl_loader.hpp"
 #include "render/hud_renderer.hpp"
+#include "net/chat_json.hpp"
+#include "ui/chat_ui.hpp"
+#include "ui/containers.hpp"
+#include "ui/face_store.hpp"
+#include "ui/hud_widgets.hpp"
+#include "ui/menus.hpp"
 #include "render/item_atlas.hpp"
 #include "render/particle_renderer.hpp"
+#include "render/post_effects.hpp"
+#include "render/world_text.hpp"
 #include "render/textured_world.hpp"
 #include "render/world_renderer.hpp"
 #include "world/block_palette.hpp"
@@ -37,6 +46,7 @@
 #include <cstring>
 #include <ctime>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -48,145 +58,6 @@ void handle_stop_signal(int) {
 }
 
 constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
-
-struct UiSlotRect {
-    int16_t window_slot = -1;
-    float x = 0.0f;
-    float y = 0.0f;
-    float w = 0.0f;
-    float h = 0.0f;
-};
-
-int evdev_digit_hotbar(uint32_t code) {
-    if (code >= KEY_1 && code <= KEY_9) return static_cast<int>(code - KEY_1);
-    return -1;
-}
-
-void build_inventory_layout(const ss::InventoryState& inv, uint32_t win_w, uint32_t win_h,
-                            std::vector<UiSlotRect>& out,
-                            float& panel_x, float& panel_y, float& panel_w, float& panel_h) {
-    out.clear();
-    constexpr float kSlot = 38.0f;
-    constexpr float kGap = 4.0f;
-    constexpr float kStep = kSlot + kGap;
-    constexpr float kPad = 12.0f;
-    constexpr float kHeaderH = 22.0f;
-
-    const int container_rows = (inv.container_window_id != 0)
-        ? std::max(1, (static_cast<int>(inv.container_slot_count) + 8) / 9)
-        : 2;
-    const float sec_gap = 10.0f;
-    panel_w = kPad * 2.0f + 9.0f * kSlot + 8.0f * kGap;
-    panel_h = kPad * 2.0f + kHeaderH +
-              static_cast<float>(container_rows) * kStep + sec_gap +
-              3.0f * kStep + sec_gap + kSlot;
-    panel_x = std::floor((static_cast<float>(win_w) - panel_w) * 0.5f);
-    panel_y = std::floor((static_cast<float>(win_h) - panel_h) * 0.5f);
-
-    float y = panel_y + kPad + kHeaderH;
-    const float x0 = panel_x + kPad;
-
-    if (inv.container_window_id != 0) {
-        const int cs = static_cast<int>(inv.container_slot_count);
-        for (int i = 0; i < cs; ++i) {
-            const int r = i / 9;
-            const int c = i % 9;
-            out.push_back({static_cast<int16_t>(i), x0 + c * kStep, y + r * kStep, kSlot, kSlot});
-        }
-        y += static_cast<float>(container_rows) * kStep + sec_gap;
-        for (int r = 0; r < 3; ++r) {
-            for (int c = 0; c < 9; ++c) {
-                const int16_t slot = static_cast<int16_t>(cs + r * 9 + c);
-                out.push_back({slot, x0 + c * kStep, y + r * kStep, kSlot, kSlot});
-            }
-        }
-        y += 3.0f * kStep + sec_gap;
-        for (int c = 0; c < 9; ++c) {
-            out.push_back({static_cast<int16_t>(cs + 27 + c), x0 + c * kStep, y, kSlot, kSlot});
-        }
-    } else {
-        // Armor (5..8) as 2x2 on left, 2x2 Craft (1..4) + Output (0) on right
-        for (int a = 0; a < 4; ++a) {
-            out.push_back({static_cast<int16_t>(5 + a), x0 + (a % 2) * kStep, y + (a / 2) * kStep, kSlot, kSlot});
-        }
-        out.push_back({1, x0 + 5 * kStep, y, kSlot, kSlot});
-        out.push_back({2, x0 + 6 * kStep, y, kSlot, kSlot});
-        out.push_back({3, x0 + 5 * kStep, y + kStep, kSlot, kSlot});
-        out.push_back({4, x0 + 6 * kStep, y + kStep, kSlot, kSlot});
-        out.push_back({0, x0 + 8 * kStep, y + 0.5f * kStep, kSlot, kSlot});
-        y += 2.0f * kStep + sec_gap;
-        for (int r = 0; r < 3; ++r) {
-            for (int c = 0; c < 9; ++c) {
-                out.push_back({static_cast<int16_t>(9 + r * 9 + c), x0 + c * kStep, y + r * kStep, kSlot, kSlot});
-            }
-        }
-        y += 3.0f * kStep + sec_gap;
-        for (int c = 0; c < 9; ++c) {
-            out.push_back({static_cast<int16_t>(36 + c), x0 + c * kStep, y, kSlot, kSlot});
-        }
-    }
-}
-
-int16_t hit_test_slot(const std::vector<UiSlotRect>& rects, float mx, float my) {
-    for (const UiSlotRect& r : rects) {
-        if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) {
-            return r.window_slot;
-        }
-    }
-    return -1;
-}
-
-uint32_t argb_to_abgr(uint32_t c) {
-    return (c & 0xFF00FF00u) | ((c & 0xFFu) << 16) | ((c >> 16) & 0xFFu);
-}
-
-void draw_item_tile(
-    ss::HudRenderer& hud, const ss::ItemTextureAtlas& atlas,
-    float x, float y, float sz, const ss::ItemStack& st) {
-    if (st.empty()) return;
-    const ss::IconUV uv = atlas.lookup_named(st.id, st.damage, st.display_name);
-    uint32_t tint = 0xFFFFFFFFu;
-    if (uv.tint_fallback) {
-        const ss::ItemMeta meta = ss::item_meta_for(st.id, st.damage);
-        tint = argb_to_abgr((meta.rgba & 0x00FFFFFFu) | 0xFF000000u);
-    }
-    hud.push_textured_rect(x + 3.0f, y + 3.0f, sz - 6.0f, sz - 6.0f, uv.u0, uv.v0, uv.u1, uv.v1, tint);
-    if (st.count > 1) {
-        char cb[8];
-        std::snprintf(cb, sizeof(cb), "%d", static_cast<int>(st.count));
-        const float tx = x + sz - 3.0f - hud.text_width(cb);
-        hud.push_text(tx, y + sz - 10.0f, 1.0f, 0xFFFFFFFFu, cb);
-    }
-}
-
-void wrap_chat_lines(
-    const std::deque<std::string>& log, size_t max_cols, size_t max_rows,
-    std::vector<std::string>& out) {
-    out.clear();
-    if (max_cols < 8u || log.empty()) return;
-    for (const std::string& line : log) {
-        if (line.empty()) continue;
-        size_t pos = 0;
-        while (pos < line.size()) {
-            const size_t rem = line.size() - pos;
-            if (rem <= max_cols) {
-                out.push_back(line.substr(pos));
-                break;
-            }
-            size_t cut = max_cols;
-            const size_t sp = line.rfind(' ', pos + max_cols);
-            if (sp != std::string::npos && sp > pos + max_cols / 3u) {
-                cut = sp - pos;
-            }
-            out.push_back(line.substr(pos, cut));
-            pos += cut;
-            while (pos < line.size() && line[pos] == ' ') ++pos;
-        }
-    }
-    if (out.size() > max_rows) {
-        out.erase(out.begin(), out.begin() + static_cast<ptrdiff_t>(out.size() - max_rows));
-    }
-}
 
 const char* mc_cardinal_dir(float yaw_deg) {
     float y = std::fmod(yaw_deg, 360.0f);
@@ -214,13 +85,6 @@ int total_armor_points(const ss::InventoryState& inv) {
         pts += armor_points_for_id(inv.player_slots[static_cast<size_t>(s)].id);
     }
     return std::min(20, pts);
-}
-
-void draw_key_box(ss::HudRenderer& hud, float x, float y, float w, float h, bool down, std::string_view label) {
-    hud.push_rect(x, y, w, h, down ? 0xDDFFFFFFu : 0x88141414u);
-    const float tx = x + std::floor((w - hud.text_width(label)) * 0.5f);
-    const float ty = y + std::floor((h - 8.0f) * 0.5f);
-    hud.push_text(tx, ty, 1.0f, down ? 0xFF111111u : 0xFFEEEEEEu, label);
 }
 
 bool file_exists(const std::string& p) {
@@ -313,103 +177,6 @@ ss::Vec3 mc_look_right(float yaw_deg) {
     return ss::normalize(ss::cross(fwd, ss::Vec3{0.0f, 1.0f, 0.0f}));
 }
 
-void draw_chat_head(ss::HudRenderer& hud, float x, float y, std::string_view line) {
-    if (line.size() < 4 || line[0] != '<') return;
-    const size_t close = line.find('>');
-    if (close == std::string_view::npos || close <= 1 || close > 18) return;
-    uint32_t h = 2166136261u;
-    for (size_t i = 1; i < close; ++i) {
-        h ^= static_cast<uint8_t>(line[i]);
-        h *= 16777619u;
-    }
-    const uint32_t skin = 0xFF000000u | ((80u + (h & 63u)) << 16) | ((130u + ((h >> 8) & 63u)) << 8) | (195u + ((h >> 16) & 50u));
-    const uint32_t hair = 0xFF000000u | ((20u + ((h >> 4) & 127u)) << 16) | ((30u + ((h >> 12) & 127u)) << 8) | (40u + ((h >> 20) & 127u));
-    hud.push_rect(x, y, 8.0f, 8.0f, skin);
-    hud.push_rect(x, y, 8.0f, 2.5f, hair);
-    hud.push_rect(x + 1.5f, y + 3.5f, 1.5f, 1.5f, 0xFF202020u);
-    hud.push_rect(x + 5.0f, y + 3.5f, 1.5f, 1.5f, 0xFF202020u);
-}
-
-/// GuiIngame.renderTooltip/renderPlayerStats from 1.8.9: hotbar, experience, hearts, armor and food, `s` screen pixels per GUI pixel.
-void draw_vanilla_hud(ss::HudRenderer& hud, const ss::ItemTextureAtlas& atlas, const ss::InventoryState& inv,
-                      float health, int food, int xp_level, float xp_progress, int armor_points,
-                      bool survival, uint32_t win_w, uint32_t win_h, uint32_t s, uint64_t tick) {
-    using G = ss::GuiAssets;
-    const float k = static_cast<float>(s);
-    const float cx = std::floor(static_cast<float>(win_w) * 0.5f);
-    const float bottom = static_cast<float>(win_h);
-    const float left = cx - 91.0f * k, right = cx + 91.0f * k;
-
-    hud.push_sprite(G::HOTBAR, left, bottom - 22.0f * k, s);
-    hud.push_sprite(G::HOTBAR_SEL, cx + (static_cast<float>(inv.selected_hotbar) * 20.0f - 92.0f) * k, bottom - 23.0f * k, s);
-    for (int i = 0; i < 9; ++i) {
-        const ss::ItemStack& st = inv.player_slots[static_cast<size_t>(36 + i)];
-        if (st.empty()) continue;
-        // draw_item_tile insets the icon by 3 px, a vanilla icon is 16x16 GUI pixels
-        draw_item_tile(hud, atlas, cx + (static_cast<float>(i) * 20.0f - 88.0f) * k - 3.0f, bottom - 19.0f * k - 3.0f, 16.0f * k + 6.0f, st);
-    }
-    if (!survival) return;
-
-    hud.push_sprite(G::XP_BG, left, bottom - 29.0f * k, s);
-    hud.push_sprite(G::XP_FILL, left, bottom - 29.0f * k, s, xp_progress);
-    if (xp_level > 0) {
-        char lvl[16];
-        std::snprintf(lvl, sizeof(lvl), "%d", xp_level);
-        const float lx = std::floor(cx - hud.text_width(lvl, k) * 0.5f), ly = bottom - 35.0f * k;
-        constexpr float kOutline[4][2] = {{-1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, -1.0f}, {0.0f, 1.0f}};
-        for (const auto& o : kOutline) hud.push_text(lx + o[0] * k, ly + o[1] * k, k, 0xFF000000u, lvl);
-        hud.push_text(lx, ly, k, 0xFF20FF80u, lvl);
-    }
-
-    auto half_units = [](float v) { return static_cast<int>(std::ceil(std::max(v, 0.0f))); };
-    const int hp = half_units(std::min(health, 20.0f)), gold = std::min(half_units(health - 20.0f), 20);
-    const float row = bottom - 39.0f * k;
-    for (int i = 0; i < 10; ++i) {
-        const float x = left + static_cast<float>(i) * 8.0f * k;
-        // Nearly dead: hearts shake
-        const float y = row + ((hp <= 4 && ((tick / 2u + static_cast<uint64_t>(i) * 7u) % 3u) == 0u) ? k : 0.0f);
-        hud.push_sprite(G::HEART_BG, x, y, s);
-        if (hp > i * 2 + 1) hud.push_sprite(G::HEART_FULL, x, y, s);
-        else if (hp == i * 2 + 1) hud.push_sprite(G::HEART_HALF, x, y, s);
-
-        const float fx = right - static_cast<float>(i) * 8.0f * k - 9.0f * k;
-        hud.push_sprite(G::FOOD_BG, fx, row, s);
-        if (food > i * 2 + 1) hud.push_sprite(G::FOOD_FULL, fx, row, s);
-        else if (food == i * 2 + 1) hud.push_sprite(G::FOOD_HALF, fx, row, s);
-    }
-    float upper = row - 10.0f * k;
-    for (int i = 0; i * 2 < gold; ++i) {
-        const float x = left + static_cast<float>(i) * 8.0f * k;
-        hud.push_sprite(G::HEART_BG, x, upper, s);
-        hud.push_sprite(gold > i * 2 + 1 ? G::HEART_GOLD_FULL : G::HEART_GOLD_HALF, x, upper, s);
-    }
-    if (gold > 0) upper -= 10.0f * k;
-    for (int i = 0; armor_points > 0 && i < 10; ++i) {
-        const float x = left + static_cast<float>(i) * 8.0f * k;
-        hud.push_sprite(armor_points > i * 2 + 1 ? G::ARMOR_FULL : armor_points == i * 2 + 1 ? G::ARMOR_HALF : G::ARMOR_EMPTY, x, upper, s);
-    }
-}
-
-void draw_dynamic_crosshair(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
-                            uint32_t rgba, float gap_extra = 0.0f) {
-    const float cx = std::floor(static_cast<float>(win_w) * 0.5f);
-    const float cy = std::floor(static_cast<float>(win_h) * 0.5f);
-    const float gap = 3.0f + gap_extra;
-    const float len = 5.0f;
-    hud.push_rect(cx - gap - len, cy - 1.0f, len, 2.0f, rgba);
-    hud.push_rect(cx + gap,       cy - 1.0f, len, 2.0f, rgba);
-    hud.push_rect(cx - 1.0f, cy - gap - len, 2.0f, len, rgba);
-    hud.push_rect(cx - 1.0f, cy + gap,       2.0f, len, rgba);
-    hud.push_rect(cx - 1.0f, cy - 1.0f, 2.0f, 2.0f, rgba);
-}
-
-constexpr int kGfxMenuRows = 8;   // max visible rows per tab
-constexpr int kGfxTabs = 4;
-constexpr float kGfxTabBarH = 26.0f;
-int g_gfx_tab = 0;
-// Global option ids (stable): 0 Quality 1 Mood 2 Weather 3 Particles 4 Shadows 5 DynLights 6 Capes 7 Clouds 8 Fog
-// 9 FXAA 10 Time 11 FPS pill 12 Season 13 PBR 14 Bloom 15 LowFire 16 Anim1.7 17 Bendy 18 FPBody 19 Keystrokes 20 ArmorHUD 21 Coords
-const char* const kGfxTabNames[kGfxTabs] = {"Performance", "Lighting", "Animations", "Audio/UI"};
 struct HudThemeColors {
     uint32_t panel_bg;
     uint32_t panel_border;
@@ -430,20 +197,6 @@ HudThemeColors hud_theme_colors(const std::string& theme) {
     return {0xEB101620u, 0xFF88CCFFu, 0xFF88DDFFu, 0xAA1B2230u, 0xEE2B4870u, 0xCC243854u, 0xAA101010u};
 }
 
-// 22 Skybox 23 HUDTheme 24 SmoothTerrain 25 Volume
-const int kGfxTabRows[kGfxTabs][kGfxMenuRows] = {
-    {0, 4, 9, 3, 14, 11, -1, -1},
-    {1, 10, 5, 13, 8, 7, -1, -1},
-    {2, 12, 6, 15, 16, 17, 18, -1},
-    {25, 22, 23, 24, 19, 20, 21, -1},
-};
-int gfx_tab_count() {
-    int n = 0;
-    while (n < kGfxMenuRows && kGfxTabRows[g_gfx_tab][n] >= 0) ++n;
-    return n;
-}
-int gfx_row_id(int idx) { return kGfxTabRows[g_gfx_tab][std::clamp(idx, 0, kGfxMenuRows - 1)]; }
-
 ss::Vec3 season_tint_for(const std::string& season) {
     if (season == "spring") return {1.05f, 1.08f, 0.95f};
     if (season == "autumn") return {1.28f, 0.88f, 0.48f};
@@ -451,139 +204,54 @@ ss::Vec3 season_tint_for(const std::string& season) {
     return {1.0f, 1.0f, 1.0f};
 }
 
-void cycle_gfx_option(ss::Config& cfg, int row, int dir, bool& combat_toggle, ss::SoundCueEngine* audio = nullptr) {
-    static const char* kQuals[] = {"low", "balanced", "high", "ultra", "pvp"};
-    static const char* kMoods[] = {"natural", "vibrant", "cinematic", "nostalgia", "horror", "trailer", "winter", "cozy"};
-    static const char* kWeath[] = {"clear", "rain", "snow"};
-    static const char* kParts[] = {"off", "minimal", "decreased", "all"};
-    static const char* kSeasons[] = {"default", "spring", "summer", "autumn", "winter"};
-    static const float kPbrSteps[] = {0.35f, 0.65f, 1.0f};
-    static const float kTimes[] = {1800.0f, 6000.0f, 11400.0f, 18000.0f, 23000.0f};
-    auto cycle_str = [&](std::string& s, const char* const* arr, int n) {
-        int cur = 0;
-        for (int i = 0; i < n; ++i) if (s == arr[i]) { cur = i; break; }
-        cur = (cur + dir + n) % n;
-        s = arr[cur];
-    };
-    (void)combat_toggle;
-    switch (row) {
-        case 0: cycle_str(cfg.quality, kQuals, 5); cfg.shadow_res = -1; break;
-        case 1: cycle_str(cfg.mood, kMoods, 8); break;
-        case 2: cycle_str(cfg.weather, kWeath, 3); break;
-        case 3: cycle_str(cfg.particles, kParts, 4); break;
-        case 4: cfg.shadows = !cfg.shadows; break;
-        case 5: cfg.dynamic_lights = !cfg.dynamic_lights; break;
-        case 6: cfg.capes = !cfg.capes; break;
-        case 7: cfg.clouds = !cfg.clouds; break;
-        case 8: cfg.fog = !cfg.fog; break;
-        case 9: cfg.fxaa = !cfg.fxaa; break;
-        case 10: {
-            int cur = 0;
-            float best = 1e9f;
-            for (int i = 0; i < 5; ++i) {
-                const float d = std::fabs(cfg.time_of_day - kTimes[i]);
-                if (d < best) { best = d; cur = i; }
-            }
-            cfg.time_of_day = kTimes[(cur + dir + 5) % 5];
-            break;
-        }
-        case 11: cfg.show_fps_corner = !cfg.show_fps_corner; break;
-        case 12: cycle_str(cfg.season, kSeasons, 5); break;
-        case 13: {
-            int cur = 2;
-            float best = 1e9f;
-            for (int i = 0; i < 3; ++i) {
-                const float d = std::fabs(cfg.pbr_strength - kPbrSteps[i]);
-                if (d < best) { best = d; cur = i; }
-            }
-            cfg.pbr_strength = kPbrSteps[(cur + dir + 3) % 3];
-            break;
-        }
-        case 14: cfg.bloom = !cfg.effective_bloom(); cfg.bloom_explicit = true; break;
-        case 15: cfg.low_fire = !cfg.low_fire; break;
-        case 16: cfg.anim_17 = !cfg.anim_17; break;
-        case 17: cfg.bendy_limbs = !cfg.bendy_limbs; break;
-        case 18: cfg.first_person_body = !cfg.first_person_body; break;
-        case 19: cfg.show_keystrokes = !cfg.show_keystrokes; break;
-        case 20: cfg.show_armor_hud = !cfg.show_armor_hud; break;
-        case 21: cfg.show_coords = !cfg.show_coords; break;
-        case 22: { static const char* kSkies[] = {"procedural", "sunset", "aurora", "nebula"}; cycle_str(cfg.skybox, kSkies, 4); break; }
-        case 23: { static const char* kThemes[] = {"vanilla", "dark", "classic", "minimal"}; cycle_str(cfg.hud_theme, kThemes, 4); break; }
-        case 24: cfg.smooth_terrain = !cfg.smooth_terrain; break;
-        case 25: {
-            const int nv = ((cfg.volume / 10) * 10 + dir * 10 + 110) % 110;
-            cfg.volume = std::clamp(nv, 0, 100);
-            if (audio) audio->set_master_volume(static_cast<float>(cfg.volume) * 0.01f);
-            break;
-        }
-        default: break;
+/// One frame of input on its way from the event loop to whatever menu is drawn later in the frame.
+struct UiInput {
+    std::vector<ss::KeyEvent> keys;
+    std::vector<ss::MouseEvent> clicks;
+    int scroll = 0;
+    ss::UiRect drag{};
+
+    void clear() {
+        keys.clear();
+        clicks.clear();
+        scroll = 0;
     }
+};
+
+ss::Ui make_ui(ss::HudRenderer& hud, const ss::WaylandWindow& window, const ss::Config& cfg, UiInput& in) {
+    ss::Ui ui(hud);
+    ui.w = static_cast<float>(window.width());
+    ui.h = static_cast<float>(window.height());
+    // Like ScaledResolution: never so large that fewer than 320x240 GUI pixels are left
+    ui.s = std::clamp<uint32_t>(static_cast<uint32_t>(cfg.gui_scale), 1u, std::max(1u, std::min(window.width() / 320u, window.height() / 240u)));
+    ui.mx = window.cursor_x();
+    ui.my = window.cursor_y();
+    ui.lmb_down = window.is_mouse_button_down(BTN_LEFT);
+    ui.shift = window.is_key_down(KEY_LEFTSHIFT) || window.is_key_down(KEY_RIGHTSHIFT);
+    ui.ctrl = window.is_key_down(KEY_LEFTCTRL) || window.is_key_down(KEY_RIGHTCTRL);
+    ui.scroll = in.scroll;
+    ui.clicks = std::move(in.clicks);
+    ui.keys = std::move(in.keys);
+    ui.set_drag(in.drag);
+    in.clear();
+    return ui;
 }
 
-void draw_graphics_menu(ss::HudRenderer& hud, uint32_t win_w, uint32_t win_h,
-                        const ss::Config& cfg, int sel, float cur_x = -1.0f, float cur_y = -1.0f) {
-    const HudThemeColors th = hud_theme_colors(cfg.hud_theme);
-    const float mw = 400.0f;
-    const float mh = 46.0f + kGfxTabBarH + static_cast<float>(kGfxMenuRows) * 24.0f;
-    const float mx = std::floor((static_cast<float>(win_w) - mw) * 0.5f);
-    const float my = std::floor((static_cast<float>(win_h) - mh) * 0.5f);
-    hud.push_rect(mx - 2.0f, my - 2.0f, mw + 4.0f, mh + 4.0f, th.panel_border);
-    hud.push_rect(mx, my, mw, mh, th.panel_bg);
-    hud.push_text(mx + 14.0f, my + 12.0f, 1.0f, th.header_txt, "Graphics & Shaders (O/F9, PgUp/PgDn = tab)");
-
-    const float tw = (mw - 20.0f) / static_cast<float>(kGfxTabs);
-    for (int t = 0; t < kGfxTabs; ++t) {
-        const bool act = (t == g_gfx_tab);
-        const float tx = mx + 10.0f + static_cast<float>(t) * tw;
-        const bool hov_t = (cur_x >= tx && cur_x < tx + tw && cur_y >= my + 32.0f && cur_y < my + 54.0f);
-        hud.push_rect(tx + 1.0f, my + 32.0f, tw - 2.0f, 22.0f, act ? th.row_sel : (hov_t ? th.row_hov : th.row_bg));
-        const float lw = hud.text_width(kGfxTabNames[t]);
-        hud.push_text(tx + (tw - lw) * 0.5f, my + 39.0f, 1.0f, act ? 0xFFFFFFFFu : 0xFFAAAAAAu, kGfxTabNames[t]);
+float game_time(const ss::Config& cfg, const ss::GameSession* session) {
+    if (cfg.time_mode == "real") {
+        // Six in the morning is tick 0
+        const std::time_t t = std::time(nullptr);
+        std::tm tm{};
+        localtime_r(&t, &tm);
+        const float hours = static_cast<float>(tm.tm_hour) + static_cast<float>(tm.tm_min) / 60.0f + static_cast<float>(tm.tm_sec) / 3600.0f;
+        return std::fmod((hours + 18.0f) * 1000.0f, 24000.0f);
     }
-
-    auto label_value = [&](int id, char* val, size_t n) -> const char* {
-        switch (id) {
-            case 0: std::snprintf(val, n, "%s", cfg.quality.c_str()); return "Quality";
-            case 1: std::snprintf(val, n, "%s", cfg.mood.c_str()); return "Mood";
-            case 2: std::snprintf(val, n, "%s", cfg.weather.c_str()); return "Weather";
-            case 3: std::snprintf(val, n, "%s", cfg.particles.c_str()); return "Particles";
-            case 4: std::snprintf(val, n, "%s (%d)", cfg.shadows ? "ON" : "OFF", cfg.effective_shadow_res()); return "Shadows";
-            case 5: std::snprintf(val, n, "%s", cfg.dynamic_lights ? "ON" : "OFF"); return "Dyn Lights";
-            case 6: std::snprintf(val, n, "%s", cfg.capes ? "ON" : "OFF"); return "3D Capes";
-            case 7: std::snprintf(val, n, "%s", cfg.clouds ? "ON" : "OFF"); return "Clouds";
-            case 8: std::snprintf(val, n, "%s", cfg.fog ? "ON" : "OFF"); return "Fog";
-            case 9: std::snprintf(val, n, "%s", cfg.fxaa ? "ON" : "OFF"); return "FXAA";
-            case 10: std::snprintf(val, n, "%.0f", cfg.time_of_day); return "Time";
-            case 11: std::snprintf(val, n, "%s", cfg.show_fps_corner ? "ON" : "OFF"); return "FPS Pill";
-            case 12: std::snprintf(val, n, "%s", cfg.season.c_str()); return "Season";
-            case 13: std::snprintf(val, n, "%.2f", cfg.pbr_strength); return "PBR Str";
-            case 14: std::snprintf(val, n, "%s", cfg.effective_bloom() ? "ON" : "OFF"); return "Bloom";
-            case 15: std::snprintf(val, n, "%s", cfg.low_fire ? "ON" : "OFF"); return "Low Fire";
-            case 16: std::snprintf(val, n, "%s", cfg.anim_17 ? "ON" : "OFF"); return "1.7 Anims";
-            case 17: std::snprintf(val, n, "%s", cfg.bendy_limbs ? "ON" : "OFF"); return "Fresh Moves";
-            case 18: std::snprintf(val, n, "%s", cfg.first_person_body ? "ON" : "OFF"); return "FP Body";
-            case 19: std::snprintf(val, n, "%s", cfg.show_keystrokes ? "ON" : "OFF"); return "Keystrokes";
-            case 20: std::snprintf(val, n, "%s", cfg.show_armor_hud ? "ON" : "OFF"); return "Armor HUD";
-            case 21: std::snprintf(val, n, "%s", cfg.show_coords ? "ON" : "OFF"); return "Coords";
-            case 22: std::snprintf(val, n, "%s", cfg.skybox.c_str()); return "Skybox";
-            case 23: std::snprintf(val, n, "%s", cfg.hud_theme.c_str()); return "HUD Theme";
-            case 24: std::snprintf(val, n, "%s", cfg.smooth_terrain ? "ON" : "OFF"); return "Smooth Terr";
-            case 25: std::snprintf(val, n, "%d%%", cfg.volume); return "Volume";
-            default: val[0] = 0; return "";
-        }
-    };
-    const int n_rows = gfx_tab_count();
-    for (int i = 0; i < n_rows; ++i) {
-        const float ry = my + 36.0f + kGfxTabBarH + static_cast<float>(i) * 24.0f;
-        const bool is_sel = (i == sel);
-        char val[32]{};
-        const char* lab = label_value(gfx_row_id(i), val, sizeof(val));
-        const bool is_hov = (cur_x >= mx + 10.0f && cur_x <= mx + mw - 10.0f && cur_y >= ry && cur_y < ry + 20.0f);
-        hud.push_rect(mx + 10.0f, ry, mw - 20.0f, 20.0f, is_sel ? th.row_sel : (is_hov ? th.row_hov : th.row_bg));
-        hud.push_text(mx + 18.0f, ry + 6.0f, 1.0f, is_sel ? 0xFFFFFFFFu : 0xFFCCCCCCu, lab);
-        const float vw = hud.text_width(val);
-        hud.push_text(mx + mw - 18.0f - vw, ry + 6.0f, 1.0f, is_sel ? 0xFF88FF88u : 0xFFEEEEAAu, val);
-    }
+    if (cfg.time_mode == "day") return 1800.0f;
+    if (cfg.time_mode == "noon") return 6000.0f;
+    if (cfg.time_mode == "sunset") return 12400.0f;
+    if (cfg.time_mode == "night") return 18000.0f;
+    if (session && session->has_world_time) return static_cast<float>(std::fmod(std::fabs(static_cast<double>(session->world_time)), 24000.0));
+    return cfg.time_of_day;
 }
 
 void draw_better_f3(ss::HudRenderer& hud, uint32_t win_w, const ss::Config& cfg,
@@ -632,11 +300,14 @@ void draw_better_f3(ss::HudRenderer& hud, uint32_t win_w, const ss::Config& cfg,
     }
 }
 
-void save_f2_screenshot(uint32_t fbo, uint32_t w, uint32_t h, uint64_t frame_idx) {
+std::string save_f2_screenshot(uint32_t fbo, uint32_t w, uint32_t h, uint64_t frame_idx) {
+    (void)frame_idx;
     mkdir("captures", 0755);
     char path[96];
-    std::snprintf(path, sizeof(path), "captures/ss2_f2_%llu.png",
-                  static_cast<unsigned long long>(frame_idx));
+    const std::time_t now = std::time(nullptr);
+    std::tm tm{};
+    localtime_r(&now, &tm);
+    std::strftime(path, sizeof(path), "captures/%Y-%m-%d_%H.%M.%S.png", &tm);
     std::vector<uint8_t> buf(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
     ss::gl::glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
     ss::gl::glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -645,7 +316,9 @@ void save_f2_screenshot(uint32_t fbo, uint32_t w, uint32_t h, uint64_t frame_idx
                          GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
     if (ss::write_png_rgba(path, w, h, buf.data())) {
         std::printf("[F2] Saved screenshot -> %s\n", path);
+        return path;
     }
+    return {};
 }
 
 int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_launch_start) {
@@ -662,6 +335,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
 
     const int eff_biome_blend = (cfg.quality == "pvp" || cfg.quality == "low") ? 0 : cfg.biome_blend;
     ss::TexturedMeshOptions mesh_opts{eff_biome_blend, cfg.better_snow, cfg.connected_textures, (cfg.quality != "low" && cfg.quality != "pvp"), cfg.smooth_terrain, (cfg.quality == "low" || cfg.quality == "pvp"), (cfg.opaque_ice || cfg.quality == "low" || cfg.quality == "pvp")};
+    mesh_opts.skull_blocks = true;
     ss::ChunkWorld world;
     const uint64_t t_mesh0 = ss::now_ns();
     ss::build_scenic_showcase_world(world);
@@ -669,7 +343,8 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
     const double mesh_ms = static_cast<double>(ss::now_ns() - t_mesh0) * 1e-6;
 
     ss::ParticleRenderer particles;
-    particles.init();
+    particles.init(cfg.pack_dir, cfg.jar_path);
+    particles.set_block_textures(tworld.albedo_arr());
     particles.scan_world(world, {0.0f, 67.0f, 4.0f}, 42.0f);
 
     ss::EntityRenderer entity_renderer;
@@ -715,8 +390,11 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
     float roam_pitch = cfg.has_camera ? cfg.cam_pitch : preset.pitch_deg;
     float cam_vel_yaw = 0.0f, cam_vel_pitch = 0.0f;
     float zoom_blend = 0.0f;
-    bool gfx_menu_open = false;
-    int gfx_menu_sel = 0;
+    ss::Menus menus;
+    menus.init(cfg);
+    ss::HudWidgets widgets;
+    ss::GameSession no_session;
+    UiInput ui_in;
     bool show_f3 = cfg.show_f3;
     bool hide_hud = false;
     bool cinematic = cfg.cinematic_camera;
@@ -774,7 +452,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         fp.eye = eye;
         fp.view_proj = vp;
         fp.time_sec = t_sec;
-        fp.time_of_day = cfg.time_of_day;
+        fp.time_of_day = game_time(cfg, nullptr);
         fp.render_dist_blocks = 128.0f;
         fp.fxaa = cfg.fxaa;
         fp.clouds_enabled = cfg.clouds;
@@ -842,6 +520,8 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
             entity_renderer.draw_items(fp.view_proj, fp.eye, elp, 0.0f);
         }
         tworld.end_hdr_and_resolve(fp, st, window.target_fbo());
+        // Without this the loop overwrote the draw commands of the first shadow map before the GPU had read them
+        tworld.mark_frame_complete(0);
     }
     window.swap_buffers();
     const double launch_ms = static_cast<double>(ss::now_ns() - t_launch_start) * 1e-6;
@@ -899,19 +579,21 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
             window.consume_key_events(keys);
             window.consume_mouse_events(mevs);
             const int scroll = window.consume_scroll_steps();
-            if (window.is_key_down(KEY_C) && !gfx_menu_open && scroll != 0) {
+            if (menus.open()) ui_in.scroll += scroll;
+            if (window.is_key_down(KEY_C) && !menus.open() && scroll != 0) {
                 cfg.zoom_factor = std::clamp(cfg.zoom_factor + static_cast<float>(scroll) * 0.5f, 1.5f, 12.0f);
             }
             for (const auto& ev : keys) {
                 if (!ev.pressed) continue;
-                if (ev.evdev_code == KEY_ESC) {
-                    if (gfx_menu_open) { gfx_menu_open = false; window.set_ui_open(false); window.request_auto_lock(); }
-                    else window.request_close();
+                if (menus.open()) {
+                    if (ev.evdev_code == KEY_F9) menus.close();
+                    else ui_in.keys.push_back(ev);
+                } else if (ev.evdev_code == KEY_ESC) {
+                    window.request_close();
                 } else if (ev.evdev_code == KEY_O || ev.evdev_code == KEY_F9) {
-                    gfx_menu_open = !gfx_menu_open;
-                    window.set_ui_open(gfx_menu_open);
-                    if (gfx_menu_open) window.unlock_pointer();
-                    else window.request_auto_lock();
+                    menus.show(ss::Screen::Settings);
+                    window.set_ui_open(true);
+                    window.unlock_pointer();
                     audio.play(ss::SoundCue::MenuClick);
                 } else if (ev.evdev_code == KEY_F1) {
                     hide_hud = !hide_hud;
@@ -925,43 +607,18 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
                     tworld.mark_shadow_dirty();
                     particles.scan_world(world, roam_eye, 42.0f);
                     std::printf("[F3+T] Refreshed shadows & particles\n");
-                } else if (ev.evdev_code == KEY_T && !gfx_menu_open) {
-                    cycle_gfx_option(cfg, 10, 1, combat_active);
-                } else if (ev.evdev_code == KEY_R && !gfx_menu_open) {
-                    cycle_gfx_option(cfg, 2, 1, combat_active);
-                } else if (ev.evdev_code == KEY_V && !gfx_menu_open) {
+                } else if (ev.evdev_code == KEY_T) {
+                    cfg.time_of_day = std::fmod(cfg.time_of_day + 3000.0f, 24000.0f);
+                } else if (ev.evdev_code == KEY_R) {
+                    ss::step_option(*ss::find_option("weather"), cfg, 1);
+                } else if (ev.evdev_code == KEY_V) {
                     combat_active = !combat_active;
                     if (combat_active) fill_entities(0.0f);
                     else combat_em.clear();
-                } else if (gfx_menu_open) {
-                    if (ev.evdev_code == KEY_PAGEDOWN || ev.evdev_code == KEY_PAGEUP) { g_gfx_tab = (g_gfx_tab + (ev.evdev_code == KEY_PAGEDOWN ? 1 : kGfxTabs - 1)) % kGfxTabs; gfx_menu_sel = 0; audio.play(ss::SoundCue::MenuClick); }
-                    else if (ev.evdev_code == KEY_UP) { gfx_menu_sel = (gfx_menu_sel + gfx_tab_count() - 1) % gfx_tab_count(); audio.play(ss::SoundCue::MenuClick); }
-                    else if (ev.evdev_code == KEY_DOWN) { gfx_menu_sel = (gfx_menu_sel + 1) % gfx_tab_count(); audio.play(ss::SoundCue::MenuClick); }
-                    else if (ev.evdev_code == KEY_LEFT) { cycle_gfx_option(cfg, gfx_row_id(gfx_menu_sel), -1, combat_active, &audio); audio.play(ss::SoundCue::MenuClick); }
-                    else if (ev.evdev_code == KEY_RIGHT || ev.evdev_code == KEY_ENTER) { cycle_gfx_option(cfg, gfx_row_id(gfx_menu_sel), 1, combat_active, &audio); audio.play(ss::SoundCue::MenuClick); }
                 }
             }
-            if (gfx_menu_open) {
-                const float mw = 400.0f, mh = 46.0f + kGfxTabBarH + static_cast<float>(kGfxMenuRows) * 24.0f;
-                const float mx = std::floor((static_cast<float>(window.width()) - mw) * 0.5f);
-                const float my = std::floor((static_cast<float>(window.height()) - mh) * 0.5f);
-                for (const auto& me : mevs) {
-                    if (me.pressed && (me.button == BTN_LEFT || me.button == BTN_RIGHT) &&
-                        me.x >= mx + 10.0f && me.x <= mx + mw - 10.0f) {
-                        if (me.y >= my + 32.0f && me.y < my + 54.0f) {
-                            g_gfx_tab = std::clamp(static_cast<int>((me.x - (mx + 10.0f)) / ((mw - 20.0f) / kGfxTabs)), 0, kGfxTabs - 1);
-                            gfx_menu_sel = 0;
-                            audio.play(ss::SoundCue::MenuClick);
-                            continue;
-                        }
-                        const int row = static_cast<int>((me.y - (my + 36.0f + kGfxTabBarH)) / 24.0f);
-                        if (row >= 0 && row < gfx_tab_count()) {
-                            gfx_menu_sel = row;
-                            cycle_gfx_option(cfg, gfx_row_id(row), me.button == BTN_RIGHT ? -1 : 1, combat_active, &audio);
-                            audio.play(ss::SoundCue::MenuClick);
-                        }
-                    }
-                }
+            if (menus.open()) {
+                ui_in.clicks.insert(ui_in.clicks.end(), mevs.begin(), mevs.end());
                 double dx = 0, dy = 0; window.consume_mouse_delta(dx, dy);
             } else {
                 double dx = 0, dy = 0; window.consume_mouse_delta(dx, dy);
@@ -986,7 +643,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
                 const float speed = window.is_key_down(KEY_LEFTCTRL) ? 28.0f : 12.0f;
                 if (ss::dot(mv, mv) > 1e-6f) roam_eye = roam_eye + ss::normalize(mv) * (speed * dt_sec);
             }
-            const float target_z = (window.is_key_down(KEY_C) && !gfx_menu_open) ? 1.0f : 0.0f;
+            const float target_z = (window.is_key_down(KEY_C) && !menus.open()) ? 1.0f : 0.0f;
             zoom_blend += (target_z - zoom_blend) * std::clamp(dt_sec * 14.0f, 0.0f, 1.0f);
         }
 
@@ -1052,7 +709,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         tworld.end_hdr_and_resolve(fp, st, window.target_fbo());
         tworld.mark_frame_complete(slot % 3u);
 
-        if (can_draw_hud && ((!hide_hud && (show_f3 || cfg.show_fps_corner || cfg.show_hud_in_bench)) || gfx_menu_open)) {
+        if (can_draw_hud && ((!hide_hud && (show_f3 || cfg.show_fps_corner || cfg.show_hud_in_bench)) || menus.open())) {
             hud.begin_frame(slot % 3u);
             if (show_f3) {
                 draw_better_f3(hud, window.width(), cfg, live_fps, live_gpu_ms,
@@ -1064,11 +721,23 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
                 hud.push_rect(8.0f, 8.0f, hud.text_width(fb) + 10.0f, 14.0f, 0x99000000u);
                 hud.push_text(13.0f, 11.0f, 1.0f, 0xFF88FFAAu, fb);
             }
-            if (gfx_menu_open) {
-                draw_graphics_menu(hud, window.width(), window.height(), cfg, gfx_menu_sel, window.cursor_x(), window.cursor_y());
+            if (menus.open()) {
+                ss::Ui ui = make_ui(hud, window, cfg, ui_in);
+                ss::MenuActions act;
+                ss::MenuContext mc{ui, cfg, window, no_session, true, t_frame_start};
+                menus.frame(mc, widgets, act);
+                ui.carry(ui_in.drag);
+                if (ui.clicked_something) audio.play(ss::SoundCue::MenuClick);
+                if (act.config_changed) audio.set_master_volume(static_cast<float>(cfg.volume) * 0.01f);
                 hud.push_cursor(window.cursor_x(), window.cursor_y());
+                if (!menus.open()) {
+                    window.set_ui_open(false);
+                    window.request_auto_lock();
+                }
+                window.set_text_input(menus.wants_text());
             } else if (free_roam) {
-                draw_dynamic_crosshair(hud, window.width(), window.height(), 0xCCFFFFFFu, 0.0f);
+                ss::Ui ui = make_ui(hud, window, cfg, ui_in);
+                widgets.draw_crosshair(ui, cfg, {});
             }
             hud.end_and_draw(window.width(), window.height(), false);
         }
@@ -1160,8 +829,11 @@ int main(int argc, char** argv) {
     prctl(PR_SET_TIMERSLACK, 1L, 0L, 0L, 0L);
 #endif
     setpriority(PRIO_PROCESS, 0, -5);
+    std::signal(SIGPIPE, SIG_IGN);                    // a clipboard reader that goes away
+    std::setvbuf(stdout, nullptr, _IOFBF, 1u << 16);  // chat and status lines never make a frame wait for the terminal
 
     ss::Config cfg;
+    if (!ss::load_settings_for_cli(argc, argv, cfg)) return 1;
     const ss::CliParseStatus cli_st = ss::parse_cli(argc, argv, cfg);
     if (cli_st == ss::CliParseStatus::Help) {
         return 0;
@@ -1197,27 +869,18 @@ int main(int argc, char** argv) {
         item_atlas.init_fallbacks();
     }
 
-    std::vector<ss::ServerEntry> servers;
-    const bool servers_dat_ok = ss::load_servers_dat(cfg.servers_dat_path, servers);
-    const size_t servers_dat_count = servers.size();
-    if (servers.empty()) {
-        servers.push_back({"Local Mock 1.8.9", "127.0.0.1", 25565});
+    ss::load_language(cfg.jar_path);
+    ss::Menus menus;
+    menus.init(cfg);
+    size_t servers_dat_count = 0;
+    bool servers_dat_ok = false;
+    {
+        std::vector<ss::ServerEntry> listed;
+        servers_dat_ok = ss::load_servers_dat(cfg.servers_dat_path, listed);
+        servers_dat_count = listed.size();
     }
-    int initial_switcher_sel = 0;
-    if (cfg.start_menu && !cfg.connect_host.empty()) {
-        bool found_entry = false;
-        for (size_t si = 0; si < servers.size(); ++si) {
-            if (servers[si].host == cfg.connect_host && servers[si].port == cfg.connect_port) {
-                initial_switcher_sel = static_cast<int>(si);
-                found_entry = true;
-                break;
-            }
-        }
-        if (!found_entry) {
-            servers.insert(servers.begin(), ss::ServerEntry{cfg.connect_host, cfg.connect_host, cfg.connect_port});
-            initial_switcher_sel = 0;
-        }
-    }
+    if (cfg.start_menu && !cfg.connect_host.empty()) menus.select_server(cfg.connect_host, cfg.connect_port);
+    const std::vector<ss::ServerEntry>& servers = menus.servers();
 
     std::atomic<bool> dns_prewarm_stop{false};
     std::thread dns_prewarm_thread;
@@ -1292,7 +955,8 @@ int main(int argc, char** argv) {
                          active_pack_path.c_str());
             return 1;
         }
-        particles.init();
+        particles.init(cfg.pack_dir, cfg.jar_path);
+        particles.set_block_textures(tworld.albedo_arr());
     } else {
         if (!renderer.init(window.width(), window.height(), fbo_scale, max_sections,
                            streaming_mode, cfg.effective_max_in_flight())) {
@@ -1379,19 +1043,24 @@ int main(int argc, char** argv) {
     };
 
     ss::ChunkWorld world;
+    world.set_settle_time(150000000ULL);
     ss::ChunkMesherPool mesher;
     ss::TexturedMesherPool tmesher;
     std::vector<ss::ChunkWorld::DirtySnapshot> dirty_snaps;
     std::vector<ss::ChunkWorld::DirtyTexturedSnapshot> dirty_tex_snaps;
     std::vector<ss::CompletedMesh> done_meshes;
     std::vector<ss::CompletedTexturedMesh> done_tex_meshes;
-    bool switcher_open = cfg.start_menu;
-    int switcher_sel = initial_switcher_sel;
+    ss::HudWidgets widgets;
+    ss::ChatUi chat_ui;
+    ss::FaceStore faces;
+    ss::ContainerLayout container;
+    UiInput ui_in;
+    if (cfg.start_menu) menus.show(ss::Screen::Servers);
     bool prev_spawned = false;
     uint64_t prev_join_count = 0;
     uint64_t prev_respawn_count = 0;
     uint8_t prev_container_wid = 0;
-    bool prev_suppress_world_input = switcher_open;
+    bool prev_suppress_world_input = menus.open();
 
     if (streaming_mode) {
         if (use_textured_world) {
@@ -1419,15 +1088,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    auto connect_to_server = [&](const std::string& host, uint16_t port) {
-        cfg.connect_host = host;
-        cfg.connect_port = port;
-        online_mode = true;
-        switcher_open = false;
-        prev_spawned = false;
-        window.set_ui_open(false);
-        window.set_chat_open(false);
-        window.request_auto_lock();
+    auto drop_world = [&]() {
         if (use_textured_world) {
             tmesher.clear_queues();
             tworld.clear_sections();
@@ -1437,9 +1098,25 @@ int main(int argc, char** argv) {
             renderer.clear_sections();
         }
         world.clear();
-        session.start(cfg);
-        std::printf("[menu] Switching server -> %s:%u\n", host.c_str(), port);
     };
+    auto connect_to_server = [&](const std::string& host, uint16_t port) {
+        cfg.connect_host = host;
+        cfg.connect_port = port;
+        online_mode = true;
+        menus.close();
+        menus.connecting(host, port);
+        prev_spawned = false;
+        window.set_ui_open(false);
+        window.set_chat_open(false);
+        window.request_auto_lock();
+        drop_world();
+        session.start(cfg);
+        std::printf("[menu] Connecting to %s:%u\n", host.c_str(), port);
+    };
+    if (online_mode) menus.connecting(cfg.connect_host, cfg.connect_port);
+    // Runs that nobody watches end with an error code instead of a menu
+    const bool unattended = window.is_headless() || cfg.benchmark || cfg.auto_quit_seconds > 0.0 || cfg.auto_walk_seconds > 0.0 ||
+                            cfg.auto_menu_test || cfg.auto_combat_test || !cfg.screenshot_path.empty() || !cfg.record_path.empty();
 
     ss::Vec3 eye{0.0f, 70.0f, -28.0f};
     float yaw_deg = 0.0f;
@@ -1532,13 +1209,6 @@ int main(int argc, char** argv) {
     uint32_t last_draw_calls = 0;
     std::vector<ss::KeyEvent> key_events;
     std::vector<ss::MouseEvent> mouse_events;
-    std::vector<UiSlotRect> ui_slots;
-    std::vector<std::string> wrapped_chat;
-    uint64_t cached_chat_ver = 0;
-    size_t cached_chat_cols = 0;
-    std::string cached_sb_title;
-    std::vector<ss::SidebarLine> cached_sb_lines;
-    uint64_t cached_sb_ver = 0;
     int32_t cached_tab_ping = -1;
     uint64_t cached_tab_ver = 0;
     int exit_code = 0;
@@ -1566,11 +1236,48 @@ int main(int argc, char** argv) {
     }
 
     bool toggle_sprint = cfg.always_sprint;
-    bool scoreboard_visible = cfg.show_scoreboard;
-    bool gfx_menu_open = false;
-    int gfx_menu_sel = 0;
+    bool toggle_sneak = false;
+    // Items being spread over several slots with the button held
+    std::vector<int16_t> spread_slots;
+    uint32_t spread_button = 0;
+    int16_t last_slot_click = -1;
+    uint64_t last_slot_click_ns = 0;
+    bool settings_dirty = false;
+    ss::Config applied = cfg;  // what the window, server and mesher were last told
+    uint64_t hurt_shake_ns = 0;
+    ss::PostEffects post_effects;
+    ss::WorldText world_text;
+    if (use_textured_world) world_text.init();
+    float menu_blur = 0.0f;
+    uint64_t signs_built_version = ~0ull, signs_built_ns = 0, skulls_built_version = ~0ull, skulls_built_ns = 0;
+    ss::Vec3 signs_built_at{};
+    // Skin, armor and held item of our own player
+    auto dress_self = [&](ss::Entity& e) {
+        if (const ss::PlayerTextures* t = session.hud_state.player_textures(std::string_view(cfg.username))) e.textures = *t;
+        const ss::ItemStack& held = session.inv.held_item();
+        e.equipment_id[0] = held.id;
+        e.equipment_damage[0] = held.damage;
+        e.equipment_rgba[0] = held.leather_color;
+        e.equipment_enchant_mask = held.enchanted ? 1u : 0u;
+        for (int s = 0; s < 4; ++s) {
+            const ss::ItemStack& ar = session.inv.player_slots[static_cast<size_t>(5 + s)];
+            const int at = 4 - s;
+            e.equipment_id[at] = ar.empty() ? int16_t{-1} : ar.id;
+            e.equipment_damage[at] = ar.damage;
+            e.equipment_rgba[at] = ar.leather_color;
+            if (!ar.empty() && ar.enchanted) e.equipment_enchant_mask |= static_cast<uint8_t>(1u << at);
+        }
+        e.skull_skin = session.inv.player_slots[5].skull_skin;
+    };
+    bool have_portrait = false;
+    std::unordered_map<ss::SectionKey, uint32_t, ss::SectionKeyHash> applied_seq;
+    const ss::Entity* own_model = nullptr;  // our own entity when it is drawn
+    const ss::Entity* own_tag = nullptr;  // our model, when its name should show
+    float bob_amount = 0.0f;
     bool show_f3 = cfg.show_f3;
     bool hide_hud = false;
+    ss::CleanScreen clean;
+    bool hud_revealed = false;  // the player list key shows everything for as long as it is held
     bool photo_mode = false;       // CAM-05: F4 freezes animation time + hides HUD
     float photo_t_sec = 0.0f, last_t_anim_sec = 0.0f;
     bool cinematic = cfg.cinematic_camera;
@@ -1660,6 +1367,23 @@ int main(int argc, char** argv) {
             renderer.resize(window.width(), window.height());
         }
 
+        if (!cfg.test_screen.empty() && (!online_mode || session.has_spawned)) {
+            const std::string& t = cfg.test_screen;
+            if (t == "pause") menus.show(ss::Screen::Pause);
+            else if (t.rfind("settings", 0) == 0) {
+                menus.show(ss::Screen::Settings);
+                if (t.size() > 8) menus.select_page(static_cast<size_t>(std::atoi(t.c_str() + 8)));
+            } else if (t == "controls") menus.show(ss::Screen::Controls);
+            else if (t == "servers") menus.show(ss::Screen::Servers);
+            else if (t == "direct") menus.show(ss::Screen::DirectConnect);
+            else if (t == "hud") menus.show(ss::Screen::HudEditor);
+            else if (t == "sign") session.sign_editor_open = true;
+            else if (t == "inventory") session.open_player_inventory();
+            else if (t == "chat") chat_ui.open(session, "/msg ");
+            else if (t == "disconnected") menus.disconnected("\xC2\xA7" "cYou were kicked\n\xC2\xA7" "7Reason: \xC2\xA7" "ftest");
+            cfg.test_screen.clear();
+        }
+
         if (cfg.auto_quit_seconds > 0.0 && (t_frame_start - t_loop_start) >= auto_quit_ns) {
             break;
         }
@@ -1668,6 +1392,12 @@ int main(int argc, char** argv) {
             break;
         }
 
+        if (cfg.has_camera || offline_bench || cfg.orbit) {
+            window.consume_key_events(key_events);
+            for (const ss::KeyEvent& ev : key_events) {
+                if (ev.pressed && ev.evdev_code == KEY_ESC) window.request_close();
+            }
+        }
         if (cfg.has_camera) {
             eye = {cfg.cam_x, cfg.cam_y, cfg.cam_z};
             yaw_deg = cfg.cam_yaw;
@@ -1689,103 +1419,140 @@ int main(int argc, char** argv) {
             const float my = window.cursor_y();
             const bool shift_down = window.is_key_down(KEY_LEFTSHIFT) || window.is_key_down(KEY_RIGHTSHIFT);
             const bool ctrl_down = window.is_key_down(KEY_LEFTCTRL) || window.is_key_down(KEY_RIGHTCTRL);
+            using A = ss::Action;
 
-            float inv_px = 0.0f, inv_py = 0.0f, inv_pw = 0.0f, inv_ph = 0.0f;
             if (online_mode && session.inv.any_window_open()) {
-                build_inventory_layout(session.inv, window.width(), window.height(),
-                                       ui_slots, inv_px, inv_py, inv_pw, inv_ph);
+                const uint32_t gs = std::clamp<uint32_t>(static_cast<uint32_t>(cfg.gui_scale), 1u, 3u);
+                ss::layout_container(session.inv, window.width(), window.height(), gs, cfg.vanilla_gui && hud.gui().has_sprites, container);
             } else {
-                ui_slots.clear();
+                container.slots.clear();
+                spread_slots.clear();
             }
-            const int16_t hovered_slot = ui_slots.empty() ? -1 : hit_test_slot(ui_slots, mx, my);
+            const int16_t hovered_slot = container.hit(mx, my);
+
+            // Everything a key or mouse button can do while playing
+            auto press = [&](uint32_t code, const char* typed) {
+                for (size_t ai = 0; ai < ss::kActionCount; ++ai) {
+                    const A act = static_cast<A>(ai);
+                    if (!cfg.keys.is(act, code)) continue;
+                    switch (act) {
+                        case A::HideHud: hide_hud = !hide_hud; break;
+                        case A::CleanScreen:
+                            cfg.clean_screen = !cfg.clean_screen;
+                            settings_dirty = true;
+                            break;
+                        case A::Debug: show_f3 = !show_f3; break;
+                        case A::PhotoMode:
+                            photo_mode = !photo_mode;
+                            hide_hud = photo_mode;
+                            photo_t_sec = last_t_anim_sec;
+                            break;
+                        case A::Perspective: camera_mode = (camera_mode + 1) % 3; break;
+                        case A::Cinematic: cinematic = !cinematic; break;
+                        case A::Settings:
+                            menus.show(ss::Screen::Settings);
+                            audio.play(ss::SoundCue::MenuClick);
+                            break;
+                        case A::Servers:
+                            if (streaming_mode) menus.show(ss::Screen::Servers);
+                            break;
+                        case A::HudEditor:
+                            if (online_mode) menus.show(ss::Screen::HudEditor);
+                            break;
+                        default: break;
+                    }
+                    if (!online_mode) continue;
+                    switch (act) {
+                        case A::Chat: chat_ui.open(session, ""); break;
+                        case A::Command:
+                            // On layouts where this key types something else, whichever free key types "/" does it
+                            if (code != KEY_SLASH || (typed && typed[0] == '/')) chat_ui.open(session, "/");
+                            break;
+                        case A::Inventory: session.open_player_inventory(); break;
+                        case A::Drop: session.drop_held_item(ctrl_down); break;
+                        case A::ToggleSprint:
+                            toggle_sprint = !toggle_sprint;
+                            if (!cfg.show_sprint_status) session.hud_state.set_actionbar(toggle_sprint ? "Sprint: ON" : "Sprint: OFF", t_frame_start);
+                            break;
+                        case A::ToggleSneak: toggle_sneak = !toggle_sneak; break;
+                        case A::Sneak:
+                            if (cfg.toggle_sneak) toggle_sneak = !toggle_sneak;
+                            break;
+                        case A::Scoreboard:
+                            cfg.show_scoreboard = !cfg.show_scoreboard;
+                            settings_dirty = true;
+                            break;
+                        case A::PickBlock: session.pick_block(cached_hover_hit, world); break;
+                        case A::Attack:
+                            if (window.is_pointer_locked()) {
+                                session.queue_left_click(t_input_now);
+                                swing_anim = 0.01f;
+                            }
+                            break;
+                        case A::Use:
+                            if (window.is_pointer_locked()) session.queue_right_click(t_input_now);
+                            break;
+                        default:
+                            if (act >= A::Hotbar1 && act <= A::Hotbar9) session.select_hotbar_slot(static_cast<uint8_t>(ai - static_cast<size_t>(A::Hotbar1)));
+                            break;
+                    }
+                }
+                if (online_mode && typed && typed[0] == '/' && typed[1] == '\0' && code != KEY_SLASH && !cfg.keys.is_bound(code) && !shift_down) {
+                    chat_ui.open(session, "/");
+                }
+            };
+            auto release = [&](uint32_t code) {
+                if (!online_mode) return;
+                if (cfg.keys.is(A::Attack, code)) session.queue_left_release();
+                if (cfg.keys.is(A::Use, code)) session.queue_right_release();
+            };
 
             for (const ss::KeyEvent& ev : key_events) {
-                if (!ev.pressed) continue;
-
-                if (switcher_open) {
-                    if (ev.evdev_code == KEY_ESC || ev.evdev_code == KEY_F6) {
-                        if (online_mode) switcher_open = false;
-                        else if (ev.evdev_code == KEY_ESC) window.request_close();
-                    } else if (ev.evdev_code == KEY_UP && !servers.empty()) {
-                        switcher_sel = (switcher_sel + static_cast<int>(servers.size()) - 1) % static_cast<int>(servers.size());
-                    } else if (ev.evdev_code == KEY_DOWN && !servers.empty()) {
-                        switcher_sel = (switcher_sel + 1) % static_cast<int>(servers.size());
-                    } else if (ev.evdev_code == KEY_ENTER && !servers.empty()) {
-                        const auto& se = servers[static_cast<size_t>(switcher_sel)];
-                        connect_to_server(se.host, se.port);
-                    } else {
-                        const int d = evdev_digit_hotbar(ev.evdev_code);
-                        if (d >= 0 && static_cast<size_t>(d) < servers.size()) {
-                            const auto& se = servers[static_cast<size_t>(d)];
-                            connect_to_server(se.host, se.port);
-                        }
+                if (ev.pressed && !ev.repeat && menus.screen() != ss::Screen::Controls) {
+                    if (cfg.keys.is(A::Screenshot, ev.evdev_code)) {
+                        const std::string shot = save_f2_screenshot(window.target_fbo(), window.width(), window.height(), frame_counter);
+                        if (online_mode && !shot.empty()) session.add_local_chat("\xC2\xA7" "7Saved screenshot as \xC2\xA7" "n" + shot);
+                        continue;
                     }
+                    if (cfg.keys.is(A::Fullscreen, ev.evdev_code)) {
+                        cfg.fullscreen = !window.is_fullscreen();
+                        settings_dirty = true;
+                        continue;
+                    }
+                }
+                if (menus.open()) {
+                    if (ev.pressed && ev.evdev_code == KEY_F9 && menus.screen() == ss::Screen::Settings) menus.close();
+                    else if (ev.pressed) ui_in.keys.push_back(ev);
                     continue;
                 }
-
                 if (online_mode && session.is_chat_open()) {
-                    if (ev.evdev_code == KEY_ESC) {
-                        session.close_chat();
-                        window.set_chat_open(false);
-                    } else if (ev.evdev_code == KEY_ENTER) {
-                        session.handle_enter();
-                        window.set_chat_open(false);
-                    } else if (ev.evdev_code == KEY_BACKSPACE) {
-                        session.handle_backspace();
-                    } else if (ev.evdev_code == KEY_TAB) {
-                        session.handle_tab();
-                    } else {
-                        session.handle_char_input(ev.utf8);
-                    }
+                    if (ev.pressed) ui_in.keys.push_back(ev);
+                    continue;
+                }
+                if (ev.repeat) continue;
+                if (!ev.pressed) {
+                    release(ev.evdev_code);
                     continue;
                 }
 
                 if (online_mode && session.inv.any_window_open()) {
-                    if (ev.evdev_code == KEY_ESC || ev.evdev_code == KEY_E) {
+                    if (ev.evdev_code == KEY_ESC || cfg.keys.is(A::Inventory, ev.evdev_code)) {
                         session.close_active_inventory();
-                    } else if (ev.evdev_code == KEY_F6) {
+                    } else if (cfg.keys.is(A::Servers, ev.evdev_code)) {
                         session.close_active_inventory();
-                        switcher_open = true;
+                        menus.show(ss::Screen::Servers);
                     } else if (hovered_slot >= 0) {
-                        const int d = evdev_digit_hotbar(ev.evdev_code);
-                        if (d >= 0) {
-                            session.click_inventory_slot(hovered_slot, static_cast<int8_t>(d), 2);
-                        } else if (ev.evdev_code == KEY_Q) {
-                            session.click_inventory_slot(hovered_slot, ctrl_down ? 1 : 0, 4);
+                        for (size_t h = 0; h < 9; ++h) {
+                            if (cfg.keys.is(static_cast<A>(static_cast<size_t>(A::Hotbar1) + h), ev.evdev_code)) session.click_inventory_slot(hovered_slot, static_cast<int8_t>(h), 2);
                         }
+                        if (cfg.keys.is(A::Drop, ev.evdev_code)) session.click_inventory_slot(hovered_slot, ctrl_down ? 1 : 0, 4);
                     }
                     continue;
                 }
 
-                if (ev.evdev_code == KEY_F6 && streaming_mode) {
-                    switcher_open = !switcher_open;
-                    if (switcher_open) window.unlock_pointer();
-                    continue;
-                }
-                if (ev.evdev_code == KEY_F1) {
-                    hide_hud = !hide_hud;
-                    continue;
-                }
-                if (ev.evdev_code == KEY_F3) {
-                    show_f3 = !show_f3;
-                    continue;
-                }
-                if (ev.evdev_code == KEY_F4) {
-                    photo_mode = !photo_mode;
-                    hide_hud = photo_mode;
-                    photo_t_sec = last_t_anim_sec;
-                    continue;
-                }
-                if (ev.evdev_code == KEY_F5) {
-                    camera_mode = (camera_mode + 1) % 3;
-                    continue;
-                }
-                if (ev.evdev_code == KEY_F2) {
-                    save_f2_screenshot(window.target_fbo(), window.width(), window.height(), frame_counter);
-                    continue;
-                }
-                if (ev.evdev_code == KEY_F8) {
-                    cinematic = !cinematic;
+                if (ev.evdev_code == KEY_ESC) {
+                    if (streaming_mode) menus.show(online_mode ? ss::Screen::Pause : ss::Screen::Servers);
+                    else window.request_close();
                     continue;
                 }
                 if (ev.evdev_code == KEY_T && window.is_key_down(KEY_F3)) {
@@ -1798,134 +1565,104 @@ int main(int argc, char** argv) {
                     std::printf("[F3+T] Reloaded item atlas & refreshed shadow/particles\n");
                     continue;
                 }
-                if (ev.evdev_code == KEY_O || ev.evdev_code == KEY_F9) {
-                    gfx_menu_open = !gfx_menu_open;
-                    if (gfx_menu_open) window.unlock_pointer();
+                if (ev.evdev_code == KEY_F9) {
+                    menus.show(ss::Screen::Settings);
                     audio.play(ss::SoundCue::MenuClick);
                     continue;
                 }
-                if (gfx_menu_open) {
-                    bool dummy_c = false;
-                    if (ev.evdev_code == KEY_ESC) { gfx_menu_open = false; }
-                    else if (ev.evdev_code == KEY_PAGEDOWN || ev.evdev_code == KEY_PAGEUP) { g_gfx_tab = (g_gfx_tab + (ev.evdev_code == KEY_PAGEDOWN ? 1 : kGfxTabs - 1)) % kGfxTabs; gfx_menu_sel = 0; audio.play(ss::SoundCue::MenuClick); }
-                    else if (ev.evdev_code == KEY_UP) { gfx_menu_sel = (gfx_menu_sel + gfx_tab_count() - 1) % gfx_tab_count(); audio.play(ss::SoundCue::MenuClick); }
-                    else if (ev.evdev_code == KEY_DOWN) { gfx_menu_sel = (gfx_menu_sel + 1) % gfx_tab_count(); audio.play(ss::SoundCue::MenuClick); }
-                    else if (ev.evdev_code == KEY_LEFT) { cycle_gfx_option(cfg, gfx_row_id(gfx_menu_sel), -1, dummy_c, &audio); audio.play(ss::SoundCue::MenuClick); }
-                    else if (ev.evdev_code == KEY_RIGHT || ev.evdev_code == KEY_ENTER) { cycle_gfx_option(cfg, gfx_row_id(gfx_menu_sel), 1, dummy_c, &audio); audio.play(ss::SoundCue::MenuClick); }
-                    continue;
-                }
-
-                if (online_mode) {
-                    if (ev.evdev_code == KEY_T) {
-                        session.open_chat("");
-                        window.set_chat_open(true);
-                        window.unlock_pointer();
-                    } else if (ev.evdev_code == KEY_SLASH) {
-                        session.open_chat("/");
-                        window.set_chat_open(true);
-                        window.unlock_pointer();
-                    } else if (ev.evdev_code == KEY_E) {
-                        session.open_player_inventory();
-                        window.unlock_pointer();
-                    } else if (ev.evdev_code == KEY_Q) {
-                        session.drop_held_item(ctrl_down);
-                    } else if (ev.evdev_code == KEY_F) {
-                        toggle_sprint = !toggle_sprint;
-                        session.hud_state.set_actionbar(
-                            toggle_sprint ? "Sprint: ON" : "Sprint: OFF", t_frame_start);
-                    } else if (ev.evdev_code == KEY_F7) {
-                        scoreboard_visible = !scoreboard_visible;
-                    } else {
-                        const int d = evdev_digit_hotbar(ev.evdev_code);
-                        if (d >= 0) session.select_hotbar_slot(static_cast<uint8_t>(d));
-                    }
-                }
+                press(ev.evdev_code, ev.utf8);
+                if (session.is_chat_open()) break;  // the rest of this frame's keys would be typed into it
             }
 
-            if (switcher_open) {
-                const float sw_w = 560.0f;
-                const float sw_h = 340.0f;
-                const float sw_x = std::floor((static_cast<float>(window.width()) - sw_w) * 0.5f);
-                const float sw_y = std::floor((static_cast<float>(window.height()) - sw_h) * 0.5f);
-                for (const ss::MouseEvent& me : mouse_events) {
-                    if (me.pressed && me.button == BTN_LEFT &&
-                        me.x >= sw_x + 12.0f && me.x <= sw_x + sw_w - 12.0f) {
-                        const int row = static_cast<int>((me.y - (sw_y + 42.0f)) / 28.0f);
-                        if (row >= 0 && static_cast<size_t>(row) < std::min<size_t>(servers.size(), 9u)) {
-                            switcher_sel = row;
-                            const auto& se = servers[static_cast<size_t>(row)];
-                            connect_to_server(se.host, se.port);
-                            mouse_events.clear();
-                            break;
-                        }
-                    }
-                }
+            if (menus.open() || (online_mode && session.is_chat_open())) {
+                ui_in.clicks.insert(ui_in.clicks.end(), mouse_events.begin(), mouse_events.end());
+                ui_in.scroll += scroll_steps;
             } else if (online_mode && session.inv.any_window_open()) {
                 for (const ss::MouseEvent& me : mouse_events) {
+                    const int16_t slot = container.hit(me.x, me.y);
                     if (!me.pressed) {
                         if (me.button == BTN_LEFT) session.inv.reset_item_scroller_drag();
+                        if (me.button == spread_button && !spread_slots.empty()) {
+                            // GuiContainer.mouseReleased: one slot is an ordinary click, a second click on it collects
+                            const bool right = spread_button == BTN_RIGHT;
+                            const int16_t first = spread_slots[0];
+                            if (spread_slots.size() > 1u) {
+                                session.drag_split(spread_slots, right);
+                                last_slot_click = -1;
+                            } else if (!right && first == last_slot_click && t_frame_start - last_slot_click_ns < 250000000ULL) {
+                                session.click_inventory_slot(first, 0, 6);
+                                last_slot_click = -1;
+                            } else {
+                                session.click_inventory_slot(first, right ? 1 : 0, 0);
+                            }
+                            spread_slots.clear();
+                        }
                         continue;
                     }
-                    const int16_t slot = hit_test_slot(ui_slots, me.x, me.y);
-                    const bool inside_panel =
-                        (me.x >= inv_px && me.x <= inv_px + inv_pw &&
-                         me.y >= inv_py && me.y <= inv_py + inv_ph);
+                    ui_in.clicks.push_back(me);  // for the enchanting table's buttons
+                    const bool inside_panel = container.panel.has(me.x, me.y);
                     if (slot >= 0) {
-                        if (me.button == BTN_LEFT) {
-                            if (shift_down && cfg.item_scroller) {
-                                session.inv.queue_item_scroller_slot(slot);
-                            } else {
-                                session.click_inventory_slot(slot, 0, shift_down ? 1 : 0);
-                            }
-                        } else if (me.button == BTN_RIGHT) {
+                        const bool left = me.button == BTN_LEFT, right = me.button == BTN_RIGHT;
+                        const ss::ItemStack* target = session.inv.view_slot(slot);
+                        const bool fits = target && (target->empty() || target->can_stack_with(session.inv.cursor_item));
+                        if ((left || right) && !shift_down && !session.inv.cursor_item.empty() && fits) {
+                            spread_slots.assign(1, slot);
+                            spread_button = me.button;
+                        } else if (left && shift_down && cfg.item_scroller) {
+                            session.inv.queue_item_scroller_slot(slot);
+                        } else if (left) {
+                            session.click_inventory_slot(slot, 0, shift_down ? 1 : 0);
+                            last_slot_click = slot;
+                            last_slot_click_ns = t_frame_start;
+                        } else if (right) {
                             session.click_inventory_slot(slot, 1, 0);
+                        } else if (cfg.keys.is(A::PickBlock, me.button)) {
+                            session.click_inventory_slot(slot, 2, 3);
                         }
                     } else if (!inside_panel && (me.button == BTN_LEFT || me.button == BTN_RIGHT)) {
                         session.click_inventory_slot(-999, me.button == BTN_RIGHT ? 1 : 0, 0);
                     }
+                }
+                if (!spread_slots.empty() && hovered_slot >= 0 && std::find(spread_slots.begin(), spread_slots.end(), hovered_slot) == spread_slots.end() &&
+                    static_cast<size_t>(session.inv.cursor_item.count) > spread_slots.size()) {
+                    const ss::ItemStack* t = session.inv.view_slot(hovered_slot);
+                    if (t && (t->empty() || t->can_stack_with(session.inv.cursor_item))) spread_slots.push_back(hovered_slot);
                 }
                 if (cfg.item_scroller && shift_down && window.is_mouse_button_down(BTN_LEFT)) {
                     if (hovered_slot >= 0) session.inv.queue_item_scroller_slot(hovered_slot);
                 } else {
                     session.inv.reset_item_scroller_drag();
                 }
-            } else if (gfx_menu_open) {
-                const float mw = 400.0f, mh = 46.0f + kGfxTabBarH + static_cast<float>(kGfxMenuRows) * 24.0f;
-                const float mx0 = std::floor((static_cast<float>(window.width()) - mw) * 0.5f);
-                const float my0 = std::floor((static_cast<float>(window.height()) - mh) * 0.5f);
+            } else {
                 for (const ss::MouseEvent& me : mouse_events) {
-                    if (me.pressed && (me.button == BTN_LEFT || me.button == BTN_RIGHT) &&
-                        me.x >= mx0 + 10.0f && me.x <= mx0 + mw - 10.0f) {
-                        if (me.y >= my0 + 32.0f && me.y < my0 + 54.0f) {
-                            g_gfx_tab = std::clamp(static_cast<int>((me.x - (mx0 + 10.0f)) / ((mw - 20.0f) / kGfxTabs)), 0, kGfxTabs - 1);
-                            gfx_menu_sel = 0;
-                            audio.play(ss::SoundCue::MenuClick);
-                            continue;
-                        }
-                        const int row = static_cast<int>((me.y - (my0 + 36.0f + kGfxTabBarH)) / 24.0f);
-                        if (row >= 0 && row < gfx_tab_count()) {
-                            bool dummy_c = false;
-                            gfx_menu_sel = row;
-                            cycle_gfx_option(cfg, gfx_row_id(row), me.button == BTN_RIGHT ? -1 : 1, dummy_c, &audio);
-                            audio.play(ss::SoundCue::MenuClick);
-                        }
-                    }
+                    if (me.pressed) press(me.button, nullptr);
+                    else release(me.button);
                 }
-            } else if (online_mode && !session.is_chat_open()) {
                 if (scroll_steps != 0) {
-                    if (window.is_key_down(KEY_C)) {
-                        cfg.zoom_factor = std::clamp(cfg.zoom_factor + static_cast<float>(scroll_steps) * 0.5f, 1.5f, 12.0f);
-                    } else {
+                    if (window.is_input_down(cfg.keys[A::Zoom])) {
+                        cfg.zoom_factor = std::clamp(cfg.zoom_factor - static_cast<float>(scroll_steps) * 0.5f, 1.5f, 12.0f);
+                    } else if (online_mode) {
                         const int next_slot = ((static_cast<int>(session.inv.selected_hotbar) + scroll_steps) % 9 + 9) % 9;
                         session.select_hotbar_slot(static_cast<uint8_t>(next_slot));
                     }
                 }
             }
 
-            const bool modal_ui_open = switcher_open || gfx_menu_open || (online_mode && session.inv.any_window_open());
+            if (online_mode) {
+                if (session.is_dead() && menus.screen() != ss::Screen::Death) {
+                    chat_ui.close(session);
+                    menus.show(ss::Screen::Death);
+                } else if (!session.is_dead() && menus.screen() == ss::Screen::Death) {
+                    menus.close();
+                }
+                if (session.sign_editor_open && !menus.open()) menus.show(ss::Screen::SignEditor);
+            }
+            const bool modal_ui_open = menus.open() || (online_mode && session.inv.any_window_open());
+            if (modal_ui_open || (online_mode && session.is_chat_open())) window.unlock_pointer();
             window.set_ui_open(modal_ui_open);
             const bool chat_is_open = online_mode && session.is_chat_open();
             window.set_chat_open(chat_is_open);
+            window.set_text_input(chat_is_open || menus.wants_text());
             const bool suppress_world_input = modal_ui_open || chat_is_open;
             if (prev_suppress_world_input && !suppress_world_input) {
                 window.request_auto_lock();
@@ -1950,7 +1687,7 @@ int main(int argc, char** argv) {
                 mouse_rem_x -= step_dx;
                 mouse_rem_y -= step_dy;
                 if (step_dx != 0.0 || step_dy != 0.0) {
-                    const double z_scale = window.is_key_down(KEY_C) ? (1.0 / static_cast<double>(cfg.zoom_factor)) : 1.0;
+                    const double z_scale = window.is_input_down(cfg.keys[ss::Action::Zoom]) ? (1.0 / static_cast<double>(cfg.zoom_factor)) : 1.0;
                     if (cinematic) {
                         cin_yaw_vel = cin_yaw_vel * 0.88f + static_cast<float>(step_dx * z_scale * 0.14) * 0.12f;
                         cin_pitch_vel = cin_pitch_vel * 0.88f + static_cast<float>(step_dy * z_scale * 0.14) * 0.12f;
@@ -1977,36 +1714,18 @@ int main(int argc, char** argv) {
                     sway_pitch = std::clamp(sway_pitch + static_cast<float>(step_dy) * 0.008f, -1.5f, 1.5f);
                 }
 
-                if (online_mode) {
-                    for (const ss::MouseEvent& me : mouse_events) {
-                        if (me.button == BTN_LEFT) {
-                            if (me.pressed && window.is_pointer_locked()) {
-                                session.queue_left_click(t_input_now);
-                                swing_anim = 0.01f;
-                            } else if (!me.pressed) {
-                                session.queue_left_release();
-                            }
-                        } else if (me.button == BTN_RIGHT) {
-                            if (me.pressed && window.is_pointer_locked()) {
-                                session.queue_right_click(t_input_now);
-                            } else if (!me.pressed) {
-                                session.queue_right_release();
-                            }
-                        }
-                    }
-                }
-
                 if (online_mode && cfg.auto_walk_seconds <= 0.0) {
-                    live_input.forward = window.is_key_down(KEY_W);
-                    live_input.back = window.is_key_down(KEY_S);
-                    live_input.left = window.is_key_down(KEY_A);
-                    live_input.right = window.is_key_down(KEY_D);
-                    live_input.jump = window.is_key_down(KEY_SPACE);
-                    live_input.sneak = window.is_key_down(KEY_LEFTSHIFT);
-                    live_input.sprint_hold = window.is_key_down(KEY_LEFTCTRL);
+                    auto held = [&](ss::Action a) { return window.is_input_down(cfg.keys[a]); };
+                    live_input.forward = held(ss::Action::Forward);
+                    live_input.back = held(ss::Action::Back);
+                    live_input.left = held(ss::Action::Left);
+                    live_input.right = held(ss::Action::Right);
+                    live_input.jump = held(ss::Action::Jump);
+                    live_input.sneak = toggle_sneak || (!cfg.toggle_sneak && held(ss::Action::Sneak));
+                    live_input.sprint_hold = held(ss::Action::Sprint);
                     live_input.toggle_sprint = toggle_sprint;
-                    live_input.lmb_held = window.is_pointer_locked() && window.is_mouse_button_down(BTN_LEFT);
-                    live_input.rmb_held = window.is_pointer_locked() && window.is_mouse_button_down(BTN_RIGHT);
+                    live_input.lmb_held = window.is_pointer_locked() && held(ss::Action::Attack);
+                    live_input.rmb_held = window.is_pointer_locked() && held(ss::Action::Use);
                 } else if (!online_mode) {
                     const ss::Vec3 fwd = ss::normalize(ss::mc_look_vector(yaw_deg, 0.0f));
                     const ss::Vec3 right = ss::normalize(ss::cross(fwd, ss::Vec3{0.0f, 1.0f, 0.0f}));
@@ -2026,6 +1745,7 @@ int main(int argc, char** argv) {
             } else {
                 if (online_mode && cfg.auto_walk_seconds <= 0.0) {
                     live_input = ss::PlayerInput{};
+                    live_input.sneak = toggle_sneak;
                 }
                 double dummy_dx = 0.0, dummy_dy = 0.0;
                 window.consume_mouse_delta(dummy_dx, dummy_dy);
@@ -2064,13 +1784,24 @@ int main(int argc, char** argv) {
             if (session.net_state() == ss::NetState::Failed) {
                 const ss::NetStats nst = session.net_stats();
                 std::fprintf(stderr, "[error] %s\n", nst.status_text.c_str());
-                exit_code = 1;
-                break;
+                if (unattended) {
+                    exit_code = 1;
+                    break;
+                }
+                const std::string why = session.kick_reason();
+                session.stop();
+                online_mode = false;
+                drop_world();
+                menus.disconnected(why.empty() ? nst.status_text : why);
+                window.set_ui_open(true);
+                window.unlock_pointer();
+                continue;
             }
 
             // Stream chunk unloads, empty air connectivity, dirty meshing, and GPU uploads
             if (!world.take_unloaded_sections().empty()) {
                 for (const ss::SectionKey& k : world.take_unloaded_sections()) {
+                    applied_seq.erase(k);
                     if (use_textured_world) tworld.remove_section(k);
                     else renderer.remove_section(k);
                 }
@@ -2088,7 +1819,9 @@ int main(int argc, char** argv) {
                 const bool initial_load = (tworld.total_quads() == 0u);
                 const uint64_t stream_t0 = ss::now_ns();
                 const uint64_t stream_budget_ns = initial_load ? 6000000ULL : 1200000ULL;
-                const size_t snap_budget = initial_load ? 64u : 12u;
+                // Snapshots cost main-thread time, so only as many as the workers get to soon
+                const size_t queued = tmesher.pending_jobs(), limit = initial_load ? 64u : 6u;
+                const size_t snap_budget = queued < limit ? limit - queued : 0u;
                 const int32_t cam_cx = static_cast<int32_t>(std::floor(eye.x)) >> 4;
                 const int32_t cam_sy = std::clamp(static_cast<int32_t>(std::floor(eye.y)) >> 4, 0, 15);
                 const int32_t cam_cz = static_cast<int32_t>(std::floor(eye.z)) >> 4;
@@ -2111,7 +1844,11 @@ int main(int argc, char** argv) {
                 for (size_t uploaded = 0; uploaded < max_uploads; ++uploaded) {
                     if (!tmesher.try_pop_completed(cm)) break;
                     if (cm.generation != cur_gen) continue;
-                    tworld.upsert_section(cm.key, cm.data, now_s);
+                    // Two workers can finish in the wrong order, and a section can be gone by now
+                    uint32_t& seq = applied_seq[cm.key];
+                    if (cm.seq < seq || !world.has_section(cm.key)) continue;
+                    seq = cm.seq;
+                    tworld.upsert_section(cm.key, cm.data, now_s, cm.hash);
                     if ((ss::now_ns() - stream_t0) >= stream_budget_ns) break;
                 }
                 if (session.has_spawned) {
@@ -2334,38 +2071,120 @@ int main(int argc, char** argv) {
                 audio.play(cue);
                 heard.push_back({server_cue, t_frame_start + 600'000'000ULL});
             };
+            auto hit_stars = [&](bool crit) {
+                const ss::Entity* t = session.entities.find(session.last_hit_entity);
+                if (!use_textured_world || !t || cfg.particle_multiplier <= 0) return;
+                const ss::ItemStack& held = session.inv.held_item();
+                const bool sharp = cfg.always_sharpness || std::any_of(held.enchants.begin(), held.enchants.end(), [](const auto& e) { return e.id >= 16 && e.id <= 18; });
+                const ss::Vec3 feet = t->interpolated_pos(session.tick_alpha());
+                const float w = t->half_width * 2.0f;
+                if (crit) particles.spawn_hit_stars(feet, w, t->height, false, 24 * cfg.particle_multiplier);
+                if (sharp) particles.spawn_hit_stars(feet, w, t->height, true, 24 * cfg.particle_multiplier);
+                if (!crit && !sharp) particles.spawn_hit_stars(feet, w, t->height, false, 6 * cfg.particle_multiplier);
+            };
             if (session.consume_crit_cue()) {
                 play_now(ss::SoundCue::Crit, ss::SoundCue::Hurt);
                 hit_flash_until_ns = t_frame_start + 100000000ULL;
-                if (use_textured_world) {
-                    const ss::Vec3 sp = eye + ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg)) * 2.2f;
-                    particles.spawn_burst(sp, 14, 1.0f, 0.85f, 0.25f, 3.8f, true);
-                }
+                hit_stars(true);
             } else if (session.consume_hit_cue()) {
                 play_now(ss::SoundCue::Hit, ss::SoundCue::Hurt);
                 hit_flash_until_ns = t_frame_start + 100000000ULL;
-                if (use_textured_world) {
-                    const ss::Vec3 sp = eye + ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg)) * 2.2f;
-                    particles.spawn_burst(sp, 8, 1.0f, 0.95f, 0.82f, 2.8f, true);
-                }
+                hit_stars(false);
             }
             {
+                // Pieces of the block's own texture. Grass and leaves are grey in the pack and need their color back
+                auto chip_look = [&](uint16_t state, ss::Vec3& tint) -> int {
+                    const int id = state >> 4;
+                    const uint16_t layer = palette.layer_for_face(state, id == 2 ? 3u : 2u);
+                    tint = {1.0f, 1.0f, 1.0f};
+                    if (id == 18 || id == 161 || id == 31 || id == 106 || id == 111) tint = {0.57f, 0.74f, 0.35f};
+                    if (layer != 0xFFFFu && use_textured_world) return layer;
+                    const uint32_t c = palette.state_color[state & 4095u];
+                    tint = {static_cast<float>(c & 0xFFu) / 255.0f, static_cast<float>((c >> 8u) & 0xFFu) / 255.0f, static_cast<float>((c >> 16u) & 0xFFu) / 255.0f};
+                    return -1;
+                };
+                auto block_chips = [&](uint16_t state, const ss::Vec3& at, int count) {
+                    ss::Vec3 tint;
+                    const int layer = chip_look(state, tint);
+                    particles.spawn_block_break_debris(at, tint, count, layer);
+                };
+                if (use_textured_world) {
+                    for (const auto& p : session.pending_particles) {
+                        const bool block = p.id == 37 || p.id == 38;
+                        ss::Vec3 tint{1, 1, 1};
+                        int layer = -1;
+                        if (block) layer = chip_look(static_cast<uint16_t>(((p.data[0] & 0xFFF) << 4) | ((p.data[0] >> 12) & 15)), tint);
+                        else if (p.id == 36) {
+                            const uint32_t c = ss::item_meta_for(static_cast<int16_t>(p.data[0]), static_cast<int16_t>(p.data[1])).rgba;
+                            tint = {static_cast<float>((c >> 16) & 0xFFu) / 255.0f, static_cast<float>((c >> 8) & 0xFFu) / 255.0f, static_cast<float>(c & 0xFFu) / 255.0f};
+                        }
+                        const ss::Vec3 d{p.x - eye.x, p.y - eye.y, p.z - eye.z};
+                        if (!p.far && ss::dot(d, d) > 256.0f && p.id != 1 && p.id != 2) continue;
+                        if (p.count == 0) {
+                            particles.spawn_vanilla(p.id, {p.x, p.y, p.z}, {p.ox * p.speed, p.oy * p.speed, p.oz * p.speed}, p.data[0], tint, layer);
+                            continue;
+                        }
+                        for (int i = 0; i < std::min(p.count, 400); ++i) {
+                            auto g = [&] { return particles.gauss(); };
+                            const ss::Vec3 at{p.x + g() * p.ox, p.y + g() * p.oy, p.z + g() * p.oz};
+                            particles.spawn_vanilla(p.id, at, {g() * p.speed, g() * p.speed, g() * p.speed}, p.data[0], tint, layer);
+                        }
+                    }
+                    for (const auto& e : session.pending_effects) {
+                        const ss::Vec3 at{static_cast<float>(e.x) + 0.5f, static_cast<float>(e.y) + 0.5f, static_cast<float>(e.z) + 0.5f};
+                        if (e.id == -1) {
+                            particles.spawn_lightning(at);
+                        } else if (e.id == 2001) {
+                            const uint16_t state = static_cast<uint16_t>(((e.data & 0xFFF) << 4) | ((e.data >> 12) & 15));
+                            if (state >> 4) {
+                                block_chips(state, at, 48);
+                                audio.play(ss::dig_cue_for_block(static_cast<uint16_t>(state >> 4)), 0.8f, 0.8f, 0.0f);
+                            }
+                        } else if (e.id == 2002) {
+                            const uint32_t c = ss::item_meta_for(373, static_cast<int16_t>(e.data)).rgba;
+                            const ss::Vec3 rgb{static_cast<float>((c >> 16) & 0xFFu) / 255.0f, static_cast<float>((c >> 8) & 0xFFu) / 255.0f, static_cast<float>(c & 0xFFu) / 255.0f};
+                            for (int i = 0; i < 60; ++i) particles.spawn_vanilla(15, {at.x + particles.gauss() * 0.8f, at.y + std::fabs(particles.gauss()) * 0.3f, at.z + particles.gauss() * 0.8f}, rgb, 0, rgb, -1);
+                            audio.play(ss::SoundCue::DigGlass, 1.0f, 1.0f, 0.0f);
+                        } else if (e.id == 2000 || e.id == 2004) {
+                            for (int i = 0; i < 16; ++i) {
+                                const ss::Vec3 near{at.x + particles.gauss() * 0.3f, at.y + particles.gauss() * 0.3f, at.z + particles.gauss() * 0.3f};
+                                particles.spawn_vanilla(11, near, {}, 0, ss::Vec3{1, 1, 1}, -1);
+                                if (e.id == 2004) particles.spawn_vanilla(26, near, {}, 0, ss::Vec3{1, 1, 1}, -1);
+                            }
+                        } else if (e.id == 2005) {
+                            for (int i = 0; i < 15; ++i) particles.spawn_vanilla(21, {at.x + particles.gauss() * 0.3f, at.y - 0.3f + std::fabs(particles.gauss()) * 0.3f, at.z + particles.gauss() * 0.3f}, {}, 0, ss::Vec3{1, 1, 1}, -1);
+                        } else if (e.id >= 1000 && e.id < 2000) {
+                            ss::SoundCue cue = ss::SoundCue::Pop;
+                            bool known = true;
+                            switch (e.id) {
+                                case 1000: case 1001: cue = ss::SoundCue::MenuClick; break;
+                                case 1002: case 1008: case 1009: cue = ss::SoundCue::Bow; break;
+                                case 1003: cue = ss::SoundCue::DoorOpen; break;
+                                case 1006: cue = ss::SoundCue::DoorClose; break;
+                                case 1004: cue = ss::SoundCue::Fizz; break;
+                                case 1020: case 1021: case 1022: cue = ss::SoundCue::Anvil; break;
+                                default: known = false; break;
+                            }
+                            const ss::Vec3 d = at - eye;
+                            const float dist = std::sqrt(ss::dot(d, d));
+                            if (known && dist < 16.0f) audio.play(cue, 1.0f - dist / 16.0f, 1.0f, 0.0f);
+                        }
+                    }
+                }
+                session.pending_particles.clear();
+                session.pending_effects.clear();
                 uint16_t cue_bid = 0;
                 if (session.consume_block_cue_id(cue_bid)) {
                     play_now(ss::dig_cue_for_block(cue_bid), ss::dig_cue_for_block(cue_bid));
                     if (use_textured_world && session.cue_is_break && cue_bid != 0) {
-                        const uint32_t c = palette.state_color[(cue_bid << 4) & 4095u];
-                        particles.spawn_block_break_debris(
-                            {static_cast<float>(session.cue_x) + 0.5f, static_cast<float>(session.cue_y) + 0.5f,
-                             static_cast<float>(session.cue_z) + 0.5f},
-                            {static_cast<float>(c & 0xFFu) / 255.0f, static_cast<float>((c >> 8u) & 0xFFu) / 255.0f,
-                             static_cast<float>((c >> 16u) & 0xFFu) / 255.0f}, 12);
+                        block_chips(static_cast<uint16_t>(cue_bid << 4), {static_cast<float>(session.cue_x) + 0.5f, static_cast<float>(session.cue_y) + 0.5f, static_cast<float>(session.cue_z) + 0.5f}, 48);
                     }
                 }
             }
             if (session.consume_hurt_cue()) {
                 play_now(ss::SoundCue::Hurt, ss::SoundCue::Hurt);
                 hurt_flash_until_ns = t_frame_start + 140000000ULL;
+                if (t_frame_start - hurt_shake_ns > 150000000ULL) hurt_shake_ns = t_frame_start;  // health and status both report one hit
             }
             {
                 std::vector<ss::GameSession::PendingServerSound> srv_sounds;
@@ -2396,7 +2215,7 @@ int main(int argc, char** argv) {
                 window.set_ui_open(true);
                 window.unlock_pointer();
             } else if (session.inv.container_window_id == 0 && prev_container_wid != 0) {
-                if (!switcher_open && !session.inv.any_window_open() && !session.is_chat_open()) {
+                if (!menus.open() && !session.inv.any_window_open() && !session.is_chat_open()) {
                     window.set_ui_open(false);
                     window.request_auto_lock();
                 }
@@ -2404,7 +2223,7 @@ int main(int argc, char** argv) {
             if ((!prev_spawned && spawned_now) ||
                 (joins_now != prev_join_count) ||
                 (respawns_now != prev_respawn_count)) {
-                if (!switcher_open && !session.inv.any_window_open() && !session.is_chat_open()) {
+                if (!menus.open() && !session.inv.any_window_open() && !session.is_chat_open()) {
                     window.set_ui_open(false);
                     window.set_chat_open(false);
                     window.request_auto_lock();
@@ -2442,8 +2261,8 @@ int main(int argc, char** argv) {
             }
         }
 
-        const float z_target = (!prev_suppress_world_input && window.is_key_down(KEY_C)) ? 1.0f : 0.0f;
-        zoom_blend += (z_target - zoom_blend) * std::clamp(static_cast<float>(dt_s) * 14.0f, 0.0f, 1.0f);
+        const float z_target = (!prev_suppress_world_input && window.is_input_down(cfg.keys[ss::Action::Zoom])) ? 1.0f : 0.0f;
+        zoom_blend = cfg.smooth_zoom ? zoom_blend + (z_target - zoom_blend) * std::clamp(static_cast<float>(dt_s) * 14.0f, 0.0f, 1.0f) : z_target;
         const float active_fov = cfg.fov_deg + (cfg.fov_deg / cfg.zoom_factor - cfg.fov_deg) * zoom_blend;
         const float aspect = static_cast<float>(window.width()) /
                              static_cast<float>(std::max(1u, window.height()));
@@ -2468,9 +2287,34 @@ int main(int argc, char** argv) {
                 cam_pitch = -pitch_deg;
             }
         }
+        ss::Mat4 view = ss::mat4_look_mc(cam_eye, cam_yaw, cam_pitch);
+        if (online_mode && cfg.view_bobbing && session.has_spawned) {
+            // EntityRenderer.setupViewBobbing
+            const float speed = static_cast<float>(std::hypot(session.physics.motion_x, session.physics.motion_z));
+            const float want = session.physics.on_ground ? std::min(speed, 0.1f) : 0.0f;
+            bob_amount += (want - bob_amount) * (1.0f - std::exp(-static_cast<float>(std::clamp(dt_s, 0.0, 0.1)) * 10.0f));
+            const float d = walk_bob_phase / 2.6f * 0.6f * 3.14159265f;
+            view = ss::mat4_mul(ss::mat4_rotate_axis_deg(std::fabs(std::cos(d - 0.2f) * bob_amount) * 5.0f, 1.0f, 0.0f, 0.0f), view);
+            view = ss::mat4_mul(ss::mat4_rotate_axis_deg(std::sin(d) * bob_amount * 3.0f, 0.0f, 0.0f, 1.0f), view);
+            view = ss::mat4_mul(ss::mat4_translate(std::sin(d) * bob_amount * 0.5f, -std::fabs(std::cos(d) * bob_amount), 0.0f), view);
+        }
+        if (online_mode && cfg.hurt_shake > 0 && hurt_shake_ns != 0 && t_frame_start - hurt_shake_ns < 500000000ULL) {
+            // EntityRenderer.hurtCameraEffect: ten ticks, a quick tilt and back
+            float f = 1.0f - static_cast<float>(t_frame_start - hurt_shake_ns) / 5e8f;
+            f = std::sin(f * f * f * f * 3.14159265f);
+            // attackedAtYaw: the side the hit came from, relative to where we look
+            float side = 0.0f;
+            const uint64_t k0 = session.knock_ns;
+            if (k0 != 0 && k0 + 250000000ULL > hurt_shake_ns && k0 < hurt_shake_ns + 250000000ULL) {
+                side = std::atan2(-session.knock_z, -session.knock_x) * (180.0f / 3.14159265f) - yaw_deg;
+            }
+            ss::Mat4 tilt = ss::mat4_mul(ss::mat4_rotate_axis_deg(-f * 14.0f * static_cast<float>(cfg.hurt_shake) * 0.01f, 0.0f, 0.0f, 1.0f),
+                                         ss::mat4_rotate_axis_deg(side, 0.0f, 1.0f, 0.0f));
+            tilt = ss::mat4_mul(ss::mat4_rotate_axis_deg(-side, 0.0f, 1.0f, 0.0f), tilt);
+            view = ss::mat4_mul(tilt, view);
+        }
         const ss::Mat4 vp = ss::mat4_mul(
-            ss::mat4_perspective_reversed_z(active_fov * kDegToRad, aspect, 0.05f, use_textured_world ? 512.0f : 2048.0f),
-            ss::mat4_look_mc(cam_eye, cam_yaw, cam_pitch));
+            ss::mat4_perspective_reversed_z(active_fov * kDegToRad, aspect, 0.05f, use_textured_world ? 512.0f : 2048.0f), view);
 
         uint64_t world_pass_t0 = 0;
         const float max_rd_blocks = (streaming_mode && cfg.spherical_culling)
@@ -2482,11 +2326,11 @@ int main(int argc, char** argv) {
         const float t_anim_sec = photo_mode ? photo_t_sec : t_anim_live;
         bool hud_2d_state = false;
         ss::RenderFrameMetrics rm{};
-        const bool draw_hud = (!hide_hud || gfx_menu_open || switcher_open) &&
-                              (!offline_bench || cfg.show_hud_in_bench || online_mode || switcher_open || gfx_menu_open || show_f3 || cfg.show_fps_corner);
+        const bool any_ui = menus.open() || (online_mode && (session.is_chat_open() || session.inv.any_window_open()));
+        const bool draw_hud = any_ui || (!hide_hud && (!offline_bench || cfg.show_hud_in_bench || online_mode || show_f3 || cfg.show_fps_corner));
 
         ss::RaycastResult hover_hit{};
-        if (online_mode && session.has_spawned && !switcher_open && !session.inv.any_window_open()) {
+        if (online_mode && session.has_spawned && !menus.open() && !session.inv.any_window_open()) {
             const uint64_t cur_edit_ver = world.edit_version();
             const uint64_t cur_tick = session.ticks_sent;
             if ((t_frame_start - last_hover_ns >= 4000000ULL) ||
@@ -2540,9 +2384,7 @@ int main(int argc, char** argv) {
             fp.eye = cam_eye;
             fp.view_proj = vp;
             fp.time_sec = t_anim_sec;
-            fp.time_of_day = (online_mode && session.has_world_time)
-                ? static_cast<float>(std::fmod(std::fabs(static_cast<double>(session.world_time)), 24000.0))
-                : cfg.time_of_day;
+            fp.time_of_day = game_time(cfg, online_mode ? &session : nullptr);
             fp.render_dist_blocks = (max_rd_blocks > 0.0f) ? max_rd_blocks : 128.0f;
             fp.fxaa = cfg.fxaa;
             fp.clouds_enabled = cfg.clouds;
@@ -2553,16 +2395,17 @@ int main(int argc, char** argv) {
         fp.bloom_enabled = cfg.effective_bloom();
         fp.skybox_mode = cfg.effective_skybox_mode();
             std::string active_weather = cfg.weather;
-            if (online_mode && session.rain_strength > 0.1f && active_weather == "clear") active_weather = "rain";
+            if (online_mode && cfg.server_weather && session.rain_strength > 0.1f && active_weather == "clear") active_weather = "rain";
             fp.wetness = (active_weather == "rain") ? (online_mode && session.rain_strength > 0.05f ? session.rain_strength : 0.85f) : 0.0f;
             fp.snow_amount = (active_weather == "snow") ? 0.85f : 0.0f;
-            fp.hurt_vignette = (online_mode && t_frame_start < hurt_flash_until_ns) ? 0.85f : 0.0f;
-            fp.low_hp_vignette = (online_mode && session.has_spawned && session.health < 6.0f)
+            fp.hurt_vignette = (online_mode && !cfg.clean_screen && t_frame_start < hurt_flash_until_ns) ? 0.85f : 0.0f;
+            fp.low_hp_vignette = (online_mode && !cfg.clean_screen && session.has_spawned && session.health < 6.0f)
                 ? std::clamp((6.0f - session.health) / 6.0f, 0.0f, 1.0f) * 0.75f
                 : 0.0f;
             const ss::Entity* self_ptr = online_mode ? session.entities.find(session.entity_id) : nullptr;
             const bool self_on_fire = self_ptr && self_ptr->on_fire;
-            fp.on_fire_vignette = self_on_fire ? 0.50f : 0.0f;
+            const bool fire_on_screen = self_on_fire && !cfg.hide_fire && !cfg.clean_screen;
+            fp.on_fire_vignette = fire_on_screen ? 0.50f : 0.0f;
             if (cfg.adaptive_fps && !cfg.render_scale_explicit) {
                 if (ewma_gpu_ms > 13.0) {
                     ++adapt_slow_frames;
@@ -2638,6 +2481,10 @@ int main(int argc, char** argv) {
                 static ss::Entity self_ent{};
                 static int32_t last_self_eid = -1;
                 const ss::Entity* self_override = nullptr;
+                own_tag = nullptr;
+                own_model = nullptr;
+                item_atlas.compass_frame = session.compass_frame;
+                item_atlas.clock_frame = session.clock_frame;
                 const bool show_self = (camera_mode != 0 || cfg.first_person_body);
                 if (!session.has_spawned || session.entity_id != last_self_eid) {
                     self_ent = ss::Entity{};
@@ -2688,6 +2535,18 @@ int main(int argc, char** argv) {
                     self_ent.prev_anim_sneak = self_ent.anim_sneak += ((live_input.sneak ? 1.0f : 0.0f) - self_ent.anim_sneak) * k_sn;
                     self_ent.prev_anim_sprint = self_ent.anim_sprint += ((sprinting_now ? 1.0f : 0.0f) - self_ent.anim_sprint) * k_sp;
                     self_ent.prev_on_ground = session.physics.on_ground;
+                    {
+                        const float yr = self_ent.body_yaw * (3.14159265f / 180.0f), sy = std::sin(yr), cy = std::cos(yr);
+                        const float fx = static_cast<float>(session.physics.motion_x), fz = static_cast<float>(session.physics.motion_z);
+                        static float last_body_yaw = self_ent.body_yaw;
+                        const float turn = wrap_d(self_ent.body_yaw - last_body_yaw) / std::max(sdt * 20.0f, 0.01f);
+                        last_body_yaw = self_ent.body_yaw;
+                        self_ent.motion.step(sdt * 20.0f, fz * cy - fx * sy, fx * cy + fz * sy,
+                                             session.physics.on_ground ? 0.0f : static_cast<float>(session.physics.motion_y), turn, session.physics.on_ground);
+                        self_ent.prev_motion = self_ent.motion;
+                    }
+                    if (session.vehicle_entity >= 0) self_ent.vehicle = session.vehicle_entity;
+                    else self_ent.vehicle = -1;
 
                     // Same walk cycle other players get, advanced per frame instead of per tick
                     const float step = std::min(mv * 4.0f, 1.0f);
@@ -2695,24 +2554,61 @@ int main(int argc, char** argv) {
                     self_ent.prev_limb_swing_amount = self_ent.limb_swing_amount;
                     self_ent.limb_swing += self_ent.limb_swing_amount * sdt * 20.0f;
                     self_ent.age_ticks = static_cast<int>(session.ticks_sent);
-                    if (const ss::PlayerTextures* t = session.hud_state.player_textures(std::string_view(cfg.username))) self_ent.textures = *t;
-                    self_ent.equipment_id[0] = session.inv.held_item().id;
-                    self_ent.equipment_damage[0] = session.inv.held_item().damage;
-                    self_ent.equipment_rgba[0] = session.inv.held_item().leather_color;
-                    self_ent.equipment_enchant_mask = session.inv.held_item().enchanted ? 1u : 0u;
-                    for (int s = 0; s < 4; ++s) {
-                        const ss::ItemStack& ar = session.inv.player_slots[static_cast<size_t>(5 + s)];
-                        const int eq_i = 4 - s;
-                        if (!ar.empty()) {
-                            self_ent.equipment_id[eq_i] = ar.id;
-                            self_ent.equipment_damage[eq_i] = ar.damage;
-                            self_ent.equipment_rgba[eq_i] = ar.leather_color;
-                            if (ar.enchanted) self_ent.equipment_enchant_mask |= static_cast<uint8_t>(1u << eq_i);
-                        } else {
-                            self_ent.equipment_id[eq_i] = -1;
-                        }
-                    }
+                    dress_self(self_ent);
+                    self_ent.cached_nametag = session.hud_state.formatted_name(cfg.username);
                     self_override = &self_ent;
+                    own_model = &self_ent;
+                    if (camera_mode != 0 && cfg.own_nametag) own_tag = &self_ent;
+                }
+                {
+                    auto rgb = [](uint32_t c) { return ss::Vec3{static_cast<float>((c >> 16) & 0xFFu) / 255.0f, static_cast<float>((c >> 8) & 0xFFu) / 255.0f, static_cast<float>(c & 0xFFu) / 255.0f}; };
+                    ss::EntityLooks looks;
+                    looks.item_physics = cfg.item_physics;
+                    looks.skin_layers_3d = cfg.skin_layers_3d;
+                    looks.joints = cfg.limb_joints;
+                    looks.hit_color = rgb(cfg.hit_color);
+                    looks.hit_strength = static_cast<float>(cfg.hit_color_strength) * 0.01f;
+                    looks.glint = rgb(cfg.glint_color) * 0.84f;
+                    looks.brightness = static_cast<float>(cfg.brightness) * 0.01f;
+                    entity_renderer.set_looks(looks);
+                }
+                if (session.skulls_version != skulls_built_version || t_frame_start - skulls_built_ns > 2000000000ULL) {
+                    skulls_built_version = session.skulls_version;
+                    skulls_built_ns = t_frame_start;
+                    std::vector<ss::WorldSkull> list;
+                    for (const auto& [key, k] : session.skulls) {
+                        auto sext = [](uint64_t v, int bits) { return static_cast<int32_t>(static_cast<int64_t>(v << (64 - bits)) >> (64 - bits)); };
+                        const int x = sext(key >> 38, 26), y = static_cast<int>((key >> 26) & 0xFFFu), z = sext(key & 0x3FFFFFFu, 26);
+                        const uint16_t st = world.get_block_state(x, y, z);
+                        if ((st >> 4) != 144) continue;
+                        const int facing = st & 7;
+                        ss::WorldSkull w;
+                        w.type = k.type;
+                        w.skin = k.skin;
+                        w.pos = {static_cast<float>(x) + 0.5f, static_cast<float>(y), static_cast<float>(z) + 0.5f};
+                        if (facing <= 1) {
+                            w.yaw = static_cast<float>(k.rotation) * (3.14159265f / 8.0f) + 3.14159265f;
+                        } else {
+                            // On a wall: a quarter up and a quarter off the middle
+                            w.pos.y += 0.25f;
+                            const float d = 0.25f;
+                            if (facing == 2) { w.pos.z += d; w.yaw = 3.14159265f; }
+                            else if (facing == 3) { w.pos.z -= d; w.yaw = 0.0f; }
+                            else if (facing == 4) { w.pos.x += d; w.yaw = 1.5707963f; }
+                            else { w.pos.x -= d; w.yaw = -1.5707963f; }
+                        }
+                        list.push_back(std::move(w));
+                    }
+                    entity_renderer.set_world_skulls(std::move(list));
+                }
+                entity_renderer.world_lids().clear();
+                for (const auto& l : session.chest_lids) {
+                    const uint16_t st = world.get_block_state(l.x, l.y, l.z);
+                    const int id = st >> 4, facing = st & 7;
+                    if ((st & ss::GameSession::kChestOpen) == 0) continue;
+                    const float yaw = facing == 2 ? 3.14159265f : facing == 4 ? 1.5707963f : facing == 5 ? -1.5707963f : 0.0f;
+                    entity_renderer.world_lids().push_back({{static_cast<float>(l.x) + 0.5f, static_cast<float>(l.y), static_cast<float>(l.z) + 0.5f}, yaw,
+                                                            l.prev + (l.angle - l.prev) * static_cast<float>(frame_alpha), id == 130 ? 1u : id == 146 ? 2u : 0u});
                 }
                 const ss::Frustum cur_frustum = ss::Frustum::from_view_proj(vp);
                 entity_renderer.prepare_entities(&cur_frustum, cam_eye, session.entities, frame_alpha,
@@ -2734,6 +2630,26 @@ int main(int argc, char** argv) {
             }
             tworld.set_block_crack(crack_shape, session.dig_progress);
             tworld.set_block_outline(has_outline ? &outline : nullptr);
+            {
+                ss::TexturedWorldRenderer::OutlineStyle os;
+                os.color = {static_cast<float>((cfg.block_outline_color >> 16) & 0xFFu) / 255.0f, static_cast<float>((cfg.block_outline_color >> 8) & 0xFFu) / 255.0f,
+                            static_cast<float>(cfg.block_outline_color & 0xFFu) / 255.0f};
+                os.width = static_cast<float>(cfg.block_outline_width);
+                os.line_alpha = cfg.block_outline ? static_cast<float>(cfg.block_outline_opacity) * 0.01f : 0.0f;
+                os.fill_alpha = static_cast<float>(cfg.block_overlay_opacity) * 0.01f;
+                tworld.set_outline_style(os);
+                tworld.set_min_light(static_cast<float>(cfg.brightness) * 0.01f);
+            }
+            auto& others = tworld.other_cracks();
+            others.clear();
+            if (online_mode) {
+                for (const auto& c : session.block_cracks) {
+                    if (others.size() >= 32u || c.stage < 0 || t_frame_start - c.time_ns > 20000000000ULL) continue;
+                    ss::SmallBoxList shape;
+                    ss::get_block_selection_boxes(c.x, c.y, c.z, world.get_block_state(c.x, c.y, c.z), &world, shape);
+                    if (!shape.empty()) others.emplace_back(shape, c.stage);
+                }
+            }
             ss::TexturedRenderStats trs = tworld.begin_hdr_pass(fp);
             const auto& wl = tworld.last_lighting();
             ss::EntityLightParams elp{wl.sun_dir, wl.sun_col, wl.sky_zen, wl.sky_hor, wl.ground_col, wl.fog_inv, wl.fog_bias};
@@ -2749,17 +2665,87 @@ int main(int argc, char** argv) {
                 entity_renderer.draw_prepared(vp, cam_eye, online_slot, &elp);
                 entity_renderer.draw_items(vp, cam_eye, elp, t_anim_sec);
             }
+            if (online_mode) {
+                for (const auto& [oid, orb] : session.entities.entities) {
+                    if (orb.xp_value <= 0) continue;
+                    const ss::Vec3 at = orb.interpolated_pos(frame_alpha), d = at - cam_eye;
+                    if (ss::dot(d, d) < 40.0f * 40.0f) particles.add_orb({at.x, at.y + 0.12f, at.z}, 0.15f, orb.xp_value, static_cast<float>(orb.age_ticks) + static_cast<float>(frame_alpha) + static_cast<float>(oid % 64));
+                }
+                // RenderFire: flames around everybody who burns, facing the camera
+                auto burn = [&](const ss::Entity& b) {
+                    const ss::Vec3 at = b.interpolated_pos(frame_alpha), d = at - cam_eye;
+                    const float d2 = ss::dot(d, d);
+                    if (d2 > 48.0f * 48.0f) return;
+                    const float w = std::max(0.4f, b.half_width * 2.0f) * 1.4f;
+                    const ss::Vec3 front = ss::normalize(ss::Vec3{-d.x, 0.0f, -d.z});
+                    float half = w * 0.55f;
+                    int k = 0;
+                    for (float y = half * 0.85f; y < b.height + 0.1f && k < 8; y += half * 0.9f, half *= 0.92f, ++k) {
+                        particles.add_flame({at.x + front.x * 0.28f, at.y + y, at.z + front.z * 0.28f}, half, static_cast<uint32_t>(t_anim_sec * 20.0f) + static_cast<uint32_t>(k) * 5u + static_cast<uint32_t>(b.id));
+                    }
+                };
+                for (const auto& [fid, fe] : session.entities.entities) {
+                    if (fe.on_fire && fid != session.entity_id && !fe.dead && fe.kind != ss::Entity::Kind::ITEM) burn(fe);
+                }
+                if (camera_mode != 0 && self_on_fire && own_model) burn(*own_model);
+                const ss::Vec3 moved = eye - signs_built_at;
+                if (session.signs_version != signs_built_version || ss::dot(moved, moved) > 64.0f || t_frame_start - signs_built_ns > 2000000000ULL) {
+                    signs_built_version = session.signs_version;
+                    signs_built_at = eye;
+                    signs_built_ns = t_frame_start;
+                    world_text.begin_signs();
+                    for (const auto& [key, sg] : session.world_signs) {
+                        const ss::Vec3 mid{static_cast<float>(sg.x) + 0.5f, static_cast<float>(sg.y) + 0.5f, static_cast<float>(sg.z) + 0.5f}, d = mid - eye;
+                        if (ss::dot(d, d) > 48.0f * 48.0f) continue;
+                        const uint16_t st = world.get_block_state(sg.x, sg.y, sg.z);
+                        const int id = st >> 4, meta = st & 15;
+                        if (id != 63 && id != 68) continue;
+                        // Quarter turns from south, clockwise seen from above
+                        const int turn = id == 63 ? ((meta + 2) >> 2) & 3 : meta == 3 ? 0 : meta == 4 ? 1 : meta == 2 ? 2 : 3;
+                        constexpr float kOut[4][2] = {{0, 1}, {-1, 0}, {0, -1}, {1, 0}};
+                        const ss::Vec3 out{kOut[turn][0], 0.0f, kOut[turn][1]}, right{kOut[turn][1], 0.0f, -kOut[turn][0]};
+                        const float off = id == 63 ? 0.0625f + 0.004f : -0.5f + 0.08f + 0.004f;
+                        const float font = 0.0104167f, top = id == 63 ? 0.8125f - 0.5f : 0.0f;
+                        const float lv = static_cast<float>(std::max(world.get_sky_light(sg.x, sg.y, sg.z), world.get_block_light(sg.x, sg.y, sg.z))) / 15.0f;
+                        for (int l = 0; l < 4; ++l) {
+                            if (sg.line[l].empty()) continue;
+                            const ss::Vec3 at{mid.x + out.x * off, mid.y + top + (20.0f - static_cast<float>(l) * 10.0f) * font, mid.z + out.z * off};
+                            world_text.sign_line(hud, at, right * font, {0.0f, -font, 0.0f}, sg.line[l], 0xFF000000u, 0.3f + 0.7f * lv);
+                        }
+                    }
+                    world_text.end_signs();
+                }
+                world_text.draw_signs(vp, hud.atlas_tex(), wl.day_factor, tworld.direct_exposure());
+                for (const auto& [fid, fr] : session.entities.entities) {
+                    if (!fr.is_item_frame() || fr.equipment_id[0] != 358) continue;
+                    const ss::Vec3 fp0 = fr.interpolated_pos(frame_alpha), d = fp0 - cam_eye;
+                    if (ss::dot(d, d) > 64.0f * 64.0f) continue;
+                    const auto m = session.maps.find(fr.equipment_damage[0]);
+                    if (m == session.maps.end()) continue;
+                    world_text.upload_map(m->first, m->second.version, m->second.colors);
+                    constexpr float kOut[4][2] = {{0, 1}, {-1, 0}, {0, -1}, {1, 0}};
+                    const int dir = fr.object_data & 3;
+                    const ss::Vec3 out{kOut[dir][0], 0.0f, kOut[dir][1]}, right{kOut[dir][1], 0.0f, -kOut[dir][0]}, down{0.0f, -1.0f, 0.0f};
+                    // Frames turn a map in quarters
+                    const int q = (fr.frame_rotation % 4);
+                    const ss::Vec3 r = q == 0 ? right : q == 1 ? down : q == 2 ? right * -1.0f : down * -1.0f;
+                    const ss::Vec3 dn = q == 0 ? down : q == 1 ? right * -1.0f : q == 2 ? down * -1.0f : right;
+                    const ss::Vec3 mid{fp0.x + out.x * 0.055f, fp0.y + fr.height * 0.5f, fp0.z + out.z * 0.055f};
+                    world_text.push_map(m->first, mid - r * 0.5f - dn * 0.5f, r, dn, 1.0f);
+                }
+                world_text.draw_maps(vp, tworld.direct_exposure());
+            }
             const ss::Vec3 cfwd = ss::normalize(ss::mc_look_vector(cam_yaw, cam_pitch));
             const ss::Vec3 cright = mc_look_right(cam_yaw);
             const ss::Vec3 cup = ss::normalize(ss::cross(cright, cfwd));
             particles.update_and_render(vp, cam_eye, cright, cup, &world, active_weather,
-                                        wl.day_factor, cfg.effective_particle_level(),
+                                        wl.day_factor, cfg.clean_screen ? std::min(cfg.effective_particle_level(), 1) : cfg.effective_particle_level(),
                                         static_cast<float>(dt_s), t_anim_sec, online_slot,
                                         fp.wind_x, fp.wind_z, fp.underwater, tworld.direct_exposure());
             tworld.draw_translucent_pass(fp, trs);
             // Resolve HDR FIRST so hdr_depth_tex_ stays intact for lens-flare occlusion AND hand draws at native res!
             tworld.resolve_hdr(fp, trs, window.target_fbo());
-            if (online_mode && camera_mode == 0 && !switcher_open && !gfx_menu_open && !session.inv.any_window_open()) {
+            if (online_mode && camera_mode == 0 && !(menus.open() && menus.screen() != ss::Screen::HudEditor) && !session.inv.any_window_open() && !hide_hud && !session.is_dead() && clean.hand() > 0.02f) {
                 const ss::ItemStack& held = session.inv.held_item();
                 ss::FirstPersonHandState hst{};
                 hst.item_id = held.id;
@@ -2776,9 +2762,12 @@ int main(int argc, char** argv) {
                 hst.sway_pitch = sway_pitch;
                 hst.anim_time_sec = t_anim_sec;
                 hst.anim_17 = cfg.anim_17;
-                hst.hand_scale = cfg.hand_scale;
+                // With the clean screen on, the hand is smaller, lower, and only there while it does something
+                const bool low_hand = cfg.clean_screen && !hud_revealed;
+                hst.hand_scale = cfg.hand_scale * (low_hand ? 0.75f : 1.0f);
+                hst.offset = {cfg.hand_x, cfg.hand_y - (low_hand ? 0.10f : 0.0f) - (1.0f - clean.hand()) * 0.6f, cfg.hand_z};
                 hst.invisible = self_ptr && self_ptr->invisible;
-                hst.on_fire = self_on_fire;
+                hst.on_fire = fire_on_screen;
                 hst.low_fire = cfg.low_fire;
                 hst.hurt = (t_frame_start < hurt_flash_until_ns) ? 0.85f : 0.0f;
                 if (!cfg.debug_hand_pose.empty()) {
@@ -2800,7 +2789,75 @@ int main(int argc, char** argv) {
                     const float lv = static_cast<float>(std::max(world.get_sky_light(lx, ly, lz), world.get_block_light(lx, ly, lz))) / 15.0f;
                     hst.light = 0.10f + 0.90f * lv * lv;
                 }
-                entity_renderer.render_first_person_hand(window.width(), window.height(), hst, hand_elp, &palette);
+                const auto held_map = hst.item_id == 358 ? session.maps.find(held.damage) : session.maps.end();
+                if (held_map != session.maps.end()) {
+                    // ItemRenderer.renderItemMap: the picture itself, held out in front
+                    world_text.upload_map(held_map->first, held_map->second.version, held_map->second.colors);
+                    const ss::Mat4 proj = ss::mat4_perspective_reversed_z(70.0f * kDegToRad, aspect, 0.05f, 10.0f);
+                    const float drop = equip_progress * 0.6f + std::sin(std::sqrt(swing_anim) * 3.14159265f) * 0.1f;
+                    const float size = 0.62f * cfg.hand_scale;
+                    const ss::Vec3 r{size, 0.0f, 0.0f}, dn{0.0f, -size * 0.96f, size * 0.28f};
+                    const ss::Vec3 corner{0.12f + cfg.hand_x, 0.05f + cfg.hand_y - drop, -1.05f + cfg.hand_z};
+                    const float zero_depth = 0.0f;
+                    ss::gl::glDepthMask(GL_TRUE);
+                    ss::gl::glClearBufferfv(GL_DEPTH, 0, &zero_depth);
+                    world_text.push_map(held_map->first, corner, r, dn, hst.light);
+                    world_text.draw_maps(proj, tworld.last_exposure());
+                } else {
+                    entity_renderer.render_first_person_hand(window.width(), window.height(), hst, hand_elp, &palette);
+                }
+            }
+            {
+                const bool dim = cfg.menu_blur && ((menus.open() && menus.screen() != ss::Screen::HudEditor) || (online_mode && session.inv.any_window_open()));
+                menu_blur += ((dim ? 1.0f : 0.0f) - menu_blur) * (1.0f - std::exp(-static_cast<float>(std::clamp(dt_s, 0.0, 0.1)) * 14.0f));
+                if (menu_blur < 0.02f && !dim) menu_blur = 0.0f;
+                ss::PostEffects::Params pe;
+                pe.motion_blur = (menus.open() || session.inv.any_window_open()) ? 0.0f : static_cast<float>(cfg.motion_blur) * 0.01f;
+                pe.saturation = static_cast<float>(cfg.saturation) * 0.01f;
+                pe.menu_blur = menu_blur;
+                pe.dt = static_cast<float>(dt_s);
+                post_effects.run(window.target_fbo(), window.width(), window.height(), pe);
+            }
+            have_portrait = false;
+            if (online_mode && !menus.open() && container.texture == "inventory" && !container.slots.empty()) {
+                // GuiInventory.drawEntityOnScreen. It is drawn where it will be seen and then copied, so tooltips can cover it.
+                const float k = static_cast<float>(container.scale), w = static_cast<float>(window.width()), h = static_cast<float>(window.height());
+                const float cx = container.panel.x + 51.0f * k, feet = container.panel.y + 75.0f * k, px = 30.0f * k;
+                const float dx = (cx - window.cursor_x()) / k, dy = (feet - 50.0f * k - window.cursor_y()) / k;
+                ss::Mat4 m{};
+                m.m[0] = px * 2.0f / w;
+                m.m[5] = px * 2.0f / h;
+                m.m[10] = 0.15f;
+                m.m[12] = cx * 2.0f / w - 1.0f;
+                m.m[13] = 1.0f - feet * 2.0f / h;
+                m.m[14] = 0.5f;
+                m.m[15] = 1.0f;
+                const int rx = static_cast<int>(container.panel.x + 26.0f * k), ry = static_cast<int>(container.panel.y + 8.0f * k);
+                const ss::GuiAssets::Rect to = ss::GuiAssets::portrait_rect(container.scale);
+                const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f}, far_depth = 0.0f;
+                ss::gl::glBindFramebuffer(GL_FRAMEBUFFER, window.target_fbo());
+                ss::gl::glEnable(GL_SCISSOR_TEST);
+                ss::gl::glScissor(rx, static_cast<GLint>(window.height()) - ry - to.h, to.w, to.h);
+                ss::gl::glDepthMask(GL_TRUE);
+                ss::gl::glClearBufferfv(GL_COLOR, 0, black);
+                ss::gl::glClearBufferfv(GL_DEPTH, 0, &far_depth);
+                static ss::Entity me;
+                me.id = session.entity_id;
+                me.kind = ss::Entity::Kind::PLAYER;
+                dress_self(me);
+                me.pitch = -std::atan(dy / 40.0f) * 20.0f;
+                ss::EntityLightParams pl;
+                pl.sun_dir = ss::normalize(ss::Vec3{0.35f, 0.75f, 0.60f});
+                pl.sun_col = {1.5f, 1.5f, 1.5f};
+                pl.sky_zen = pl.sky_hor = {0.55f, 0.55f, 0.55f};
+                pl.ground_col = {0.35f, 0.35f, 0.35f};
+                pl.fog_inv = pl.fog_bias = 0.0f;
+                pl.direct_exp = tworld.last_exposure();
+                const float turn = std::atan(dx / 40.0f);
+                entity_renderer.draw_portrait(m, me, turn * 20.0f * kDegToRad, turn * 40.0f * kDegToRad, online_slot, pl, &palette, t_anim_sec);
+                ss::gl::glDisable(GL_SCISSOR_TEST);
+                hud.copy_to_atlas(window.target_fbo(), window.height(), rx, ry, to);
+                have_portrait = true;
             }
             rm.draw_calls = trs.draw_calls;
             rm.visible_sections = trs.visible_sections;
@@ -2830,26 +2887,23 @@ int main(int argc, char** argv) {
             live_gpu_ms = static_cast<double>(rm.gpu_elapsed_ns) * 1e-6;
         }
 
+        ss::MenuActions menu_act;
         if (draw_hud) {
             const uint32_t hud_slot = use_textured_world ? online_slot : renderer.current_slot();
             hud.begin_frame(hud_slot);
-            if (online_mode && cfg.low_fire) {
-                const ss::Entity* me_f = session.entities.find(session.entity_id);
-                if (me_f && me_f->on_fire) {
-                    const float fw = static_cast<float>(window.width());
-                    const float fh = static_cast<float>(window.height());
-                    const float strip_h = fh * 0.16f;
-                    const int cols = 20;
-                    const float cw = fw / static_cast<float>(cols);
-                    for (int i = 0; i < cols; ++i) {
-                        const float flick = 0.65f + 0.35f * std::sin(t_anim_sec * 16.0f + static_cast<float>(i) * 1.7f);
-                        const float hh = strip_h * flick;
-                        hud.push_rect(static_cast<float>(i) * cw, fh - hh, cw + 1.0f, hh, 0x990066FFu);
-                        hud.push_rect(static_cast<float>(i) * cw + cw * 0.2f, fh - hh * 0.62f, cw * 0.6f, hh * 0.62f, 0xAA22DDFFu);
-                    }
-                }
+            hud.set_tick(t_frame_start / 50000000ULL);
+            faces.pump(hud);
+            ss::Ui ui = make_ui(hud, window, cfg, ui_in);
+            if (const ss::Entity* me_f = online_mode && !cfg.hide_fire && !cfg.clean_screen ? session.entities.find(session.entity_id) : nullptr;
+                me_f && me_f->on_fire && camera_mode == 0) {
+                // ItemRenderer.renderFireInFirstPerson: two flames that lean toward the middle. Low fire only shows their tips.
+                const float fw = static_cast<float>(window.width()), fh = static_cast<float>(window.height());
+                const float size = fh * 1.05f, top = cfg.low_fire ? fh * 0.80f : fh * 0.42f;
+                const uint32_t frame = static_cast<uint32_t>(t_anim_sec * 20.0f) % ss::GuiAssets::kFireFrames;
+                hud.push_part(fw * 0.5f - size * 0.98f, top, size, size, ss::GuiAssets::fire_frame(frame), 0xD8FFFFFFu);
+                hud.push_part(fw * 0.5f - size * 0.02f, top, size, size, ss::GuiAssets::fire_frame((frame + 7u) % ss::GuiAssets::kFireFrames), 0xD8FFFFFFu);
             }
-            if (online_mode && t_frame_start < hurt_flash_until_ns) {
+            if (online_mode && !cfg.clean_screen && t_frame_start < hurt_flash_until_ns) {
                 const float fw = static_cast<float>(window.width());
                 const float fh = static_cast<float>(window.height());
                 constexpr uint32_t kHurtEdge = 0x772222EEu;
@@ -2858,18 +2912,26 @@ int main(int argc, char** argv) {
                 hud.push_rect(0.0f, 3.0f, 3.0f, fh - 6.0f, kHurtEdge);
                 hud.push_rect(fw - 3.0f, 3.0f, 3.0f, fh - 6.0f, kHurtEdge);
             }
-            if (!switcher_open && !gfx_menu_open && !(online_mode && session.inv.any_window_open())) {
-                uint32_t cross_col = 0xE6FFFFFFu;
-                if (hover_hit.kind == ss::RaycastResult::Kind::ENTITY) {
-                    cross_col = 0xFF4444FFu;
-                } else if (online_mode && t_frame_start < hit_flash_until_ns) {
-                    cross_col = 0xFF44EEFFu;
-                }
-                const float gap_ext = (swing_anim > 0.0f) ? (std::sin(swing_anim * 3.14159f) * 3.5f) : 0.0f;
-                draw_dynamic_crosshair(hud, window.width(), window.height(), cross_col, gap_ext);
-                if (online_mode && t_frame_start < hit_flash_until_ns) {
-                    hud.push_hitmarker(window.width(), window.height(), 0xFF33EEFFu);
-                }
+            ss::HudFrame hf;
+            hf.now_ns = t_frame_start;
+            hf.dt = dt_s;
+            hf.eye = eye;
+            hf.yaw = yaw_deg;
+            hf.sprint_toggled = toggle_sprint;
+            hf.sneak_toggled = toggle_sneak;
+            hf.scoreboard = cfg.show_scoreboard;
+            hf.tab_held = window.is_input_down(cfg.keys[ss::Action::PlayerList]) && !any_ui;
+            hf.playing = !any_ui;
+            hf.swing = swing_anim;
+            hf.hit_flash = online_mode && t_frame_start < hit_flash_until_ns;
+            hf.enemy_in_sight = hover_hit.kind == ss::RaycastResult::Kind::ENTITY;
+            const bool editing_hud = menus.screen() == ss::Screen::HudEditor;
+            hud_revealed = hf.tab_held || editing_hud;
+            const bool clean_now = cfg.clean_screen && !hud_revealed;
+            if (online_mode) clean.update(session, hf, cfg.clean_screen, hud_revealed);
+            const bool game_hud = !hide_hud && (!menus.open() || editing_hud || menus.screen() == ss::Screen::Death);
+            if (game_hud && !(online_mode && session.inv.any_window_open())) {
+                if (camera_mode == 0) widgets.draw_crosshair(ui, cfg, hf);
 
                 if (online_mode && session.is_digging) {
                     const float p = std::clamp(session.dig_progress, 0.0f, 1.0f);
@@ -2899,7 +2961,7 @@ int main(int argc, char** argv) {
                 }
             }
 
-            if (online_mode && !switcher_open) {
+            if (online_mode && game_hud) {
                 auto argb_to_hud_abgr = [](uint32_t argb) -> uint32_t {
                     const uint32_t a = (argb >> 24) & 0xFFu;
                     const uint32_t r = (argb >> 16) & 0xFFu;
@@ -2929,11 +2991,13 @@ int main(int argc, char** argv) {
                     return ss::item_meta_for(id, pe.equipment_damage[slot]).rgba;
                 };
 
-                int nametags_drawn = 0;
                 char fallback_tag[24]{};
-                for (const ss::Entity* ent_ptr : entity_renderer.visible_nametags()) {
-                    if (nametags_drawn >= 48) break;
-                    const ss::Entity& ent = *ent_ptr;
+                const float tag_s = static_cast<float>(cfg.text_scale);
+                std::vector<const ss::Entity*> tags = entity_renderer.visible_nametags();
+                if (own_tag) tags.insert(tags.begin(), own_tag);
+                for (size_t ti = std::min<size_t>(tags.size(), 48u); ti-- > 0;) {  // nearest last, on top
+                    const ss::Entity& ent = *tags[ti];
+                    if (ent.hide_nametag) continue;
                     const int32_t eid = ent.id;
 
                     std::string_view tag;
@@ -2951,8 +3015,9 @@ int main(int argc, char** argv) {
                             std::snprintf(fallback_tag, sizeof(fallback_tag), "P#%d", eid);
                             tag = fallback_tag;
                         }
-                        tag_argb = ent.team_rgba;
-                        if (tag_argb == 0) {
+                        // Formatted names carry their own colors
+                        if (tag.find("\xC2\xA7") == std::string_view::npos) tag_argb = ent.team_rgba;
+                        if (tag_argb == 0 && tag.find("\xC2\xA7") == std::string_view::npos) {
                             for (int slot : {3, 4, 2, 1}) {
                                 if (ent.equipment_rgba[slot] != 0) {
                                     tag_argb = ent.equipment_rgba[slot];
@@ -2961,17 +3026,17 @@ int main(int argc, char** argv) {
                             }
                         }
                         for (int slot = 1; slot <= 4; ++slot) {
-                            if (ent.equipment_id[slot] > 0) {
+                            if (ent.equipment_id[slot] > 0 && cfg.nametag_armor) {
                                 show_armor_pips = true;
                                 break;
                             }
                         }
                     } else if (ent.kind == ss::Entity::Kind::ARMOR_STAND) {
-                        tag = ent.name;
+                        tag = ent.name_fmt.empty() ? ent.name : ent.name_fmt;
                         y_off = ent.armor_stand_marker ? 0.25f : (ent.height + 0.20f);
                         bg_col = 0x66000000u;
                     } else if (ent.kind == ss::Entity::Kind::MOB) {
-                        tag = ent.name;
+                        tag = ent.name_fmt.empty() ? ent.name : ent.name_fmt;
                         y_off = ent.height + 0.30f;
                     } else {
                         continue;
@@ -2985,19 +3050,43 @@ int main(int argc, char** argv) {
                     const float cy = (vp.m[1] * nx + vp.m[5] * ny + vp.m[9] * nz + vp.m[13]) / cw;
                     if (std::abs(cx) < 0.98f && std::abs(cy) < 0.98f) {
                         const float bar_pad = (tag_argb != 0) ? 3.0f : 0.0f;
-                        const float tw = hud.text_width(tag) + 8.0f + bar_pad;
+                        // What the server reports as the player's health; servers that hide it send nothing useful
+                        char hp_text[16]{};
+                        uint32_t hp_col = 0;
+                        if (cfg.nametag_health && ent.kind == ss::Entity::Kind::PLAYER && ent.health > 0.0f && ent.health < 1000.0f) {
+                            std::snprintf(hp_text, sizeof(hp_text), "%d", static_cast<int>(std::ceil(ent.health)));
+                            const float f = std::clamp(ent.health / 20.0f, 0.0f, 1.0f);
+                            hp_col = ss::hud_rgb((static_cast<uint32_t>(255.0f * std::min(1.0f, 2.0f - 2.0f * f)) << 16) | (static_cast<uint32_t>(255.0f * std::min(1.0f, 2.0f * f)) << 8) | 0x40u);
+                        }
+                        const float hp_w = hp_text[0] ? hud.text_width(hp_text, tag_s) + 5.0f + 10.0f * tag_s : 0.0f;
+                        const float tw = hud.text_width(tag, tag_s) + 8.0f + bar_pad + hp_w, th = 8.0f * tag_s + 5.0f;
                         const float center_x = (cx * 0.5f + 0.5f) * static_cast<float>(window.width());
                         const float sx = std::floor(center_x - tw * 0.5f);
-                        const float sy = std::floor((0.5f - cy * 0.5f) * static_cast<float>(window.height()) - 12.0f);
-                        hud.push_rect(sx, sy, tw, 13.0f, bg_col);
-                        if (tag_argb != 0) {
-                            hud.push_rect(sx, sy, 3.0f, 13.0f, argb_to_hud_abgr(tag_argb));
-                        }
+                        const float sy = std::floor((0.5f - cy * 0.5f) * static_cast<float>(window.height()) + 1.0f - th);
+                        if (cfg.nametag_background) hud.push_rect(sx, sy, tw, th, bg_col);
+                        if (tag_argb != 0) hud.push_rect(sx, sy, 3.0f, th, argb_to_hud_abgr(tag_argb));
                         const uint32_t text_abgr = (tag_argb != 0) ? readable_tag_abgr(tag_argb) : 0xFFFFFFFFu;
-                        hud.push_text(sx + 4.0f + bar_pad, sy + 3.0f, 1.0f, text_abgr, tag);
+                        // RenderPlayer.renderName: sneaking players have a dim name
+                        hud.push_text(sx + 4.0f + bar_pad, sy + 3.0f, tag_s, ent.sneaking ? ss::with_alpha(text_abgr, 0.55f) : text_abgr, tag, cfg.nametag_shadow);
+                        if (hp_text[0]) {
+                            const float hx = sx + tw - hp_w;
+                            hud.push_text(hx, sy + 3.0f, tag_s, hp_col, hp_text, cfg.nametag_shadow);
+                            const float heart = hx + hud.text_width(hp_text, tag_s) + 1.0f;
+                            const uint32_t hs = static_cast<uint32_t>(std::clamp(cfg.text_scale, 1, 3));
+                            hud.push_sprite(ss::GuiAssets::HEART_BG, heart, sy + 2.0f, hs);
+                            hud.push_sprite(ss::GuiAssets::HEART_FULL, heart, sy + 2.0f, hs);
+                        }
+                        float below = sy + th + 1.0f;
+                        if (!ent.below_name.empty() && !ent.sneaking) {
+                            const float bw = hud.text_width(ent.below_name, tag_s);
+                            const float bx = std::floor(center_x - bw * 0.5f);
+                            if (cfg.nametag_background) hud.push_rect(bx - 3.0f, below, bw + 6.0f, th - 2.0f, bg_col);
+                            hud.push_text(bx, below + 2.0f, tag_s, 0xFFFFFFFFu, ent.below_name, cfg.nametag_shadow);
+                            below += th - 1.0f;
+                        }
                         if (show_armor_pips) {
                             const float px0 = std::floor(center_x - 14.5f);
-                            const float py0 = sy + 14.0f;
+                            const float py0 = below;
                             hud.push_rect(px0, py0, 29.0f, 6.0f, 0x88000000u);
                             constexpr int kSlots[4] = {4, 3, 2, 1};
                             for (int idx = 0; idx < 4; ++idx) {
@@ -3013,28 +3102,6 @@ int main(int argc, char** argv) {
                                 }
                             }
                         }
-                        ++nametags_drawn;
-                    }
-                }
-                // UI-05: world-space sign labels (S33 UpdateSign) within 24m
-                for (const auto& [skey, sg] : session.world_signs) {
-                    (void)skey;
-                    const float sxw = static_cast<float>(sg.x) + 0.5f;
-                    const float syw = static_cast<float>(sg.y) + 1.05f;
-                    const float szw = static_cast<float>(sg.z) + 0.5f;
-                    const float ddx = sxw - eye.x, ddy = syw - eye.y, ddz = szw - eye.z;
-                    if (ddx * ddx + ddy * ddy + ddz * ddz > 576.0f) continue;
-                    const float cw = vp.m[3] * sxw + vp.m[7] * syw + vp.m[11] * szw + vp.m[15];
-                    if (cw <= 0.1f) continue;
-                    const float cx = (vp.m[0] * sxw + vp.m[4] * syw + vp.m[8] * szw + vp.m[12]) / cw;
-                    const float cy = (vp.m[1] * sxw + vp.m[5] * syw + vp.m[9] * szw + vp.m[13]) / cw;
-                    if (std::abs(cx) < 0.95f && std::abs(cy) < 0.95f) {
-                        const float tw = hud.text_width(sg.text) + 10.0f;
-                        const float px = std::floor((cx * 0.5f + 0.5f) * static_cast<float>(window.width()) - tw * 0.5f);
-                        const float py = std::floor((0.5f - cy * 0.5f) * static_cast<float>(window.height()) - 12.0f);
-                        hud.push_rect(px - 1.0f, py - 1.0f, tw + 2.0f, 15.0f, 0xCC4A6E8Cu);
-                        hud.push_rect(px, py, tw, 13.0f, 0xDD1A242Eu);
-                        hud.push_text(px + 5.0f, py + 3.0f, 1.0f, 0xFFEEFFFFu, sg.text);
                     }
                 }
             }
@@ -3056,7 +3123,6 @@ int main(int argc, char** argv) {
             const size_t cur_chunks = online_mode ? world.chunk_count() : 0u;
             const uint64_t cur_quads = online_mode ? (use_textured_world ? tworld.total_quads() : renderer.total_quads()) : 0u;
             const bool need_reformat =
-                cfg.show_coords ||
                 fps_i != cached_fps_i ||
                 gpu_c != cached_gpu_c ||
                 rm.visible_sections != cached_vis ||
@@ -3081,227 +3147,53 @@ int main(int argc, char** argv) {
                 cached_pvp_hud = cfg.show_pvp_hud;
                 if (online_mode && !cfg.show_pvp_hud) cached_status_text = ns.status_text;
 
-                if (online_mode && cfg.show_pvp_hud) {
-                    if (cfg.show_coords) {
-                        std::snprintf(cached_info_line, sizeof(cached_info_line),
-                                      "FPS %.0f | %dms | XYZ %.1f %.1f %.1f (%s) | CPS %d|%d",
-                                      live_fps, self_ping,
-                                      eye.x, eye.y - 1.62f, eye.z, mc_cardinal_dir(yaw_deg),
-                                      lmb_cps, rmb_cps);
-                    } else {
-                        std::snprintf(cached_info_line, sizeof(cached_info_line),
-                                      "FPS %.0f | %dms | CPS %d|%d",
-                                      live_fps, self_ping, lmb_cps, rmb_cps);
-                    }
-                } else if (online_mode) {
-                    if (cfg.show_coords) {
-                        std::snprintf(cached_info_line, sizeof(cached_info_line),
-                                      "FPS %.0f | %s | C:%zu Q:%llu V:%u | XYZ %.1f %.1f %.1f",
-                                      live_fps, ns.status_text.c_str(), cur_chunks,
-                                      static_cast<unsigned long long>(cur_quads),
-                                      rm.visible_sections, eye.x, eye.y - 1.62f, eye.z);
-                    } else {
-                        std::snprintf(cached_info_line, sizeof(cached_info_line),
-                                      "FPS %.0f | %s | C:%zu Q:%llu V:%u",
-                                      live_fps, ns.status_text.c_str(), cur_chunks,
-                                      static_cast<unsigned long long>(cur_quads),
-                                      rm.visible_sections);
-                    }
+                if (online_mode) {
+                    std::snprintf(cached_info_line, sizeof(cached_info_line), "FPS %.0f | %dms | CPS %d|%d", live_fps, self_ping, lmb_cps, rmb_cps);
                 } else {
-                    if (cfg.show_coords) {
-                        std::snprintf(cached_info_line, sizeof(cached_info_line),
-                                      "FPS %.0f | gpu %.2f ms | vis %u | XYZ %.1f %.1f %.1f",
-                                      live_fps, live_gpu_ms, rm.visible_sections, eye.x, eye.y, eye.z);
-                    } else {
-                        std::snprintf(cached_info_line, sizeof(cached_info_line),
-                                      "FPS %.0f | gpu %.2f ms | vis %u",
-                                      live_fps, live_gpu_ms, rm.visible_sections);
-                    }
+                    std::snprintf(cached_info_line, sizeof(cached_info_line), "FPS %.0f | gpu %.2f ms | vis %u", live_fps, live_gpu_ms, rm.visible_sections);
                 }
                 cached_info_w = hud.text_width(cached_info_line) + 12.0f;
             }
             const HudThemeColors hud_th = hud_theme_colors(cfg.hud_theme);
-            hud.push_rect(8.0f, 8.0f, cached_info_w, 16.0f, hud_th.panel_bg & 0xAAFFFFFFu);
-            hud.push_text(14.0f, 12.0f, 1.0f, 0xFFFFFFFFu, cached_info_line);
+            hf.info = cached_info_line;
+            hf.lmb_cps = lmb_cps;
+            hf.rmb_cps = rmb_cps;
+            if (!online_mode && !menus.open()) {
+                hud.push_rect(8.0f, 8.0f, cached_info_w, 16.0f, hud_th.panel_bg & 0xAAFFFFFFu);
+                hud.push_text(14.0f, 12.0f, 1.0f, 0xFFFFFFFFu, cached_info_line);
+            }
 
             if (online_mode) {
                 constexpr float kHbSlot = 36.0f;
                 constexpr float kHbGap = 3.0f;
                 const bool vanilla_hud = cfg.hud_theme == "vanilla" && hud.gui().has_sprites;
-                const uint32_t gui_s = static_cast<uint32_t>(cfg.gui_scale);
+                const uint32_t gui_s = ui.s;
                 const float hb_w = vanilla_hud ? 182.0f * static_cast<float>(gui_s) : 9.0f * kHbSlot + 8.0f * kHbGap + 8.0f;
                 const float hb_x = std::floor((static_cast<float>(window.width()) - hb_w) * 0.5f);
                 const float hb_y = static_cast<float>(window.height()) - (vanilla_hud ? 22.0f * static_cast<float>(gui_s) : 44.0f);
 
-                if (cfg.show_pvp_hud && !switcher_open) {
-                    if (cfg.show_keystrokes) {
-                        const float kx = 8.0f;
-                        const float ky = 30.0f;
-                        draw_key_box(hud, kx + 28.0f, ky, 26.0f, 22.0f, window.is_key_down(KEY_W), "W");
-                        draw_key_box(hud, kx,         ky + 24.0f, 26.0f, 22.0f, window.is_key_down(KEY_A), "A");
-                        draw_key_box(hud, kx + 28.0f, ky + 24.0f, 26.0f, 22.0f, window.is_key_down(KEY_S), "S");
-                        draw_key_box(hud, kx + 56.0f, ky + 24.0f, 26.0f, 22.0f, window.is_key_down(KEY_D), "D");
-                        draw_key_box(hud, kx,         ky + 48.0f, 40.0f, 18.0f, window.is_mouse_button_down(BTN_LEFT), "LMB");
-                        draw_key_box(hud, kx + 42.0f, ky + 48.0f, 40.0f, 18.0f, window.is_mouse_button_down(BTN_RIGHT), "RMB");
-                        draw_key_box(hud, kx,         ky + 68.0f, 82.0f, 16.0f, window.is_key_down(KEY_SPACE), "SPACE");
-                    }
-
-                    // Worn armor display (left column, hidden by default; opt-in via --armor-hud)
-                    if (cfg.show_armor_hud) {
-                        float ay = cfg.show_keystrokes ? 122.0f : 32.0f;
-                        for (int s = 5; s <= 8; ++s) {
-                            const ss::ItemStack& ast = session.inv.player_slots[static_cast<size_t>(s)];
-                            if (!ast.empty()) {
-                                hud.push_rect(8.0f, ay, 34.0f, 34.0f, 0x88101010u);
-                                draw_item_tile(hud, item_atlas, 8.0f, ay, 34.0f, ast);
-                                ay += 36.0f;
-                            }
-                        }
-                    }
-
-                    // Compact Scoreboard Sidebar (disabled by default; toggle with F7 or --scoreboard)
-                    if (scoreboard_visible) {
-                        if (session.hud_state.sidebar_version != cached_sb_ver) {
-                            cached_sb_ver = session.hud_state.sidebar_version;
-                            session.hud_state.build_sidebar(cached_sb_title, cached_sb_lines);
-                        }
-                        const std::string& sb_title = cached_sb_title;
-                        const std::vector<ss::SidebarLine>& sb_lines = cached_sb_lines;
-                        if (!sb_lines.empty()) {
-                            const float sc = 0.75f;
-                            const float adv = 8.0f * sc;
-                            const float row_h = 10.0f;
-                            size_t max_ch = sb_title.size();
-                            for (const auto& sl : sb_lines) {
-                                max_ch = std::max(max_ch, sl.text.size() + (cfg.scoreboard_numbers ? 4u : 0u));
-                            }
-                            max_ch = std::clamp<size_t>(max_ch, 10u, 24u);
-                            const float sb_w = static_cast<float>(max_ch) * adv + 12.0f;
-                            const float sb_h = static_cast<float>(sb_lines.size() + 1u) * row_h + 8.0f;
-                            const float sb_x = static_cast<float>(window.width()) - sb_w - 8.0f;
-                            const float sb_y = std::floor((static_cast<float>(window.height()) - sb_h) * 0.5f);
-                            hud.push_rect(sb_x, sb_y, sb_w, 12.0f, 0x66000000u);
-                            hud.push_text(sb_x + 6.0f, sb_y + 3.0f, sc, 0xFF55EEFFu, sb_title);
-                            hud.push_rect(sb_x, sb_y + 12.0f, sb_w, sb_h - 12.0f, 0x44000000u);
-                            for (size_t i = 0; i < sb_lines.size(); ++i) {
-                                std::string_view ltxt = sb_lines[i].text;
-                                if (ltxt.size() > 22u) ltxt = ltxt.substr(0, 22u);
-                                const float ly = sb_y + 14.0f + static_cast<float>(i) * row_h;
-                                hud.push_text(sb_x + 6.0f, ly, sc, 0xFFFFFFFFu, ltxt);
-                                if (cfg.scoreboard_numbers) {
-                                    char scb[16];
-                                    std::snprintf(scb, sizeof(scb), "%d", sb_lines[i].score);
-                                    const float scx = sb_x + sb_w - 5.0f - hud.text_width(scb, sc);
-                                    hud.push_text(scx, ly, sc, 0xFF5555FFu, scb);
-                                }
-                            }
-                        }
-                    }
-
-                    // Tab List overlay on KEY_TAB
-                    if (window.is_key_down(KEY_TAB) && !session.inv.any_window_open() && !session.is_chat_open()) {
-                        const size_t n_tab = std::min<size_t>(session.hud_state.tab_players.size(), 16u);
-                        const float tw = 420.0f;
-                        const float th = 32.0f + static_cast<float>(std::max<size_t>(1u, n_tab)) * 16.0f +
-                                         (session.hud_state.tab_header.empty() ? 0.0f : 16.0f) +
-                                         (session.hud_state.tab_footer.empty() ? 0.0f : 16.0f);
-                        const float tx = std::floor((static_cast<float>(window.width()) - tw) * 0.5f);
-                        const float ty = 32.0f;
-                        hud.push_rect(tx, ty, tw, th, 0xCC0D1016u);
-                        float ry = ty + 8.0f;
-                        if (!session.hud_state.tab_header.empty()) {
-                            hud.push_text(tx + 12.0f, ry, 1.0f, 0xFFFFCC88u, session.hud_state.tab_header);
-                            ry += 16.0f;
-                        }
-                        for (size_t i = 0; i < n_tab; ++i) {
-                            const auto& tp = session.hud_state.tab_players[i];
-                            const std::string& nm = tp.display_name.empty() ? tp.name : tp.display_name;
-                            hud.push_rect(tx + 8.0f, ry, tw - 16.0f, 14.0f, 0x55222A36u);
-                            hud.push_text(tx + 12.0f, ry + 3.0f, 1.0f, 0xFFFFFFFFu, nm);
-                            char pb[16];
-                            std::snprintf(pb, sizeof(pb), "%dms", tp.ping_ms);
-                            const uint32_t pcol = (tp.ping_ms < 60) ? 0xFF55FF55u : ((tp.ping_ms < 130) ? 0xFF55FFFFu : 0xFF5555FFu);
-                            hud.push_text(tx + tw - 12.0f - hud.text_width(pb), ry + 3.0f, 1.0f, pcol, pb);
-                            ry += 16.0f;
-                        }
-                        if (!session.hud_state.tab_footer.empty()) {
-                            hud.push_text(tx + 12.0f, ry + 2.0f, 1.0f, 0xFFAAAAAAu, session.hud_state.tab_footer);
-                        }
-                    }
-
-                    // ActionBar & Title banners
-                    if (t_frame_start < session.hud_state.actionbar_until_ns && !session.hud_state.actionbar_text.empty()) {
-                        const std::string& ab = session.hud_state.actionbar_text;
-                        const float aw = hud.text_width(ab) + 16.0f;
-                        const float ax = std::floor((static_cast<float>(window.width()) - aw) * 0.5f);
-                        const float ay_bar = static_cast<float>(window.height()) - (vanilla_hud ? 72.0f * static_cast<float>(gui_s) : 106.0f);
-                        hud.push_rect(ax, ay_bar, aw, 16.0f, 0x88000000u);
-                        hud.push_text(ax + 8.0f, ay_bar + 4.0f, 1.0f, 0xFF88FF88u, ab);
-                    }
-                    if (t_frame_start < session.hud_state.title_until_ns && !session.hud_state.title_text.empty()) {
-                        const std::string& tt = session.hud_state.title_text;
-                        const float ttx = std::floor((static_cast<float>(window.width()) - hud.text_width(tt, 2.0f)) * 0.5f);
-                        const float tty = std::floor(static_cast<float>(window.height()) * 0.34f);
-                        hud.push_text(ttx, tty, 2.0f, 0xFF55EEFFu, tt);
-                        if (!session.hud_state.subtitle_text.empty()) {
-                            const std::string& stt = session.hud_state.subtitle_text;
-                            const float stx = std::floor((static_cast<float>(window.width()) - hud.text_width(stt)) * 0.5f);
-                            hud.push_text(stx, tty + 24.0f, 1.0f, 0xFFFFFFFFu, stt);
-                        }
-                    }
+                if (game_hud) {
+                    if (!show_f3 && !clean_now) widgets.draw_parts(ui, cfg, session, item_atlas, faces, window, hf, editing_hud);
+                    if (cfg.show_boss_bar && !clean_now) widgets.draw_boss_bar(ui, session, hf);
+                    if (!session.inv.any_window_open()) widgets.draw_titles(ui, cfg, session, hf);
                 }
-
-                // Transparent chat bounded strictly left of 1st hotbar slot
-                const float chat_max_w = std::max(120.0f, hb_x - 16.0f);
-                const size_t chat_max_cols = std::max<size_t>(12u, static_cast<size_t>(chat_max_w / 6.5f));
-                static uint64_t s_chat_change_ns = 0;
-                if (session.chat_version() != cached_chat_ver || chat_max_cols != cached_chat_cols) {
-                    if (session.chat_version() != cached_chat_ver) s_chat_change_ns = t_frame_start;
-                    cached_chat_ver = session.chat_version();
-                    cached_chat_cols = chat_max_cols;
-                    wrap_chat_lines(session.chat_log(), chat_max_cols, 10u, wrapped_chat);
+                if (cfg.lag_warning && game_hud && session.last_rx_ns() != 0 && t_frame_start > session.last_rx_ns() + 1500000000ULL) {
+                    char lag[64];
+                    std::snprintf(lag, sizeof(lag), "The server has not answered for %.1f s", static_cast<double>(t_frame_start - session.last_rx_ns()) * 1e-9);
+                    ui.centered(ui.w * 0.5f, 30.0f * ui.k(), lag, 0xFF55FFFFu);
                 }
-                const double chat_age_s = (s_chat_change_ns > 0 && t_frame_start >= s_chat_change_ns)
-                    ? static_cast<double>(t_frame_start - s_chat_change_ns) * 1e-9 : 0.0;
-                const float chat_ease = std::clamp(static_cast<float>(chat_age_s / 0.18), 0.0f, 1.0f);
-                const float chat_slide_x = (1.0f - (1.0f - (1.0f - chat_ease) * (1.0f - chat_ease))) * -14.0f;
-                const float chat_fade = session.is_chat_open() ? 1.0f
-                    : std::clamp(1.0f - (static_cast<float>(chat_age_s) - 9.0f) / 3.0f, 0.25f, 1.0f);
-                const uint32_t chat_a = static_cast<uint32_t>(std::clamp(chat_fade * 255.0f, 0.0f, 255.0f));
-                const float chat_bottom = static_cast<float>(window.height()) - 38.0f;
-                const float row_h = 11.0f;
-                for (size_t row = 0; row < wrapped_chat.size(); ++row) {
-                    const float ry = chat_bottom - static_cast<float>(wrapped_chat.size() - row) * row_h;
-                    const float rx = (row + 1u == wrapped_chat.size() ? chat_slide_x : 0.0f);
-                    const bool has_head = (!wrapped_chat[row].empty() && wrapped_chat[row][0] == '<' &&
-                                           wrapped_chat[row].find('>') != std::string::npos);
-                    const float tx_off = (has_head ? 11.0f : 0.0f) + rx;
-                    if (has_head) draw_chat_head(hud, 8.0f + rx, ry, wrapped_chat[row]);
-                    hud.push_text(8.0f + tx_off, ry, 1.0f, (chat_a << 24u) | 0x00EEEEEEu, wrapped_chat[row]);
-                }
-                if (session.is_chat_open()) {
-                    const float iy = static_cast<float>(window.height()) - 24.0f;
-                    char prompt_buf[128];
-                    const int pn = std::snprintf(prompt_buf, sizeof(prompt_buf), "> %s_", session.chat_input().c_str());
-                    std::string_view prompt_sv(prompt_buf, pn > 0 ? static_cast<size_t>(std::min<int>(pn, 127)) : 0u);
-                    if (prompt_sv.size() > chat_max_cols) {
-                        prompt_sv.remove_prefix(prompt_sv.size() - chat_max_cols);
-                    }
-                    hud.push_rect(8.0f, iy + 11.0f, chat_max_w, 2.0f, 0xAA88FF88u);
-                    hud.push_text(8.0f, iy + 1.0f, 1.0f, 0xFF88FF88u, prompt_sv);
-                }
+                // Chat stays left of the first hotbar slot
+                chat_ui.set_brief(clean_now);
+                if (!menus.open() && !hide_hud) chat_ui.draw(ui, session, window, faces, cfg, std::max(120.0f, hb_x - 16.0f), t_frame_start);
 
                 // Bottom-center 9-slot Hotbar + Health/Armor/Food bars
-                if (vanilla_hud && session.gamemode != 3) {
-                    draw_vanilla_hud(hud, item_atlas, session.inv, session.health, session.food, session.xp_level,
-                                     session.xp_progress, total_armor_points(session.inv), session.gamemode != 1,
-                                     window.width(), window.height(), gui_s, session.ticks_sent);
-                }
-                if (!vanilla_hud && cfg.show_pvp_hud && session.gamemode != 1 && session.gamemode != 3) {
+                if (game_hud && vanilla_hud && session.gamemode != 3) widgets.draw_hotbar(ui, cfg, session, item_atlas, faces, hf);
+                if (!vanilla_hud && game_hud && session.gamemode != 1 && session.gamemode != 3) {
                     const float bar_y = hb_y - 18.0f;
                     const float bar_w = 148.0f;
                     const float hp_frac = std::clamp(session.health / 20.0f, 0.0f, 1.0f);
                     const float fd_frac = std::clamp(static_cast<float>(session.food) / 20.0f, 0.0f, 1.0f);
+                    hud.set_fade(hf.health);
                     hud.push_rect(hb_x, bar_y, bar_w, 10.0f, hud_th.hotbar_bg);
                     hud.push_rect(hb_x + 1.0f, bar_y + 1.0f, (bar_w - 2.0f) * hp_frac, 8.0f, 0xFF3333E5u);
                     if (session.health > 20.0f) {
@@ -3309,6 +3201,7 @@ int main(int argc, char** argv) {
                         hud.push_rect(hb_x + 1.0f, bar_y + 1.0f, (bar_w - 2.0f) * abs_frac, 3.0f, 0xFF33D6FFu);
                     }
                     // OF-27: sleek XP progress bar + level label between health & food
+                    hud.set_fade(hf.xp);
                     if (session.xp_level > 0 || session.xp_progress > 0.001f) {
                         const float xp_y = hb_y - 7.0f;
                         hud.push_rect(hb_x + 4.0f, xp_y, hb_w - 8.0f, 3.0f, 0xAA101010u);
@@ -3320,6 +3213,7 @@ int main(int argc, char** argv) {
                             hud.push_text(std::floor(hb_x + (hb_w - xw) * 0.5f), xp_y - 10.0f, 1.0f, 0xFF66FF66u, xpb);
                         }
                     }
+                    hud.set_fade(hf.health);
                     if (cfg.show_armor_hud) {
                         const int armor_pts = total_armor_points(session.inv);
                         if (armor_pts > 0) {
@@ -3328,115 +3222,49 @@ int main(int argc, char** argv) {
                             hud.push_rect(hb_x + 1.0f, ar_y + 1.0f, (bar_w - 2.0f) * (static_cast<float>(armor_pts) / 20.0f), 7.0f, 0xFFFFCC99u);
                         }
                     }
+                    hud.set_fade(hf.food);
                     const float fx = hb_x + hb_w - bar_w;
                     hud.push_rect(fx, bar_y, bar_w, 10.0f, 0xAA101010u);
                     hud.push_rect(fx + 1.0f + (bar_w - 2.0f) * (1.0f - fd_frac), bar_y + 1.0f, (bar_w - 2.0f) * fd_frac, 8.0f, 0xFF3894E0u);
                 }
-                if (!vanilla_hud) hud.push_rect(hb_x, hb_y - 4.0f, hb_w, kHbSlot + 8.0f, hud_th.hotbar_bg);
-                for (int i = 0; !vanilla_hud && i < 9; ++i) {
+                hud.set_fade(hf.hotbar);
+                if (!vanilla_hud && game_hud) hud.push_rect(hb_x, hb_y - 4.0f, hb_w, kHbSlot + 8.0f, hud_th.hotbar_bg);
+                for (int i = 0; !vanilla_hud && game_hud && i < 9; ++i) {
                     const float sx = hb_x + 4.0f + static_cast<float>(i) * (kHbSlot + kHbGap);
                     const bool sel = (i == static_cast<int>(session.inv.selected_hotbar));
                     if (sel) hud.push_rect(sx - 2.0f, hb_y - 2.0f, kHbSlot + 4.0f, kHbSlot + 4.0f, 0xFFFFFFFFu);
                     hud.push_rect(sx, hb_y, kHbSlot, kHbSlot, sel ? 0xDD444444u : 0xCC262626u);
-                    draw_item_tile(hud, item_atlas, sx, hb_y, kHbSlot, session.inv.player_slots[static_cast<size_t>(36 + i)]);
+                    ss::draw_item_icon(hud, item_atlas, faces, sx + 3.0f, hb_y + 3.0f, kHbSlot - 6.0f, session.inv.player_slots[static_cast<size_t>(36 + i)], {cfg.show_damage_bars, true, 1.0f});
                 }
-                const ss::ItemStack& held = session.inv.held_item();
-                if (!held.empty()) {
-                    const std::string_view lbl = held.label_view();
-                    const float lw = hud.text_width(lbl);
-                    const float lx = std::floor((static_cast<float>(window.width()) - lw) * 0.5f);
-                    hud.push_text(lx, vanilla_hud ? static_cast<float>(window.height()) - 59.0f * static_cast<float>(gui_s) : hb_y - 40.0f, 1.0f, 0xFFFFFFFFu, lbl);
+                hud.set_fade(1.0f);
+                if (game_hud) {
+                    widgets.draw_held_name(ui, cfg, session, hf, vanilla_hud ? ui.h - 59.0f * ui.k() : hb_y - 40.0f);
+                    if (hf.tab_held) widgets.draw_tab_list(ui, cfg, session, faces, hf);
                 }
 
-                // Inventory / Chest Container UI overlay
-                if (session.inv.any_window_open()) {
-                    float px = 0.0f, py = 0.0f, pw = 0.0f, ph = 0.0f;
-                    build_inventory_layout(session.inv, window.width(), window.height(),
-                                           ui_slots, px, py, pw, ph);
-                    const std::string title = (session.inv.container_window_id != 0)
-                        ? session.inv.container_title
-                        : std::string("Inventory");
-                    // PBR-09: contextual container GUI border & header tint matching block material
-                    uint32_t c_border = hud_th.panel_border;
-                    uint32_t c_title = hud_th.header_txt;
-                    if (title.find("Ender") != std::string::npos || title.find("ender") != std::string::npos) {
-                        c_border = 0xFFD870AAu; c_title = 0xFFFF99DDu;
-                    } else if (title.find("Furnace") != std::string::npos || title.find("Anvil") != std::string::npos) {
-                        c_border = 0xFF99AABBu; c_title = 0xFFCCDDEEu;
-                    } else if (title.find("Enchant") != std::string::npos || title.find("Brew") != std::string::npos) {
-                        c_border = 0xFFFFCC55u; c_title = 0xFFFFEE88u;
-                    } else if (title.find("Chest") != std::string::npos) {
-                        c_border = 0xFF5599CCu; c_title = 0xFF88CCFFu;
-                    } else if (title.find("Selector") != std::string::npos || title.find("Shop") != std::string::npos) {
-                        c_border = 0xFF77DD66u; c_title = 0xFF99FF88u;
+                if (session.inv.any_window_open() && !menus.open()) {
+                    if (container.slots.empty()) {
+                        ss::layout_container(session.inv, window.width(), window.height(), gui_s, cfg.vanilla_gui && hud.gui().has_sprites, container);
                     }
-                    hud.push_rect(px - 2.0f, py - 2.0f, pw + 4.0f, ph + 4.0f, c_border);
-                    hud.push_rect(px, py, pw, ph, hud_th.panel_bg);
-                    hud.push_text(px + 12.0f, py + 12.0f, 1.0f, c_title, title);
-
-                    const float mx = window.cursor_x();
-                    const float my = window.cursor_y();
-                    const int16_t hov = hit_test_slot(ui_slots, mx, my);
-                    const ss::ItemStack* hov_stack = nullptr;
-                    for (const UiSlotRect& r : ui_slots) {
-                        const bool is_hov = (r.window_slot == hov);
-                        hud.push_rect(r.x, r.y, r.w, r.h, is_hov ? 0xEE585858u : 0xDD383838u);
-                        if (const ss::ItemStack* st = session.inv.view_slot(r.window_slot)) {
-                            draw_item_tile(hud, item_atlas, r.x, r.y, r.w, *st);
-                            if (is_hov && !st->empty()) hov_stack = st;
-                        }
-                    }
-                    if (!session.inv.cursor_item.empty()) {
-                        draw_item_tile(hud, item_atlas, mx - 18.0f, my - 18.0f, 36.0f, session.inv.cursor_item);
-                    } else if (hov_stack) {
-                        const std::string lbl = hov_stack->label();
-                        size_t max_chars = lbl.size();
-                        for (const auto& lr : hov_stack->lore) max_chars = std::max(max_chars, lr.size());
-                        const float tw = static_cast<float>(std::min<size_t>(max_chars, 42u)) * 8.0f + 14.0f;
-                        const float th = static_cast<float>(1 + hov_stack->lore.size()) * 12.0f + 10.0f;
-                        const float tx = std::min(mx + 14.0f, static_cast<float>(window.width()) - tw - 8.0f);
-                        const float ty = std::max(8.0f, my - th - 6.0f);
-                        hud.push_rect(tx, ty, tw, th, 0xEE100820u);
-                        hud.push_text(tx + 7.0f, ty + 6.0f, 1.0f, 0xFF88FF88u, lbl);
-                        for (size_t li = 0; li < hov_stack->lore.size(); ++li) {
-                            std::string_view lsv = hov_stack->lore[li];
-                            if (lsv.size() > 42u) lsv = lsv.substr(0, 42u);
-                            hud.push_text(tx + 7.0f, ty + 18.0f + static_cast<float>(li) * 12.0f, 1.0f, 0xFFCCCCCCu, lsv);
-                        }
-                    }
+                    hud.push_gradient(0.0f, 0.0f, ui.w, ui.h, 0xA0101010u, 0xB0101010u);
+                    ss::ContainerView view;
+                    view.now_ns = t_frame_start;
+                    view.dragged = &spread_slots;
+                    view.drag_one_each = spread_button == BTN_RIGHT;
+                    view.advanced_tooltips = cfg.advanced_tooltips;
+                    view.durability = cfg.show_damage_bars;
+                    view.portrait = have_portrait;
+                    view.panel_bg = hud_th.panel_bg;
+                    view.panel_border = hud_th.panel_border;
+                    view.header = hud_th.header_txt;
+                    const int enchant = ss::draw_container(ui, item_atlas, faces, session.inv, container, view);
+                    if (enchant >= 0) session.send_enchant(static_cast<uint8_t>(enchant));
                 }
-            }
-
-            // Server Switcher panel
-            if (switcher_open) {
-                const float sw_w = 560.0f;
-                const float sw_h = 340.0f;
-                const float sw_x = std::floor((static_cast<float>(window.width()) - sw_w) * 0.5f);
-                const float sw_y = std::floor((static_cast<float>(window.height()) - sw_h) * 0.5f);
-                hud.push_rect(sw_x - 2.0f, sw_y - 2.0f, sw_w + 4.0f, sw_h + 4.0f, 0xFFFFAA66u);
-                hud.push_rect(sw_x, sw_y, sw_w, sw_h, 0xEE141820u);
-                hud.push_text(sw_x + 14.0f, sw_y + 14.0f, 1.0f, 0xFFFFCC88u, "Server Switcher");
-                const size_t vis_n = std::min<size_t>(servers.size(), 9u);
-                const float mx = window.cursor_x();
-                const float my = window.cursor_y();
-                for (size_t i = 0; i < vis_n; ++i) {
-                    const float ry = sw_y + 42.0f + static_cast<float>(i) * 28.0f;
-                    const bool sel = (static_cast<int>(i) == switcher_sel);
-                    const bool hov = (mx >= sw_x + 12.0f && mx <= sw_x + sw_w - 12.0f &&
-                                      my >= ry && my <= ry + 24.0f);
-                    const uint32_t bg = sel ? 0xEE2B4870u : (hov ? 0xDD25344Cu : 0xCC1E2430u);
-                    hud.push_rect(sw_x + 12.0f, ry, sw_w - 24.0f, 24.0f, bg);
-                    char row_txt[160];
-                    std::snprintf(row_txt, sizeof(row_txt), "%zu. %-24.24s  %s:%u",
-                                  i + 1, servers[i].name.c_str(), servers[i].host.c_str(), servers[i].port);
-                    hud.push_text(sw_x + 20.0f, ry + 8.0f, 1.0f, (sel || hov) ? 0xFFFFFFFFu : 0xFFCCCCCCu, row_txt);
-                }
+                if (session.is_chat_open() && !menus.open()) chat_ui.update(ui, session, window);
             }
             if (show_f3) {
                 const uint64_t q = use_textured_world ? tworld.total_quads() : renderer.total_quads();
-                const float tod = (online_mode && session.has_world_time)
-                    ? static_cast<float>(std::fmod(std::fabs(static_cast<double>(session.world_time)), 24000.0))
-                    : cfg.time_of_day;
+                const float tod = game_time(cfg, online_mode ? &session : nullptr);
                 draw_better_f3(hud, window.width(), cfg, live_fps, live_gpu_ms,
                                last_vis_sections, q, particles.last_particle_count(),
                                eye, yaw_deg, pitch_deg, online_mode ? &world : nullptr,
@@ -3447,9 +3275,13 @@ int main(int argc, char** argv) {
                 hud.push_rect(8.0f, 8.0f, hud.text_width(fb) + 10.0f, 14.0f, 0x99000000u);
                 hud.push_text(13.0f, 11.0f, 1.0f, 0xFF88FFAAu, fb);
             }
-            if (gfx_menu_open) {
-                draw_graphics_menu(hud, window.width(), window.height(), cfg, gfx_menu_sel, window.cursor_x(), window.cursor_y());
+            if (menus.open()) {
+                ss::MenuContext mc{ui, cfg, window, session, online_mode, t_frame_start};
+                menus.frame(mc, widgets, menu_act);
+                settings_dirty |= menu_act.config_changed;
             }
+            if (ui.clicked_something) audio.play(ss::SoundCue::MenuClick);
+            ui.carry(ui_in.drag);
             if (!offline_bench && !window.is_pointer_locked()) {
                 hud.push_cursor(window.cursor_x(), window.cursor_y());
             }
@@ -3467,6 +3299,36 @@ int main(int argc, char** argv) {
             online_slot = (online_slot + 1u) % 3u;
         } else {
             renderer.mark_frame_complete();
+        }
+
+        if (menu_act.quit) window.request_close();
+        if (menu_act.respawn) {
+            session.respawn();
+            menus.close();
+        }
+        if (menu_act.sign_done) session.send_sign_text(menu_act.sign);
+        if (menu_act.disconnect) {
+            session.stop();
+            online_mode = false;
+            drop_world();
+            menus.show(ss::Screen::Servers);
+        }
+        if (menu_act.connect) connect_to_server(menu_act.host, menu_act.port);
+        if (settings_dirty && !ui_in.drag.w) {
+            settings_dirty = false;
+            if (cfg.volume != applied.volume) audio.set_master_volume(static_cast<float>(cfg.volume) * 0.01f);
+            if (cfg.fullscreen != applied.fullscreen && !window.is_headless()) window.set_fullscreen(cfg.fullscreen);
+            if (cfg.vsync != applied.vsync || cfg.tearing != applied.tearing) window.set_present_mode(cfg.vsync, cfg.vsync_pace, cfg.tearing);
+            if (cfg.render_distance != applied.render_distance) session.send_client_settings(cfg);
+            if (cfg.quality != applied.quality || cfg.connected_textures != applied.connected_textures || cfg.better_snow != applied.better_snow ||
+                cfg.smooth_terrain != applied.smooth_terrain || cfg.opaque_ice != applied.opaque_ice) {
+                world.mark_all_dirty();
+            }
+            if (cfg.always_sprint != applied.always_sprint) toggle_sprint = cfg.always_sprint;
+            if (!cfg.toggle_sneak && applied.toggle_sneak) toggle_sneak = false;
+            if (cfg.cinematic_camera != applied.cinematic_camera) cinematic = cfg.cinematic_camera;
+            applied = cfg;
+            ss::save_settings(cfg.settings_path, cfg);
         }
 
         ++frame_counter;
@@ -3609,6 +3471,7 @@ int main(int argc, char** argv) {
                             static_cast<unsigned long long>(q), static_cast<unsigned long long>(last_quads_drawn),
                             static_cast<unsigned long long>(last_quads_hidden), rm.visible_sections, live_gpu_ms, rss_mib);
             }
+            std::fflush(stdout);
             t_last_report = t_frame_end;
             report_frames = 0;
         }

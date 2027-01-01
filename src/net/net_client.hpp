@@ -81,6 +81,10 @@ public:
         return tcp_rtt_ms_.load(std::memory_order_relaxed);
     }
     NetStats stats() const;
+    /// What the server wrote when it closed the connection, formatted; empty for a network error.
+    std::string kick_reason() const;
+    /// When the last packet of any kind arrived, 0 before the first.
+    uint64_t last_rx_ns() const { return last_rx_ns_.load(std::memory_order_relaxed); }
     bool is_play() const {
         return static_cast<NetState>(state_.load(std::memory_order_acquire)) == NetState::Play;
     }
@@ -97,6 +101,7 @@ private:
     void refresh_tcp_info();
     void wake_io();
     void fail_with(const std::string& msg);
+    void set_kick_reason(const std::string& json);
 
     std::string host_;
     uint16_t port_ = 25565;
@@ -108,6 +113,7 @@ private:
     std::atomic<int> state_{static_cast<int>(NetState::Disconnected)};
     std::atomic<int32_t> compression_threshold_{-1};
     std::atomic<uint64_t> rx_packets_{0};
+    std::atomic<uint64_t> last_rx_ns_{0};
     std::atomic<uint64_t> tx_packets_{0};
     std::atomic<uint64_t> keepalives_echoed_{0};
     std::atomic<uint64_t> tx_confirms_fast_echoed_{0};
@@ -119,6 +125,7 @@ private:
 
     mutable std::mutex status_mu_;
     std::string status_text_ = "Idle";
+    std::string kick_reason_;
 
     std::mutex tx_mu_;
     int tx_sock_fd_ = -1;

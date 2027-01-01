@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/types.hpp"
+#include "game/body_motion.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,6 +20,8 @@ struct HumanoidAnim {
     float swing = 0.0f;             // attack swing 0..1
     float sneak = 0.0f, sprint = 0.0f;  // 0..1 blends of the two flags
     float hurt_time = 0.0f;         // 10..0 ticks
+    BodyMotion motion;              // jumping, landing, strafing and cape cloth
+    bool joints = false;            // knees and elbows
     bool holding = false, blocking = false, aiming_bow = false, eating = false, riding = false, climbing = false;
 };
 
@@ -30,7 +33,10 @@ struct ModelPart {
 
 struct HumanoidPose {
     ModelPart head, body, right_arm, left_arm, right_leg, left_leg;
-    float cape_pitch = 0.0f;  // backward swing, radians
+    // Forward bend of the lower half of each limb, radians. Knees are positive, elbows negative.
+    float right_elbow = 0.0f, left_elbow = 0.0f, right_knee = 0.0f, left_knee = 0.0f;
+    float tilt = 0.0f;                                     // whole body sideways around the feet
+    float cape[BodyMotion::kCape]{}, cape_side = 0.0f;     // swing of each quarter away from straight down
 };
 
 struct Quat {
@@ -142,7 +148,8 @@ inline HumanoidPose vanilla_humanoid_pose(const HumanoidAnim& a) {
     p.left_arm.rz -= idle_z;
     p.right_arm.rx += idle_x;
     p.left_arm.rx -= idle_x;
-    p.cape_pitch = 0.10f + 0.9f * speed + 0.42f * a.sneak;
+    for (int i = 0; i < BodyMotion::kCape; ++i) p.cape[i] = std::max(a.motion.cape[i], p.body.rx + 0.06f) + 0.42f * a.sneak;
+    p.cape_side = a.motion.cape_side;
     return p;
 }
 
@@ -227,7 +234,63 @@ inline HumanoidPose fresh_moves_pose(const HumanoidAnim& a) {
         leg.ry *= still;
         leg.rz = leg.rz * still + sgn * clampf(kRad - speed, 0.0f, kRad) + kRad;
     }
-    p.cape_pitch = p.body.rx + 7.5f * kRad + 20.0f * kRad * speed + (15.0f - 2.5f * std::sin(2.0f * ls)) * kRad * sprint;
+
+    // What follows is not from the pack: jumping, landing, strafing and bending joints
+    const BodyMotion& m = a.motion;
+    const float air = a.climbing || a.riding ? 0.0f : m.air, up = clampf(m.rise * 2.4f, -1.0f, 1.0f), falling = std::max(0.0f, -up);
+    const float lead_side = std::sin(ls) / (std::fabs(std::sin(ls)) + 0.25f);  // which leg is in front, without a jump at the change
+    if (air > 0.001f && !keep_vanilla_legs) {
+        const float calm = 1.0f - 0.65f * air;
+        p.right_leg.rx = p.right_leg.rx * calm + air * (-0.16f - 0.34f * lead_side * (0.6f + 0.4f * up));
+        p.left_leg.rx = p.left_leg.rx * calm + air * (-0.16f + 0.34f * lead_side * (0.6f + 0.4f * up));
+        const float spread = air * (0.16f + 0.55f * falling);
+        p.right_arm.rz += spread;
+        p.left_arm.rz -= spread;
+        if (!a.holding && !a.blocking && !a.eating && !a.aiming_bow) p.right_arm.rx -= air * 0.30f * falling;
+        if (!a.aiming_bow) p.left_arm.rx -= air * 0.30f * falling;
+        p.body.rx += air * (0.10f * std::max(0.0f, up) - 0.05f * falling);
+    }
+    const float dip = m.land * m.land * 2.2f;
+    for (ModelPart* part : {&p.head, &p.body, &p.right_arm, &p.left_arm}) part->ty += dip;
+    p.right_arm.rz += 0.22f * m.land;
+    p.left_arm.rz -= 0.22f * m.land;
+    p.tilt = -m.lean * 0.055f * (1.0f - 0.5f * sneak);
+    p.head.rz += p.tilt * 0.8f;
+
+    if (a.joints) {
+        // A leg folds while it swings forward and is straight when it pushes off
+        const float fold = speed * (0.95f * walk_w + 1.45f * sprint + 0.75f * sneak);
+        auto knee = [&](float sgn) {
+            const float swing_fwd = std::max(0.0f, -sgn * std::cos(ls + 0.45f));
+            const float jump = air * (0.55f + 0.45f * sgn * lead_side) * (0.75f + 0.25f * up);
+            return keep_vanilla_legs || a.riding ? 0.0f : clampf(0.05f + fold * swing_fwd * (1.0f - air) + jump + 0.85f * m.land * m.land + 0.38f * sneak, 0.0f, 2.1f);
+        };
+        p.right_knee = knee(1.0f);
+        p.left_knee = knee(-1.0f);
+        // Thighs make room for what the knees take away, so the feet stay under the body
+        p.right_leg.rx -= 0.42f * m.land * m.land + 0.19f * sneak;
+        p.left_leg.rx -= 0.42f * m.land * m.land + 0.19f * sneak;
+
+        const float run = speed * (0.28f * walk_w + 1.15f * sprint) * (1.0f - 0.6f * air);
+        const float rest = 0.10f - 0.03f * sb + 0.20f * sneak + 0.25f * air;
+        p.left_elbow = -(rest + run * (0.85f + 0.15f * std::sin(ls)));
+        p.right_elbow = -(rest + run * (a.holding ? 0.35f : 0.85f - 0.15f * std::sin(ls)));
+        if (a.blocking) p.right_elbow = -0.25f;
+        if (a.eating) {
+            p.right_elbow = -0.75f;
+            p.right_arm.rx += 0.35f;
+        }
+        if (a.aiming_bow) {
+            p.right_elbow = 0.0f;
+            p.left_elbow = -0.35f;
+        }
+        if (a.swing > 0.0f) {
+            const float open = std::sin(std::min(a.swing, 1.0f) * kPi);
+            p.right_elbow = p.right_elbow * (1.0f - open) - 0.05f * open;
+        }
+    }
+    for (int i = 0; i < BodyMotion::kCape; ++i) p.cape[i] = std::max(m.cape[i] + 0.35f * sneak - 0.05f * std::sin(2.0f * ls) * sprint * speed, p.body.rx + 0.06f);
+    p.cape_side = m.cape_side;
     return p;
 }
 

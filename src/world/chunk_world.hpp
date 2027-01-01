@@ -58,6 +58,7 @@ struct ChunkColumn16 {
     uint16_t dirty_mask = 0;
     uint16_t priority_dirty_mask = 0;
     bool has_skylight = true;
+    uint64_t loaded_ns = 0;
 
     ChunkColumn16() { std::memset(biomes, 1, sizeof(biomes)); }
 
@@ -180,6 +181,8 @@ public:
     struct DirtyTexturedSnapshot {
         SectionKey key;
         uint32_t generation = 0;
+        uint32_t seq = 0;      // later snapshots have higher numbers
+        bool urgent = false;   // a block somebody just placed or broke
         PaddedTexturedSection padded;
     };
 
@@ -201,10 +204,17 @@ public:
     void build_padded_textured_snapshot(int32_t cx, int32_t sy, int32_t cz, PaddedTexturedSection& out) const;
 
     size_t chunk_count() const { return chunks_.size(); }
+    /// How long a new column waits for its neighbors before it is built.
+    void set_settle_time(uint64_t ns) { settle_ns_ = ns; }
+    bool has_section(const SectionKey& k) const {
+        const auto it = chunks_.find({k.cx, k.cz});
+        return it != chunks_.end() && k.sy >= 0 && k.sy < 16 && it->second.sections[k.sy] != nullptr;
+    }
     const std::vector<SectionKey>& take_unloaded_sections() { return unloaded_sections_; }
     void clear_unloaded_sections() { unloaded_sections_.clear(); }
     const std::vector<SectionKey>& air_sections() const { return air_sections_; }
     void clear_air_sections() { air_sections_.clear(); }
+    void mark_all_dirty();  // after a setting that changes how blocks are built
 
 private:
     void invalidate_chunk_cache() const {
@@ -237,6 +247,8 @@ private:
     uint32_t clean_version_ = 0;  // edit_version_ at which no section was waiting to be meshed
     std::unordered_map<ChunkCoord, ChunkColumn16, ChunkCoordHash> chunks_;
     mutable ChunkCacheSlot chunk_cache_[4]{};
+    uint32_t snapshot_seq_ = 0;
+    uint64_t settle_ns_ = 0;
     std::vector<SectionKey> unloaded_sections_;
     std::vector<SectionKey> air_sections_;
     std::vector<DirtyCandidate> dirty_candidates_;

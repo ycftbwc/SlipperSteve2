@@ -72,6 +72,7 @@ struct FirstPersonHandState {
     float anim_time_sec = 0.0f;
     bool anim_17 = true;
     float hand_scale = 1.0f;
+    Vec3 offset{};
     float light = 1.0f;           // local brightness 0..1
     PlayerTextures textures;      // own skin
     std::string_view item_name;
@@ -81,8 +82,33 @@ struct FirstPersonHandState {
     float hurt = 0.0f;
 };
 
+/// What the player can change about how entities look.
+struct EntityLooks {
+    bool item_physics = false, skin_layers_3d = false, joints = false;
+    Vec3 hit_color{1.0f, 0.12f, 0.10f};
+    float hit_strength = 0.68f;
+    Vec3 glint{0.50f, 0.25f, 0.80f};
+    float brightness = 0.0f;
+};
+
+/// A head placed as a block. `pos` is the middle of its underside.
+struct WorldSkull {
+    Vec3 pos{};
+    float yaw = 0.0f;   // radians
+    uint8_t type = 0;
+    std::string skin;
+};
+
 /// Draws every entity as instanced boxes in up to two calls (opaque, cutout), plus held, worn and dropped items.
 /// Skins announced by the server are downloaded in the background and share one texture array with the mob textures.
+/// An opening chest. `pos` is the middle of its underside.
+struct WorldLid {
+    Vec3 pos{};
+    float yaw = 0.0f;
+    float open = 0.0f;
+    uint32_t kind = 0;  // normal, ender, trapped
+};
+
 class EntityRenderer {
 public:
     EntityRenderer() = default;
@@ -95,6 +121,9 @@ public:
     /// Item icons and block textures used by held, worn and dropped items.
     void set_item_textures(const ItemTextureAtlas* atlas, uint32_t atlas_tex, uint32_t block_array) { items_.set_atlas(atlas, atlas_tex, block_array); }
     void destroy();
+    void set_looks(const EntityLooks& l);
+    std::vector<WorldLid>& world_lids() { return world_lids_; }
+    void set_world_skulls(std::vector<WorldSkull> skulls) { world_skulls_ = std::move(skulls); }
 
     // Optional two-step path to cast entity shadows AND render main pass without duplicating CPU pose math.
     void prepare_entities(
@@ -114,6 +143,10 @@ public:
 
     /// Draws every item prepare_entities() queued.
     void draw_items(const Mat4& view_proj, const Vec3& eye, const EntityLightParams& light, float anim_time_sec);
+
+    /// One player on its own at the origin, feet down: the model in the inventory. Call it after the world is done.
+    void draw_portrait(const Mat4& view_proj, const Entity& e, float body_yaw, float head_yaw, uint32_t frame_slot,
+                       const EntityLightParams& light, const BlockPalette* pal, float anim_time_sec);
 
     void render(
         const Mat4& view_proj, const Frustum& frustum, const Vec3& eye,
@@ -141,9 +174,11 @@ private:
     /// Texture layer of a downloaded skin or cape, or 0 while it is missing. Reuses the slot unseen for longest.
     uint32_t texture_layer(const std::string& hash, bool cape);
     void upload_finished_skins();
+    const std::vector<SkinRelief>* relief_for(uint32_t layer, bool slim);
 
     static constexpr uint32_t kInFlight = 3;
-    static constexpr uint32_t kMaxBoxes = 4096;
+    static constexpr uint32_t kMaxBoxes = 8192;
+    static constexpr size_t kMaxDetail = 3000;
     static constexpr size_t kMaxDroppedItems = 64;
 
     uint32_t program_ = 0;
@@ -162,6 +197,17 @@ private:
     SkinStore skin_store_;
     SkinSlot skin_slots_[kDynamicSkins];
     uint64_t skin_frame_ = 0;
+    struct SkinDepth {
+        SkinAlpha alpha;
+        std::vector<SkinRelief> relief;
+        bool built = false, slim = false;
+    };
+    SkinDepth skin_depth_[kEntityLayers];
+    EntityLooks looks_;
+    float sent_hit_[4]{};
+    float sent_brightness_ = 0.0f;
+    std::vector<WorldSkull> world_skulls_;
+    std::vector<WorldLid> world_lids_;
     struct EntLocs {
         int32_t vp = -1, light_vp = -1, shadow_en = -1, eye = -1;
         int32_t sun_dir = -1, sun_col = -1, sky_zen = -1, sky_hor = -1, ground_col = -1;
@@ -184,10 +230,12 @@ private:
     std::vector<EntityPartGPU> staging_;
     std::vector<EntityPartGPU> shadow_staging_;
     std::vector<EntityPartGPU> cutout_staging_;
+    std::vector<EntityPartGPU> detail_staging_;
     std::vector<std::pair<float, const Entity*>> dropped_;  // squared distance
     std::vector<const Entity*> visible_nametags_;
     std::vector<std::pair<float, const Entity*>> tag_candidates_;  // squared distance
     uint32_t last_box_count_ = 0;
+    uint32_t draw_offset_ = 0;
     uint32_t last_opaque_box_count_ = 0;
     uint32_t last_shadow_box_count_ = 0;
 };

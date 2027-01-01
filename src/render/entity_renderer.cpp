@@ -72,6 +72,7 @@ uniform vec3 uSunColor;
 uniform vec3 uAmbient;
 uniform float uDirectExp;
 uniform float uHurt;
+layout(location = 20) uniform vec4 uHit;
 layout(location = 0) in vec2 vUV;
 layout(location = 1) flat in vec3 vNormal;
 layout(location = 2) flat in int vSleeve;
@@ -81,7 +82,7 @@ void main() {
     if (vSleeve == 1 && tex.a < 0.5) discard;
     float ndl = max(0.0, (dot(vNormal, vec3(0.3422, 0.8311, 0.4400)) + 0.35) * 0.74);
     vec3 lit = tex.rgb * (uAmbient + uSunColor * ndl * 0.85);
-    lit = mix(lit, vec3(1.15, 0.14, 0.12), uHurt * 0.55);
+    lit = mix(lit, uHit.rgb, uHurt * uHit.a * 0.8);
     if (uDirectExp > 0.0) {
         vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.039);
         lit = clamp(0.974046 + r * (0.167320 + r * (-0.317983 + r * (0.084250 - r * 0.006989))), 0.0, 1.0);
@@ -140,6 +141,7 @@ uniform vec3 uSunColor;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform vec3 uGroundBounce;
+layout(location = 30) uniform vec3 uMinLight = vec3(0.018, 0.022, 0.032);
 uniform vec2 uFogParams;
 uniform int uDynLightCount;
 uniform vec4 uDynLightPosR[4];
@@ -190,6 +192,14 @@ void main() {
     else if (aFaceId == 3u) { u0 = float(u);             v0 = float(v + d); us = float(d); vs = float(h); }
     else if (aFaceId == 4u) { u0 = float(u + d);         v0 = float(v);     us = float(w); vs = float(d); }
     else                    { u0 = float(u + d + w);     v0 = float(v);     us = float(w); vs = float(d); }
+    if ((aExtra & 2048u) != 0u) {
+        // Raised pixels: every side shows the texels along its own edge
+        u0 = float(u); v0 = float(v); us = float(w); vs = float(h);
+        if (aFaceId == 2u) { u0 += us - 1.0; us = 1.0; }
+        else if (aFaceId == 3u) us = 1.0;
+        else if (aFaceId == 4u) vs = 1.0;
+        else if (aFaceId == 5u) { v0 += vs - 1.0; vs = 1.0; }
+    }
 
     vec2 c = aCorner;
     if ((flags & 2u) != 0u) c.x = 1.0 - c.x;
@@ -236,7 +246,7 @@ void main() {
         fogCol = mix(uSkyHorizon, uSunColor * 0.95, m2 * m2 * m2 * 0.28);
     }
 
-    vec3 shLight = skyAmb * 0.82 + vec3(0.018, 0.022, 0.032) + dynGlow;
+    vec3 shLight = skyAmb * 0.82 + uMinLight + dynGlow;
     vec3 lDelta = uSunColor * (wrapNdl * 1.05);
     float shFade = (dist2 < 961.0) ? clamp((dist - 25.0) * 0.166667, 0.0, 1.0) : 1.0;
 #ifdef DIRECT_TONEMAP
@@ -272,6 +282,7 @@ std::string build_entity_fs(bool cutout, bool direct_tonemap) {
     if (!cutout) s += "layout(early_fragment_tests) in;\n";
     s += R"GLSL(
 layout(binding = 0) uniform sampler2DArray uSkinArray;
+layout(location = 20) uniform vec4 uHit;
 layout(binding = 4) uniform sampler2DShadow uShadowMap;
 
 uniform float uShadowEnabled;
@@ -311,7 +322,7 @@ void main() {
             shadowVis = mix(sh, 1.0, vShFade * 0.85 + 0.15);
         }
         lit = col * (vShadowLight + vLightDelta * shadowVis);
-        lit = mix(lit, vec3(1.15, 0.14, 0.12), vHurt * 0.68) + vec3(1.4, 0.25, 0.22) * vRim;
+        lit = mix(lit, uHit.rgb, vHurt * uHit.a) + uHit.rgb * (vRim * uHit.a * 1.8);
         lit = mix(lit, vFogRGBA.rgb, vFogRGBA.a);
     }
 
@@ -349,6 +360,7 @@ uniform vec3 uSunColor;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform vec3 uGroundBounce;
+layout(location = 30) uniform vec3 uMinLight = vec3(0.018, 0.022, 0.032);
 uniform vec2 uFogParams;
 uniform int uDynLightCount;
 uniform vec4 uDynLightPosR[4];
@@ -396,6 +408,14 @@ void main() {
     else if (aFaceId == 3u) { u0 = float(u);             v0 = float(v + d); us = float(d); vs = float(h); }
     else if (aFaceId == 4u) { u0 = float(u + d);         v0 = float(v);     us = float(w); vs = float(d); }
     else                    { u0 = float(u + d + w);     v0 = float(v);     us = float(w); vs = float(d); }
+    if ((aExtra & 2048u) != 0u) {
+        // Raised pixels: every side shows the texels along its own edge
+        u0 = float(u); v0 = float(v); us = float(w); vs = float(h);
+        if (aFaceId == 2u) { u0 += us - 1.0; us = 1.0; }
+        else if (aFaceId == 3u) us = 1.0;
+        else if (aFaceId == 4u) vs = 1.0;
+        else if (aFaceId == 5u) { v0 += vs - 1.0; vs = 1.0; }
+    }
 
     vec2 c = aCorner;
     if ((flags & 2u) != 0u) c.x = 1.0 - c.x;
@@ -436,7 +456,7 @@ void main() {
         ff = ff * ff * (3.0 - 2.0 * ff);
     }
 
-    vec3 litMul = skyAmb * 0.82 + vec3(0.018, 0.022, 0.032) + dynGlow + uSunColor * wrapNdl * 1.05;
+    vec3 litMul = skyAmb * 0.82 + uMinLight + dynGlow + uSunColor * wrapNdl * 1.05;
     vec3 fogCol = uSkyHorizon;
 #ifdef DIRECT_TONEMAP
     litMul *= uDirectExp;
@@ -462,6 +482,7 @@ std::string build_entity_pvp_fs(bool cutout, bool direct_tonemap) {
     if (!cutout) s += "layout(early_fragment_tests) in;\n";
     s += R"GLSL(
 layout(binding = 0) uniform sampler2DArray uSkinArray;
+layout(location = 20) uniform vec4 uHit;
 
 layout(location = 0) in vec3 vUVLayer;
 layout(location = 1) flat in vec3 vTintLin;
@@ -489,7 +510,7 @@ void main() {
         return;
     }
     vec3 lit = col * vLitMul;
-    lit = mix(lit, vec3(1.15, 0.14, 0.12), vHurt * 0.68) + vec3(1.4, 0.25, 0.22) * vRim;
+    lit = mix(lit, uHit.rgb, vHurt * uHit.a) + uHit.rgb * (vRim * uHit.a * 1.8);
     lit = mix(lit, vFogRGBA.rgb, vFogRGBA.a);
 #ifdef DIRECT_TONEMAP
     vec3 r = inversesqrt(max(lit, vec3(0.0)) + 0.039);
@@ -656,6 +677,13 @@ void EntityRenderer::upload_finished_skins() {
         if (s.state != SkinSlot::PENDING || s.hash != im.hash) continue;
         s.state = im.rgba.empty() ? SkinSlot::FAILED : SkinSlot::READY;
         if (im.rgba.empty()) return;
+        SkinDepth& depth = skin_depth_[LAYER_DYNAMIC + static_cast<uint32_t>(&s - skin_slots_)];
+        depth = {};
+        for (uint32_t y = 0; y < 64u; ++y) {
+            for (uint32_t x = 0; x < 64u; ++x) {
+                if (im.rgba[(static_cast<size_t>(y) * 64u + x) * 4u + 3u] >= 128u) depth.alpha.row[y] |= 1ull << x;
+            }
+        }
         std::vector<uint8_t> px(static_cast<size_t>(kEntityTexSize) * kEntityTexSize * 4u);
         for (uint32_t y = 0; y < kEntityTexSize; ++y) {
             for (uint32_t x = 0; x < kEntityTexSize; ++x) {
@@ -666,6 +694,37 @@ void EntityRenderer::upload_finished_skins() {
         gl::glTextureSubImage3D(skin_tex_, 0, 0, 0, static_cast<GLint>(LAYER_DYNAMIC + static_cast<uint32_t>(&s - skin_slots_)),
                                 kEntityTexSize, kEntityTexSize, 1, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
         return;
+    }
+}
+
+const std::vector<SkinRelief>* EntityRenderer::relief_for(uint32_t layer, bool slim) {
+    SkinDepth& d = skin_depth_[layer];
+    if (!d.built || d.slim != slim) {
+        d.relief = build_skin_relief(d.alpha, slim);
+        d.built = true;
+        d.slim = slim;
+    }
+    return &d.relief;
+}
+
+void EntityRenderer::set_looks(const EntityLooks& l) {
+    looks_ = l;
+    const float hit[4] = {l.hit_color.x * 1.15f, l.hit_color.y * 1.15f, l.hit_color.z * 1.15f, l.hit_strength};
+    if (std::memcmp(hit, sent_hit_, sizeof(hit)) != 0) {
+        std::memcpy(sent_hit_, hit, sizeof(hit));
+        for (uint32_t prog : {program_, program_cutout_, program_direct_, program_cutout_direct_, pvp_program_, pvp_program_cutout_, pvp_program_direct_, pvp_program_cutout_direct_, arm_prog_}) {
+            gl::glUseProgram(prog);
+            gl::glUniform4fv(20, 1, hit);
+        }
+    }
+    items_.set_look(l.hit_color, l.hit_strength, l.glint);
+    if (l.brightness != sent_brightness_) {
+        sent_brightness_ = l.brightness;
+        const float add = l.brightness * l.brightness * 1.1f;
+        for (uint32_t prog : {program_, program_cutout_, program_direct_, program_cutout_direct_, pvp_program_, pvp_program_cutout_, pvp_program_direct_, pvp_program_cutout_direct_}) {
+            gl::glUseProgram(prog);
+            gl::glUniform3f(30, 0.018f + add, 0.022f + add, 0.032f + add);
+        }
     }
 }
 
@@ -682,15 +741,15 @@ bool EntityRenderer::init(const std::string& pack_dir, const std::string& jar_pa
     const std::string pvp_cu_fs = build_entity_pvp_fs(true, false);
     const std::string pvp_op_fs_dir = build_entity_pvp_fs(false, true);
     const std::string pvp_cu_fs_dir = build_entity_pvp_fs(true, true);
-    program_ = gl::build_or_load_cached_program("entity_bal_op_v4", ent_vs_hdr.c_str(), ent_op_fs.c_str());
-    program_cutout_ = gl::build_or_load_cached_program("entity_bal_cu_v4", ent_vs_hdr.c_str(), ent_cu_fs.c_str());
-    program_direct_ = gl::build_or_load_cached_program("entity_bal_op_dir_v2", ent_vs_dir.c_str(), ent_op_fs_dir.c_str());
-    program_cutout_direct_ = gl::build_or_load_cached_program("entity_bal_cu_dir_v2", ent_vs_dir.c_str(), ent_cu_fs_dir.c_str());
+    program_ = gl::build_or_load_cached_program("entity_bal_op_v5", ent_vs_hdr.c_str(), ent_op_fs.c_str());
+    program_cutout_ = gl::build_or_load_cached_program("entity_bal_cu_v5", ent_vs_hdr.c_str(), ent_cu_fs.c_str());
+    program_direct_ = gl::build_or_load_cached_program("entity_bal_op_dir_v3", ent_vs_dir.c_str(), ent_op_fs_dir.c_str());
+    program_cutout_direct_ = gl::build_or_load_cached_program("entity_bal_cu_dir_v3", ent_vs_dir.c_str(), ent_cu_fs_dir.c_str());
     if (!program_ || !program_cutout_ || !program_direct_ || !program_cutout_direct_) return false;
-    pvp_program_ = gl::build_or_load_cached_program("entity_pvp_op_v4", pvp_vs_hdr.c_str(), pvp_op_fs.c_str());
-    pvp_program_cutout_ = gl::build_or_load_cached_program("entity_pvp_cu_v4", pvp_vs_hdr.c_str(), pvp_cu_fs.c_str());
-    pvp_program_direct_ = gl::build_or_load_cached_program("entity_pvp_op_dir_v2", pvp_vs_dir.c_str(), pvp_op_fs_dir.c_str());
-    pvp_program_cutout_direct_ = gl::build_or_load_cached_program("entity_pvp_cu_dir_v2", pvp_vs_dir.c_str(), pvp_cu_fs_dir.c_str());
+    pvp_program_ = gl::build_or_load_cached_program("entity_pvp_op_v5", pvp_vs_hdr.c_str(), pvp_op_fs.c_str());
+    pvp_program_cutout_ = gl::build_or_load_cached_program("entity_pvp_cu_v5", pvp_vs_hdr.c_str(), pvp_cu_fs.c_str());
+    pvp_program_direct_ = gl::build_or_load_cached_program("entity_pvp_op_dir_v3", pvp_vs_dir.c_str(), pvp_op_fs_dir.c_str());
+    pvp_program_cutout_direct_ = gl::build_or_load_cached_program("entity_pvp_cu_dir_v3", pvp_vs_dir.c_str(), pvp_cu_fs_dir.c_str());
     if (!pvp_program_ || !pvp_program_cutout_ || !pvp_program_direct_ || !pvp_program_cutout_direct_) return false;
 
     auto load_ent_locs = [](uint32_t prog, EntLocs& u) {
@@ -733,7 +792,7 @@ bool EntityRenderer::init(const std::string& pack_dir, const std::string& jar_pa
     load_pvp_locs(pvp_program_cutout_direct_, pvp_cu_dir_u_);
     shadow_program_ = gl::build_or_load_cached_program("entity_shadow_v1", kEntityShadowVS, kEntityShadowFS);
     if (!shadow_program_) return false;
-    arm_prog_ = gl::build_or_load_cached_program("entity_arm_v1", kArmVS, kArmFS);
+    arm_prog_ = gl::build_or_load_cached_program("entity_arm_v2", kArmVS, kArmFS);
     if (!arm_prog_) return false;
     arm_u_mvp_ = gl::glGetUniformLocation(arm_prog_, "uMVP");
     arm_u_nmat_ = gl::glGetUniformLocation(arm_prog_, "uNormalMat");
@@ -748,6 +807,14 @@ bool EntityRenderer::init(const std::string& pack_dir, const std::string& jar_pa
     u_sh_light_vp_loc_ = gl::glGetUniformLocation(shadow_program_, "uLightVP");
 
     const std::vector<uint8_t> tex = load_entity_textures(pack_dir, jar_path);
+    for (const uint32_t layer : {LAYER_STEVE, LAYER_ALEX}) {
+        for (uint32_t y = 0; y < 64u; ++y) {
+            for (uint32_t x = 0; x < 64u; ++x) {
+                const size_t at = (static_cast<size_t>(layer) * kEntityTexSize * kEntityTexSize + static_cast<size_t>(y) * 2u * kEntityTexSize + x * 2u) * 4u + 3u;
+                if (tex[at] >= 128u) skin_depth_[layer].alpha.row[y] |= 1ull << x;
+            }
+        }
+    }
     gl::glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &skin_tex_);
     gl::glTextureStorage3D(skin_tex_, 1, GL_SRGB8_ALPHA8, kEntityTexSize, kEntityTexSize, kEntityLayers);
     gl::glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -862,6 +929,7 @@ void EntityRenderer::prepare_entities(
     staging_.clear();
     shadow_staging_.clear();
     cutout_staging_.clear();
+    detail_staging_.clear();
     dropped_.clear();
     visible_nametags_.clear();
     tag_candidates_.clear();
@@ -899,12 +967,17 @@ void EntityRenderer::prepare_entities(
         // RendererLivingEntity.rotateCorpse
         if (e.dead) in.death = std::min(1.0f, std::sqrt(std::max(0.0f, (static_cast<float>(e.death_ticks) + partial - 1.0f) / 20.0f * 1.6f)));
         in.fresh_moves = fresh_moves && !e.dead;
+        in.joints = looks_.joints;
+        in.motion = BodyMotion::mix(e.prev_motion, e.motion, partial);
+        if (e.equipment_id[4] == 397 && e.equipment_damage[4] == 3 && !e.skull_skin.empty()) {
+            if (const uint32_t l = texture_layer(e.skull_skin, false)) in.skull_layer = l;
+        }
         if (world) {
             const int bx = static_cast<int>(std::floor(p.x)), bz = static_cast<int>(std::floor(p.z));
             const int by = static_cast<int>(std::floor(p.y + std::max(0.1f, e.height * 0.85f)));
             // Sky light is relative to the time of day, which the sun and sky colors already carry
             const float level = static_cast<float>(std::max(world->get_sky_light(bx, by, bz), world->get_block_light(bx, by, bz))) / 15.0f;
-            in.light = 0.06f + 0.94f * level * level;
+            in.light = std::max(0.06f + 0.94f * level * level, looks_.brightness);
             if (e.kind == Entity::Kind::PLAYER && !e.on_ground) {
                 const uint16_t id = world->get_block_state(bx, static_cast<int>(std::floor(p.y)), bz) >> 4;
                 in.climbing = id == 65 || id == 106;
@@ -930,6 +1003,10 @@ void EntityRenderer::prepare_entities(
     if (self_override) {
         EntityModelInput in = model_input(*self_override, self_override->interpolated_pos(alpha));
         in.legs_only = self_lower_only;
+        if (looks_.skin_layers_3d) {
+            in.relief = relief_for(in.skin_layer, in.slim);
+            in.detail = &detail_staging_;
+        }
         push_entity_model(in, shadow_staging_, &items_, pal);
         ++shadow_ents;
     }
@@ -953,6 +1030,7 @@ void EntityRenderer::prepare_entities(
         const bool has_any_eq = std::any_of(std::begin(e.equipment_id), std::end(e.equipment_id), [](int16_t id) { return id > 0; });
         const bool draws = !e.invisible || has_any_eq;
         if (!draws && !may_tag) continue;
+        if (e.xp_value > 0) continue;  // a particle sprite
 
         if (e.kind == Entity::Kind::ITEM) {
             if (d2 <= kSmallMaxD2 && (!frustum || frustum->aabb_visible(p.x - 0.4f, p.y - 0.1f, p.z - 0.4f, p.x + 0.4f, p.y + 0.85f, p.z + 0.4f))) {
@@ -976,6 +1054,11 @@ void EntityRenderer::prepare_entities(
         EntityModelInput in = model_input(e, p);
         in.lod = (d2 > lod2_d2) ? 2 : ((d2 > lod1_d2) ? 1 : 0);
         if (e.kind == Entity::Kind::PROJECTILE || e.kind == Entity::Kind::OTHER) in.head_yaw = std::atan2(dx, -dz);
+        // A skin can be hundreds of little boxes, so only the nearest players get them
+        if (is_player && looks_.skin_layers_3d && d2 < (crowded ? 64.0f : 144.0f) && detail_staging_.size() < kMaxDetail) {
+            in.relief = relief_for(in.skin_layer, in.slim);
+            in.detail = &detail_staging_;
+        }
         // At most 12 shadow casters near the camera
         const bool casts_shadow = !e.dead && !e.invisible && d2 <= kShadowMaxD2 && shadow_ents < 12 && shadow_staging_.size() + 24u < 256u;
         if (casts_shadow) ++shadow_ents;
@@ -997,10 +1080,32 @@ void EntityRenderer::prepare_entities(
         if (e.dropped_item_id <= 0) continue;
         const EntityModelInput in = model_input(e, e.interpolated_pos(alpha));
         const bool block = ItemMeshRenderer::is_block_model(e.dropped_item_id);
-        const float bob = std::sin(in.age / 10.0f + e.hover_start) * 0.1f + 0.1f;
+        const bool flat = looks_.item_physics;
+        if (e.dropped_item_id == 397 && staging_.size() + 2u < kMaxBoxes) {
+            uint32_t layer = LAYER_STEVE;
+            if (e.dropped_item_damage == 3 && !e.skull_skin.empty()) {
+                if (const uint32_t l = texture_layer(e.skull_skin, false)) layer = l;
+            }
+            const float bob = flat ? 0.0f : std::sin(in.age / 10.0f + e.hover_start) * 0.1f + 0.1f;
+            push_skull({in.pos.x, in.pos.y + bob, in.pos.z}, flat ? e.hover_start : in.age / 20.0f + e.hover_start, 0.5f, in.light,
+                       static_cast<uint8_t>(e.dropped_item_damage), layer, staging_);
+            continue;
+        }
         const float size = block ? 0.25f : 0.5f;
-        Mat4 m = mat4_translate(in.pos.x, in.pos.y + bob + 0.25f, in.pos.z);
-        m = mat4_mul(m, mat4_rotate_axis_deg((in.age / 20.0f + e.hover_start) / kDegToRad, 0.0f, 1.0f, 0.0f));
+        Mat4 m;
+        if (flat) {
+            // Tumbling through the air, then flat on its side. Every item lands at its own angle.
+            const float spin = Entity::lerp_field(e.prev_tumble, e.tumble, alpha);
+            const float turned = e.hover_start / kDegToRad;
+            m = mat4_translate(in.pos.x, in.pos.y + (e.resting ? (block ? 0.125f : 0.018f) : 0.125f), in.pos.z);
+            m = mat4_mul(m, mat4_rotate_axis_deg(turned, 0.0f, 1.0f, 0.0f));
+            if (!e.resting) m = mat4_mul(m, mat4_rotate_axis_deg(spin, 1.0f, 0.0f, block ? 0.6f : 0.25f));
+            if (!block) m = mat4_mul(m, mat4_rotate_axis_deg(-90.0f, 1.0f, 0.0f, 0.0f));
+        } else {
+            const float bob = std::sin(in.age / 10.0f + e.hover_start) * 0.1f + 0.1f;
+            m = mat4_translate(in.pos.x, in.pos.y + bob + 0.25f, in.pos.z);
+            m = mat4_mul(m, mat4_rotate_axis_deg((in.age / 20.0f + e.hover_start) / kDegToRad, 0.0f, 1.0f, 0.0f));
+        }
         ItemMeshRenderer::Style st;
         st.light = in.light;
         st.enchanted = e.dropped_item_enchanted;
@@ -1010,11 +1115,47 @@ void EntityRenderer::prepare_entities(
         const int copies = e.dropped_item_count > 48 ? 5 : e.dropped_item_count > 32 ? 4 : e.dropped_item_count > 16 ? 3 : e.dropped_item_count > 1 ? 2 : 1;
         for (int k = 0; k < copies; ++k) {
             const float f = static_cast<float>(k);
-            Mat4 c = block ? mat4_translate(std::sin(f * 2.4f) * 0.07f * (k ? 1.0f : 0.0f), std::sin(f * 4.1f) * 0.05f, std::cos(f * 2.4f) * 0.07f * (k ? 1.0f : 0.0f))
-                           : mat4_translate(0.0f, 0.0f, (f - static_cast<float>(copies - 1) * 0.5f) * 0.046875f);
+            Mat4 c;
+            if (flat && block) {
+                // A little pile
+                c = mat4_translate(std::sin(f * 2.4f) * 0.11f * (k ? 1.0f : 0.0f), k >= 3 ? 0.25f : 0.0f, std::cos(f * 2.4f) * 0.11f * (k ? 1.0f : 0.0f));
+                c = mat4_mul(c, mat4_rotate_axis_deg(f * 37.0f, 0.0f, 1.0f, 0.0f));
+            } else if (flat) {
+                c = mat4_translate(std::sin(f * 2.4f) * 0.06f * (k ? 1.0f : 0.0f), std::cos(f * 2.4f) * 0.06f * (k ? 1.0f : 0.0f), f * 0.032f);
+                c = mat4_mul(c, mat4_rotate_axis_deg(f * 31.0f, 0.0f, 0.0f, 1.0f));
+            } else {
+                c = block ? mat4_translate(std::sin(f * 2.4f) * 0.07f * (k ? 1.0f : 0.0f), std::sin(f * 4.1f) * 0.05f, std::cos(f * 2.4f) * 0.07f * (k ? 1.0f : 0.0f))
+                          : mat4_translate(0.0f, 0.0f, (f - static_cast<float>(copies - 1) * 0.5f) * 0.046875f);
+            }
             c = mat4_mul(m, mat4_mul(c, mat4_scale(size, size, size)));
             items_.add(c, e.dropped_item_id, e.dropped_item_damage, {}, pal, st);
         }
+    }
+
+    auto block_light = [&](const Vec3& p) {
+        if (!world) return 1.0f;
+        const int bx = static_cast<int>(std::floor(p.x)), by = static_cast<int>(std::floor(p.y + 0.1f)), bz = static_cast<int>(std::floor(p.z));
+        const float level = static_cast<float>(std::max(world->get_sky_light(bx, by, bz), world->get_block_light(bx, by, bz))) / 15.0f;
+        return 0.06f + 0.94f * level * level;
+    };
+    for (const WorldLid& l : world_lids_) {
+        if (staging_.size() + shadow_staging_.size() + 3u >= kMaxBoxes) break;
+        if (frustum && !frustum->aabb_visible(l.pos.x - 0.5f, l.pos.y, l.pos.z - 0.5f, l.pos.x + 0.5f, l.pos.y + 1.5f, l.pos.z + 0.5f)) continue;
+        push_open_chest(l.pos, l.yaw, block_light(l.pos), l.open, LAYER_CHEST + std::min(l.kind, 2u), staging_);
+    }
+    for (const WorldSkull& k : world_skulls_) {
+        const float dx = k.pos.x - eye.x, dy = k.pos.y - eye.y, dz = k.pos.z - eye.z;
+        if (dx * dx + dy * dy + dz * dz > 48.0f * 48.0f || staging_.size() + shadow_staging_.size() + 2u >= kMaxBoxes) continue;
+        if (frustum && !frustum->aabb_visible(k.pos.x - 0.3f, k.pos.y, k.pos.z - 0.3f, k.pos.x + 0.3f, k.pos.y + 0.55f, k.pos.z + 0.3f)) continue;
+        uint32_t layer = LAYER_STEVE;
+        if (k.type == 3 && !k.skin.empty()) {
+            if (const uint32_t l = texture_layer(k.skin, false)) layer = l;
+        }
+        const float light = block_light(k.pos);
+        push_skull(k.pos, k.yaw, 1.0f, light, k.type, layer, staging_);
+    }
+    if (!detail_staging_.empty() && staging_.size() + shadow_staging_.size() + cutout_staging_.size() + detail_staging_.size() < kMaxBoxes) {
+        staging_.insert(staging_.end(), detail_staging_.begin(), detail_staging_.end());
     }
 
     // Partition into [shadow opaque | other opaque | cutout] so Early-Z stays ON for all body/skin/cape/weapon boxes!
@@ -1139,7 +1280,7 @@ void EntityRenderer::draw_prepared(
     }
     gl::glBindVertexArray(vao_);
 
-    const uint32_t base_inst = slot * kMaxBoxes;
+    const uint32_t base_inst = slot * kMaxBoxes + draw_offset_;
     // Armor and outer skin layers first: they cover most of a body, which then fails the depth test before shading
     const uint32_t cu_count = last_box_count_ - last_opaque_box_count_;
     if (cu_count > 0u) {
@@ -1179,6 +1320,47 @@ void EntityRenderer::render(
                      world, pal, entity_culling, render_distance, anim_time_sec, light ? light->capes_enabled : true);
     draw_prepared(view_proj, eye, frame_slot, light);
     draw_items(view_proj, eye, light ? *light : EntityLightParams{}, anim_time_sec);
+}
+
+void EntityRenderer::draw_portrait(const Mat4& view_proj, const Entity& e, float body_yaw, float head_yaw, uint32_t frame_slot,
+                                   const EntityLightParams& light, const BlockPalette* pal, float anim_time_sec) {
+    if (!ring_ptr_ || !skin_tex_) return;
+    EntityModelInput in;
+    in.e = &e;
+    in.body_yaw = body_yaw;
+    in.head_yaw = head_yaw;
+    in.age = anim_time_sec * 20.0f;
+    in.motion = e.motion;
+    in.fresh_moves = false;
+    in.skin_layer = texture_layer(e.textures.skin, false);
+    in.slim = in.skin_layer != 0u && e.textures.slim;
+    if (in.skin_layer == 0u) in.skin_layer = LAYER_STEVE;
+    in.cape_layer = texture_layer(e.textures.cape, true);
+    if (e.equipment_id[4] == 397 && e.equipment_damage[4] == 3 && !e.skull_skin.empty()) {
+        if (const uint32_t l = texture_layer(e.skull_skin, false)) in.skull_layer = l;
+    }
+    std::vector<EntityPartGPU> parts, detail;
+    if (looks_.skin_layers_3d) {
+        in.relief = relief_for(in.skin_layer, in.slim);
+        in.detail = &detail;
+    }
+    push_entity_model(in, parts, &items_, pal);
+    parts.insert(parts.end(), detail.begin(), detail.end());
+    std::stable_partition(parts.begin(), parts.end(), [](const EntityPartGPU& p) { return ((p.color_flags >> 28u) & kFlagCutout) == 0u; });
+    const uint32_t count = static_cast<uint32_t>(parts.size());
+    if (last_box_count_ + count <= kMaxBoxes) {
+        const uint32_t opaque = static_cast<uint32_t>(std::count_if(parts.begin(), parts.end(), [](const EntityPartGPU& p) { return ((p.color_flags >> 28u) & kFlagCutout) == 0u; }));
+        draw_offset_ = last_box_count_;
+        std::memcpy(ring_ptr_ + static_cast<size_t>(frame_slot % kInFlight) * kMaxBoxes + draw_offset_, parts.data(), count * sizeof(EntityPartGPU));
+        const uint32_t keep_all = last_box_count_, keep_opaque = last_opaque_box_count_;
+        last_box_count_ = count;
+        last_opaque_box_count_ = opaque;
+        draw_prepared(view_proj, {0.0f, 1.0f, 8.0f}, frame_slot, &light);
+        last_box_count_ = keep_all;
+        last_opaque_box_count_ = keep_opaque;
+        draw_offset_ = 0u;
+    }
+    items_.flush(view_proj, {0.0f, 1.0f, 8.0f}, light, true, anim_time_sec);
 }
 
 void EntityRenderer::draw_items(const Mat4& view_proj, const Vec3& eye, const EntityLightParams& light, float anim_time_sec) {
@@ -1246,7 +1428,7 @@ void EntityRenderer::render_first_person_hand(uint32_t win_w, uint32_t win_h, co
     }
 
     // ItemRenderer.renderItemInFirstPerson. With 1.7 animations the swing also plays while an item is in use.
-    Mat4 M = mat4_translate(bob_x, -bob_y, 0.0f);
+    Mat4 M = mat4_translate(bob_x + st.offset.x, -bob_y + st.offset.y, st.offset.z);
     const float use_sw = st.anim_17 ? sp : 0.0f;
     switch (st.use_kind) {
         case ItemUseKind::SWORD_BLOCK:

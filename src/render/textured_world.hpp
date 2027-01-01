@@ -15,6 +15,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace ss {
@@ -70,10 +71,12 @@ struct TexturedMeshOptions {
     bool smooth_terrain = false;
     bool simple_block_entities = false;
     bool opaque_ice = false;
+    bool skull_blocks = false;  // plain cubes for heads, for worlds without tile entities
 };
 
 struct TexturedSectionMesh {
     SectionKey key{};
+    uint64_t mesh_hash = 0;
     int32_t ox = 0, oy = 0, oz = 0;
     uint32_t op_first[7]{};
     uint32_t op_count[7]{};
@@ -156,6 +159,8 @@ void build_textured_section_mesh(
 struct CompletedTexturedMesh {
     SectionKey key;
     uint32_t generation = 0;
+    uint32_t seq = 0;
+    uint64_t hash = 0;  // of everything in `data`
     TexturedMeshData data;
 };
 
@@ -180,7 +185,7 @@ private:
         ChunkWorld::DirtyTexturedSnapshot snap;
         TexturedMeshOptions opts;
     };
-    void worker_loop();
+    void worker_loop(size_t index);
 
     const BlockPalette* palette_ = nullptr;
     std::atomic<bool> stop_flag_{false};
@@ -188,6 +193,7 @@ private:
     mutable std::mutex job_mu_;
     std::condition_variable job_cv_;
     std::deque<Job> job_queue_;
+    std::deque<Job> urgent_queue_;
     std::mutex done_mu_;
     std::deque<CompletedTexturedMesh> done_queue_;
 };
@@ -262,7 +268,7 @@ public:
 
     void upload_world_from_chunks(const ChunkWorld& world, const BlockPalette& pal,
                                   const TexturedMeshOptions& opts = {});
-    void upsert_section(const SectionKey& key, const TexturedMeshData& md, float now_sec);
+    void upsert_section(const SectionKey& key, const TexturedMeshData& md, float now_sec, uint64_t hash = 0);
     void upsert_empty_air_section(const SectionKey& key);
     void remove_section(const SectionKey& key);
     void clear_sections();
@@ -305,6 +311,15 @@ public:
         crack_progress_ = progress;
     }
     /// Vanilla selection outline around the targeted block (null hides it).
+    struct OutlineStyle {
+        Vec3 color{0.0f, 0.0f, 0.0f};
+        float width = 2.0f, line_alpha = 0.4f, fill_alpha = 0.0f;
+    };
+    void set_outline_style(const OutlineStyle& s) { outline_style_ = s; }
+    /// 0 = as dark as it should be, 1 = fullbright.
+    void set_min_light(float brightness);
+    /// Blocks other players are breaking, with the destroy stage 0..9.
+    std::vector<std::pair<SmallBoxList, int>>& other_cracks() { return other_cracks_; }
     void set_block_outline(const AABB* box) {
         outline_active_ = (box != nullptr);
         if (box) outline_box_ = *box;
@@ -380,7 +395,10 @@ private:
     SmallBoxList crack_shape_{};
     float crack_progress_ = 0.0f;
     uint32_t outline_prog_ = 0;
-    int32_t outline_u_vp_ = -1, outline_u_lo_ = -1, outline_u_hi_ = -1;
+    int32_t outline_u_vp_ = -1, outline_u_lo_ = -1, outline_u_hi_ = -1, outline_u_color_ = -1;
+    OutlineStyle outline_style_;
+    float min_light_ = 0.0f;
+    std::vector<std::pair<SmallBoxList, int>> other_cracks_;
     bool outline_active_ = false;
     AABB outline_box_{};
     void draw_block_overlays(const TexturedFrameParams& p, TexturedRenderStats& stats);

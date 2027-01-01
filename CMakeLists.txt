@@ -31,6 +31,10 @@ if(SLIPPERSTEVE2_BUILD_TESTS)
         src/game/entities.cpp
         src/game/combat.cpp
         src/game/hud_state.cpp
+        src/net/chat_format.cpp
+        src/net/srv_lookup.cpp
+        src/net/server_ping.cpp
+        src/core/settings.cpp
         src/net/skin_store.cpp
         src/audio/sound_cues.cpp
         src/render/gui_assets.cpp
@@ -107,6 +111,8 @@ if(SLIPPERSTEVE2_BUILD_CLIENT)
         src/render/greedy_mesher.cpp
         src/render/world_renderer.cpp
         src/render/entity_renderer.cpp
+        src/render/post_effects.cpp
+        src/render/world_text.cpp
         src/render/hud_renderer.cpp
         src/render/item_mesh.cpp
         src/render/entity_models.cpp
@@ -122,9 +128,17 @@ if(SLIPPERSTEVE2_BUILD_CLIENT)
         src/game/entities.cpp
         src/game/combat.cpp
         src/game/hud_state.cpp
+        src/net/chat_format.cpp
+        src/net/srv_lookup.cpp
+        src/net/server_ping.cpp
+        src/core/settings.cpp
         src/net/skin_store.cpp
         src/audio/sound_cues.cpp
         src/game/session.cpp
+        src/ui/containers.cpp
+        src/ui/chat_ui.cpp
+        src/ui/hud_widgets.cpp
+        src/ui/menus.cpp
         src/world/block_palette.cpp
         src/world/chunk_world.cpp
         src/world/chunk_mesher.cpp

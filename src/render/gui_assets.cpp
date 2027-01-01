@@ -1,6 +1,7 @@
 #include "render/gui_assets.hpp"
 
 #include "core/disk_cache.hpp"
+#include "net/skin_store.hpp"
 #include "world/zip_png.hpp"
 
 #include <algorithm>
@@ -18,17 +19,27 @@ namespace {
 constexpr uint32_t kFont8X = 0, kFont16X = 128, kFont24X = 384;
 constexpr uint32_t kSpriteY = 384;
 constexpr uint32_t kDynY = 704, kDynCols = 32, kDynMax = 640;  // a 16 px and an 8 px cell per glyph
+constexpr uint32_t kLeftW = 1024;
+constexpr uint32_t kFaceY = 1024, kPotionY = 1088;
+constexpr uint32_t kContX = 1024, kContY = 576, kContW = 768, kContRows = 222;
 
-// 1.8.9 icons.png / widgets.png rectangles in GUI pixels
+// 1.8.9 icons.png / widgets.png / inventory.png rectangles in GUI pixels
+enum SrcImage : uint8_t { ICONS, WIDGETS, INVENTORY };
 struct SpriteSrc {
-    bool widgets;
+    SrcImage from;
     uint16_t x, y, w, h;
 };
-constexpr SpriteSrc kSrc[GuiAssets::SPRITE_COUNT] = {
-    {true, 0, 0, 182, 22}, {true, 0, 22, 24, 22}, {false, 0, 64, 182, 5}, {false, 0, 69, 182, 5},
-    {false, 16, 0, 9, 9}, {false, 52, 0, 9, 9}, {false, 61, 0, 9, 9}, {false, 160, 0, 9, 9}, {false, 169, 0, 9, 9},
-    {false, 16, 9, 9, 9}, {false, 25, 9, 9, 9}, {false, 34, 9, 9, 9},
-    {false, 16, 27, 9, 9}, {false, 61, 27, 9, 9}, {false, 52, 27, 9, 9},
+constexpr SpriteSrc kSrc[GuiAssets::POTION_FIRST] = {
+    {WIDGETS, 0, 0, 182, 22}, {WIDGETS, 0, 22, 24, 22}, {ICONS, 0, 64, 182, 5}, {ICONS, 0, 69, 182, 5},
+    {ICONS, 16, 0, 9, 9}, {ICONS, 52, 0, 9, 9}, {ICONS, 61, 0, 9, 9}, {ICONS, 160, 0, 9, 9}, {ICONS, 169, 0, 9, 9},
+    {ICONS, 16, 9, 9, 9}, {ICONS, 25, 9, 9, 9}, {ICONS, 34, 9, 9, 9},
+    {ICONS, 16, 27, 9, 9}, {ICONS, 61, 27, 9, 9}, {ICONS, 52, 27, 9, 9},
+    {WIDGETS, 0, 46, 200, 20}, {WIDGETS, 0, 66, 200, 20}, {WIDGETS, 0, 86, 200, 20},
+    {ICONS, 0, 74, 182, 5}, {ICONS, 0, 79, 182, 5}, {ICONS, 0, 84, 182, 5}, {ICONS, 0, 89, 182, 5},
+    {ICONS, 0, 176, 10, 8}, {ICONS, 0, 184, 10, 8}, {ICONS, 0, 192, 10, 8}, {ICONS, 0, 200, 10, 8}, {ICONS, 0, 208, 10, 8}, {ICONS, 0, 216, 10, 8},
+    {ICONS, 25, 0, 9, 9}, {ICONS, 88, 0, 9, 9}, {ICONS, 97, 0, 9, 9}, {ICONS, 124, 0, 9, 9}, {ICONS, 133, 0, 9, 9},
+    {ICONS, 16, 18, 9, 9}, {ICONS, 25, 18, 9, 9}, {ICONS, 52, 9, 9, 9}, {ICONS, 88, 9, 9, 9}, {ICONS, 97, 9, 9, 9},
+    {ICONS, 133, 27, 9, 9}, {ICONS, 88, 27, 9, 9}, {ICONS, 97, 27, 9, 9}, {ICONS, 0, 0, 16, 16},
 };
 
 // FontRenderer's character table for ascii.png outside of 0x20..0x7E
@@ -179,33 +190,78 @@ bool GuiAssets::bake_packs(const std::vector<std::string>& archives) {
     }
 
     has_sprites = true;
-    uint32_t y = kSpriteY;
-    for (uint32_t s = 1; s <= kMaxGuiScale; ++s) {
-        Image icons, widgets;
-        const uint32_t want = (s == 1u) ? 256u : 512u;
-        if (!read_image(zips, "assets/minecraft/textures/gui/icons.png", want, icons) ||
-            !read_image(zips, "assets/minecraft/textures/gui/widgets.png", want, widgets)) {
-            has_sprites = false;
-            break;
-        }
-        uint32_t x = 0, row_h = 0;
-        for (int i = 0; i < SPRITE_COUNT; ++i) {
-            const SpriteSrc& r = kSrc[i];
-            const Image& im = r.widgets ? widgets : icons;
-            const float k = static_cast<float>(im.w) / 256.0f;
-            const uint32_t w = r.w * s, h = r.h * s;
-            if (x + w > kW) {
-                x = 0;
+    // The first HUD sprites share the left half with the fonts, later ones fill the right half
+    struct Shelf {
+        uint32_t x0, x1, x, y, row_h;
+        void place(uint32_t w, uint32_t h, uint32_t& out_x, uint32_t& out_y) {
+            if (x + w > x1) {
+                x = x0;
                 y += row_h + 1u;
                 row_h = 0;
             }
-            resample(im, r.x * k, r.y * k, r.w * k, r.h * k, pixels, kW, x, y, w, h);
-            sprites_[s - 1u][i] = {static_cast<uint16_t>(x), static_cast<uint16_t>(y),
-                                   static_cast<uint16_t>(w), static_cast<uint16_t>(h)};
+            out_x = x;
+            out_y = y;
             x += w + 1u;
             row_h = std::max(row_h, h);
         }
-        y += row_h + 1u;
+        void new_row() {
+            if (x == x0) return;
+            x = x0;
+            y += row_h + 1u;
+            row_h = 0;
+        }
+    };
+    Shelf left{0, kLeftW, 0, kSpriteY, 0}, right{kLeftW, kW, kLeftW, 0, 0}, potions{0, kLeftW, 0, kPotionY, 0};
+    for (uint32_t s = 1; s <= kMaxGuiScale; ++s) {
+        Image img[3];
+        const uint32_t want = (s == 1u) ? 256u : 512u;
+        if (!read_image(zips, "assets/minecraft/textures/gui/icons.png", want, img[ICONS]) ||
+            !read_image(zips, "assets/minecraft/textures/gui/widgets.png", want, img[WIDGETS]) ||
+            !read_image(zips, "assets/minecraft/textures/gui/container/inventory.png", want, img[INVENTORY])) {
+            has_sprites = false;
+            break;
+        }
+        for (int i = 0; i < SPRITE_COUNT; ++i) {
+            SpriteSrc r{INVENTORY, 0, 0, 18, 18};
+            if (i < POTION_FIRST) {
+                r = kSrc[i];
+            } else {
+                r.x = static_cast<uint16_t>(((i - POTION_FIRST) % 8) * 18);
+                r.y = static_cast<uint16_t>(198 + ((i - POTION_FIRST) / 8) * 18);
+            }
+            Shelf& shelf = i < BUTTON_OFF ? left : i < POTION_FIRST ? right : potions;
+            const Image& im = img[r.from];
+            const float k = static_cast<float>(im.w) / 256.0f;
+            const uint32_t w = r.w * s, h = r.h * s;
+            uint32_t x = 0, y = 0;
+            shelf.place(w, h, x, y);
+            resample(im, r.x * k, r.y * k, r.w * k, r.h * k, pixels, kW, x, y, w, h);
+            sprites_[s - 1u][i] = {static_cast<uint16_t>(x), static_cast<uint16_t>(y),
+                                   static_cast<uint16_t>(w), static_cast<uint16_t>(h)};
+        }
+        left.new_row();
+        right.new_row();
+        potions.new_row();
+    }
+    if (right.y > kContY || potions.y > kH || left.y > kDynY) has_sprites = false;
+
+    const char* kDefaultSkins[2] = {"assets/minecraft/textures/entity/steve.png", "assets/minecraft/textures/entity/alex.png"};
+    for (uint32_t i = 0; i < 2u; ++i) {
+        Image im;
+        if (!read_image(zips, kDefaultSkins[i], 64u, im)) continue;
+        const std::vector<uint8_t> skin = normalize_skin(im.rgba, im.w, im.h, false);
+        if (!skin.empty()) set_face(i, skin.data());
+    }
+
+    for (const char* name : {"assets/minecraft/textures/blocks/fire_layer_1.png", "assets/minecraft/textures/block/fire_1.png"}) {
+        Image im;
+        if (!read_image(zips, name, 64u, im) || im.w == 0 || im.h < im.w * kFireFrames) continue;
+        for (uint32_t f = 0; f < kFireFrames; ++f) {
+            const Rect r = fire_frame(f);
+            const uint32_t from = f * (im.h / im.w) / kFireFrames;
+            resample(im, 0.0f, static_cast<float>(from * im.w), static_cast<float>(im.w), static_cast<float>(im.w), pixels, kW, r.x, r.y, r.w, r.h);
+        }
+        break;
     }
 
     destroy_stages.clear();
@@ -252,7 +308,8 @@ bool GuiAssets::bake_packs(const std::vector<std::string>& archives) {
 void GuiAssets::load(const std::string& pack_dir, const std::string& jar_path, const uint8_t (*font8x8)[8]) {
     bake_fallback(font8x8);
 
-    std::vector<std::string> archives;
+    std::vector<std::string>& archives = archives_;
+    archives.clear();
     if (!pack_dir.empty()) archives.push_back(pack_dir + "/Faithful 32x - 1.8.9.zip");
     archives.push_back("assets/packs/faithful_64.zip");
     if (!jar_path.empty()) archives.push_back(jar_path);
@@ -264,8 +321,8 @@ void GuiAssets::load(const std::string& pack_dir, const std::string& jar_path, c
         float ascii_w[256];
         Rect sprites[kMaxGuiScale][SPRITE_COUNT];
     };
-    const uint64_t key = fingerprint_files(fnv1a_str("SS_GUI_V1", 14695981039346656037ULL), archives);
-    const std::string path = cache_dir_path() + "/gui_v1.bin";
+    const uint64_t key = fingerprint_files(fnv1a_str("SS_GUI_V3", 14695981039346656037ULL), archives);
+    const std::string path = cache_dir_path() + "/gui_v3.bin";
     std::vector<uint8_t> blob;
     Header h{};
     bool hit = false;
@@ -295,6 +352,78 @@ void GuiAssets::load(const std::string& pack_dir, const std::string& jar_path, c
         atomic_write_file(path, blob.data(), blob.size());
     }
     unicode_fd_ = open((cache_dir_path() + "/gui_unicode_v1.bin").c_str(), O_RDONLY | O_CLOEXEC);
+}
+
+bool GuiAssets::potion_sprite(int id, Sprite& out) {
+    // Column and row in the 8x3 grid of inventory.png, by effect id
+    static constexpr int8_t kIcon[24] = {-1, 0, 1, 2, 3, 4, -1, -1, 10, 11, 7, 14, 15, 16, 8, 13, 12, 9, 5, 6, 17, 23, 18, -1};
+    if (id < 1 || id > 22 || kIcon[id] < 0) return false;
+    out = static_cast<Sprite>(POTION_FIRST + kIcon[id]);
+    return true;
+}
+
+bool GuiAssets::load_container(const std::string& name, uint32_t gui_scale) {
+    const uint32_t s = std::clamp(gui_scale, 1u, kMaxGuiScale);
+    if (name == container_ && s == container_scale_) return container_ok_;
+    container_ = name;
+    container_scale_ = s;
+    container_ok_ = false;
+
+    const uint32_t w = 256u * s, h = kContRows * s;
+    const size_t bytes = static_cast<size_t>(w) * h * 4u;
+    const std::string path = cache_dir_path() + "/gui_c1_" + name + "_" + std::to_string(s) + ".bin";
+    const uint64_t key = fingerprint_files(fnv1a_str("SS_GUI_C1", 14695981039346656037ULL), archives_);
+    std::vector<uint8_t> blob;
+    uint64_t have = 0;
+    if (read_cache_file(path, blob) && blob.size() == sizeof(key) + bytes) std::memcpy(&have, blob.data(), sizeof(have));
+    if (have != key) {
+        std::vector<ZipArchive> zips;
+        for (const std::string& a : archives_) {
+            ZipArchive z;
+            if (z.open(a)) zips.push_back(std::move(z));
+        }
+        Image im;
+        if (!read_image(zips, ("assets/minecraft/textures/gui/container/" + name + ".png").c_str(), s == 1u ? 256u : 512u, im)) return false;
+        const float k = static_cast<float>(im.w) / 256.0f;
+        blob.assign(sizeof(key), 0u);
+        std::vector<uint8_t> px(bytes);
+        resample(im, 0, 0, static_cast<float>(im.w), static_cast<float>(kContRows) * k, px, w, 0, 0, w, h);
+        std::memcpy(blob.data(), &key, sizeof(key));
+        blob.insert(blob.end(), px.begin(), px.end());
+        atomic_write_file(path, blob.data(), blob.size());
+    }
+    for (uint32_t y = 0; y < h; ++y) {
+        std::memcpy(&pixels[(static_cast<size_t>(kContY + y) * kW + kContX) * 4u], blob.data() + sizeof(key) + static_cast<size_t>(y) * w * 4u, static_cast<size_t>(w) * 4u);
+    }
+    static_assert(kContX + kContW <= kW && kContY + kContRows * kMaxGuiScale <= kH);
+    dirty.push_back({kContX, kContY, static_cast<uint16_t>(w), static_cast<uint16_t>(h)});
+    container_ok_ = true;
+    return true;
+}
+
+GuiAssets::Rect GuiAssets::container_part(uint32_t x, uint32_t y, uint32_t w, uint32_t h) const {
+    const uint32_t s = container_scale_;
+    return {static_cast<uint16_t>(kContX + x * s), static_cast<uint16_t>(kContY + y * s), static_cast<uint16_t>(w * s), static_cast<uint16_t>(h * s)};
+}
+
+GuiAssets::Rect GuiAssets::face(uint32_t index) const {
+    const uint32_t i = index < kMaxFaces ? index : 0u;
+    return {static_cast<uint16_t>((i % 128u) * 8u), static_cast<uint16_t>(kFaceY + (i / 128u) * 8u), 8, 8};
+}
+
+void GuiAssets::set_face(uint32_t index, const uint8_t* rgba) {
+    if (index >= kMaxFaces || !rgba) return;
+    const Rect r = face(index);
+    for (uint32_t y = 0; y < 8u; ++y) {
+        for (uint32_t x = 0; x < 8u; ++x) {
+            const uint8_t* base = rgba + ((8u + y) * 64u + 8u + x) * 4u;
+            const uint8_t* hat = rgba + ((8u + y) * 64u + 40u + x) * 4u;
+            uint8_t* d = &pixels[(static_cast<size_t>(r.y + y) * kW + r.x + x) * 4u];
+            std::memcpy(d, hat[3] >= 128u ? hat : base, 3u);
+            d[3] = 255u;
+        }
+    }
+    dirty.push_back(r);
 }
 
 const GuiAssets::DynGlyph& GuiAssets::dynamic_glyph(uint32_t cp) {

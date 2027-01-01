@@ -168,6 +168,7 @@ uniform mat4 uLightVP;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform vec3 uGroundBounce;
+layout(location = 30) uniform vec3 uMinLight = vec3(0.014, 0.018, 0.028);
 uniform float uTorchFlicker;
 uniform float uChunkFade;
 uniform float uTime;
@@ -278,7 +279,7 @@ void main() {
             }
         }
     }
-    vAmb = (skyAmb * (ambFloor + (1.0 - ambFloor) * skyLin) + vec3(0.014, 0.018, 0.028)) * ao + vtxDyn;
+    vAmb = (skyAmb * (ambFloor + (1.0 - ambFloor) * skyLin) + uMinLight) * ao + vtxDyn;
     vBlkSun = vec2(blkLin * uTorchFlicker * 3.1, clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0) * cloudVis);
     vFlags = texFlags;
     vec3 tint = vec3(
@@ -882,6 +883,7 @@ uniform vec3 uSunColor;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform vec3 uGroundBounce;
+layout(location = 30) uniform vec3 uMinLight = vec3(0.014, 0.018, 0.028);
 uniform vec2 uFogParams;
 uniform float uUnderwater;
 uniform float uTime;
@@ -989,7 +991,7 @@ void main() {
     float hemi = norm.y * 0.5 + 0.5;
     vec3 coolTint = mix(vec3(1.0), vec3(0.92, 0.96, 1.08), uDayFactor * 0.55);
     vec3 skyAmb = mix(uGroundBounce * 1.05, (uSkyZenith * 0.46 + uSkyHorizon * 0.48) * coolTint, 0.25 + 0.75 * hemi);
-    vec3 ambient = (skyAmb * (0.09 + 0.91 * skyLin) + vec3(0.014, 0.018, 0.028)) * ao;
+    vec3 ambient = (skyAmb * (0.09 + 0.91 * skyLin) + uMinLight) * ao;
     vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * uTorchFlicker * 3.1);
     vec3 dynAdd = vec3(0.0);
     if (uDynLightCount > 0) {
@@ -1183,6 +1185,7 @@ uniform vec3 uSunColor;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform vec3 uGroundBounce;
+layout(location = 30) uniform vec3 uMinLight = vec3(0.014, 0.018, 0.028);
 uniform vec2 uFogParams;
 uniform float uTime;
 uniform float uTorchFlicker;
@@ -1248,7 +1251,7 @@ void main() {
     }
     vPos = pos;
     vUVLayer = vec3(aUV0 + aUVSize * c, float(baseLayer));
-    vAmb = (skyAmb * (0.09 + 0.91 * skyLin) + vec3(0.014, 0.018, 0.028)) * ao;
+    vAmb = (skyAmb * (0.09 + 0.91 * skyLin) + uMinLight) * ao;
     vBlkSun = vec2(blkLin * uTorchFlicker * 3.1, clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0));
     vWaterDepth = mix(mix(aUV0.x, aUV0.y, c.y), mix(aUVSize.x, aUVSize.y, c.y), c.x);
     vN = norm;
@@ -1348,10 +1351,10 @@ void main() {
             float f1 = 1.0 - max(dot(N, V), 0.02);
             float f2 = f1 * f1;
             vec3 R = reflect(-V, N);
-            vec3 tintAbs = mix(vec3(0.012, 0.075, 0.17), vec3(0.055, 0.24, 0.39), absorb.g);
+            vec3 tintAbs = mix(vec3(0.008, 0.070, 0.17), vec3(0.030, 0.235, 0.36), absorb.g);
             vec3 deepWater = tintAbs * (vAmb * 1.65 + uSunColor * sunVis * 0.28 + blockCol * 0.22);
             vec3 baseWater = deepWater * (0.92 + 0.16 * w.r) + vTintLin * ((vAmb + uSunColor * (sunVis * ndl * 0.50)) * 0.14);
-            float wFres = clamp(0.08 + 0.68 * (f2 * f2), 0.08, 0.76);
+            float wFres = clamp(0.06 + 0.80 * (f2 * f2), 0.06, 0.84);
             vec3 reflCol = mix(uSkyHorizon * 0.92, uSkyZenith * 1.12, clamp(R.y * 1.2, 0.0, 1.0));
             vec3 H = normalize(uSunDir + V);
             float ndh = max(dot(N, H), 0.0);
@@ -1359,7 +1362,7 @@ void main() {
             float sunGlint = (0.00291 / max(d * d, 1e-4)) * ndl * sunVis;
             lit = mix(baseWater, reflCol, wFres) + uSunColor * min(sunGlint, 1.8) + blockCol * 0.10;
             lit = mix(lit, vec3(0.92, 0.96, 1.0) * (vAmb * 1.1 + uSunColor * sunVis * 0.45), foam * 0.74);
-            outAlpha = clamp(mix(0.32, 0.88, clamp(1.0 - absorb.b + wFres * 0.52, 0.0, 1.0)) + foam * 0.36, 0.0, 0.94);
+            outAlpha = clamp(mix(0.44, 0.92, clamp(1.0 - absorb.b + wFres * 0.52, 0.0, 1.0)) + foam * 0.36, 0.0, 0.94);
         }
     } else {
         vec4 alb = texture(uAlbedoArray, vUVLayer);
@@ -1368,8 +1371,14 @@ void main() {
         float f2 = f1 * f1;
         vec3 R = reflect(-V, vN);
         vec3 envSky = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 0.8 + 0.2, 0.0, 1.0));
-        lit = mix(alb.rgb * (vAmb + uSunColor * (sunVis * ndl * 0.8) + blockCol), envSky * 0.82, 0.14 + 0.42 * (f2 * f2 * f1));
-        outAlpha = max(0.16, alb.a * 0.38);
+        // The texture decides what is see-through: frames and frost stay solid, clear panes show only the sky's reflection
+        float refl = (0.02 + 0.32 * (f2 * f2 * f1)) * sunVis;
+        // Colors this pale wash out under the sun, so they get a little more color and a little less light
+        alb.rgb = max(mix(vec3(dot(alb.rgb, vec3(0.2126, 0.7152, 0.0722))), alb.rgb, 1.45), vec3(0.0));
+        float a = clamp(alb.a * 1.08, 0.0, 1.0);
+        vec3 body = alb.rgb * (vAmb + uSunColor * (sunVis * (ndl * 0.42 + 0.10)) + blockCol);
+        outAlpha = 1.0 - (1.0 - a) * (1.0 - refl);
+        lit = (body * (a * (1.0 - refl)) + envSky * 0.9 * refl) / max(outAlpha, 1e-3);
     }
 
     lit = mix(lit, vFogRGBA.rgb, vFogRGBA.a);
@@ -1992,7 +2001,8 @@ const char* kOutlineVS = R"GLSL(#version 460 core
 uniform mat4 uVP;
 uniform vec3 uLo;
 uniform vec3 uHi;
-const int E[24] = int[24](0,1, 2,3, 4,5, 6,7,  0,2, 1,3, 4,6, 5,7,  0,4, 1,5, 2,6, 3,7);
+const int E[60] = int[60](0,1, 2,3, 4,5, 6,7,  0,2, 1,3, 4,6, 5,7,  0,4, 1,5, 2,6, 3,7,
+                          1,3,5, 5,3,7,  0,4,2, 2,4,6,  2,6,3, 3,6,7,  0,1,4, 4,1,5,  4,5,6, 6,5,7,  0,2,1, 1,2,3);
 void main() {
     int c = E[gl_VertexID];
     gl_Position = uVP * vec4(mix(uLo, uHi, vec3(float(c & 1), float((c >> 1) & 1), float(c >> 2))), 1.0);
@@ -2001,7 +2011,8 @@ void main() {
 
 const char* kOutlineFS = R"GLSL(#version 460 core
 layout(location = 0) out vec4 outColor;
-void main() { outColor = vec4(0.0, 0.0, 0.0, 0.4); }
+uniform vec4 uColor;
+void main() { outColor = uColor; }
 )GLSL";
 
 std::string build_resolve_fxaa_fast_fs() {
@@ -2830,7 +2841,7 @@ void compute_sun_and_sky(float time_ticks, int dim, float wetness, float snow_am
         sky_zen = night_zen * (1 - day_factor) + zen * day_factor;
         sky_hor = night_hor * (1 - day_factor) + hor * day_factor;
         // Strong enough that a sunlit face shows about the pack's own color, not a washed-out one
-        const Vec3 day_sun{1.66f, 1.56f, 1.40f};
+        const Vec3 day_sun{1.72f, 1.55f, 1.30f};
         const Vec3 gold_sun{2.10f, 0.95f, 0.38f};
         sun_col = (day_sun * (1 - sunset) + gold_sun * sunset) * day_factor;
         ground_col = Vec3{0.14f, 0.13f, 0.10f} * day_factor + Vec3{0.01f, 0.012f, 0.02f};
@@ -3802,6 +3813,7 @@ void build_textured_section_mesh_padded(
                         emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 0.9375f, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz);
                         break;
                     case SHAPE_CHEST: {
+                        if (meta & 8) break;  // not a real one: the lid is moving, and the entity renderer draws this chest
                         const uint16_t top_l = pal.layer_for_face(st, FACE_POS_Y);
                         const uint16_t front_l = pal.layer_for_face(st, FACE_POS_Z);
                         const uint16_t side_l = pal.layer_for_face(st, FACE_POS_X);
@@ -3815,7 +3827,7 @@ void build_textured_section_mesh_padded(
                         }
                         if (!opts.simple_block_entities) {
                             const uint32_t latch_at = uniform_ao_tint(3, 0xD8D8D8u);
-                            const uint16_t iron_st = (42u << 4);
+                            const uint16_t iron_st = (st >> 4) == 130 ? (41u << 4) : (42u << 4);
                             if (front_face == FACE_POS_Z)      emit_full_box(out, BLK_KIND_OPAQUE, iron_st, fx + 0.4375f, fy + 0.4375f, z1, fx + 0.5625f, fy + 0.6875f, z1 + 0.0625f, pal, lp, latch_at, false);
                             else if (front_face == FACE_NEG_Z) emit_full_box(out, BLK_KIND_OPAQUE, iron_st, fx + 0.4375f, fy + 0.4375f, z0 - 0.0625f, fx + 0.5625f, fy + 0.6875f, z0, pal, lp, latch_at, false);
                             else if (front_face == FACE_POS_X) emit_full_box(out, BLK_KIND_OPAQUE, iron_st, x1, fy + 0.4375f, fz + 0.4375f, x1 + 0.0625f, fy + 0.6875f, fz + 0.5625f, pal, lp, latch_at, false);
@@ -3860,7 +3872,7 @@ void build_textured_section_mesh_padded(
                         const int bid = st >> 4;
                         if (bid == 63) {
                             emit_full_box(out, kind, st, fx + 0.4375f, fy, fz + 0.4375f, fx + 0.5625f, fy + 0.5625f, fz + 0.5625f, pal, lp, at);
-                            const bool ew = ((meta & 4) != 0);
+                            const bool ew = (((meta + 2) & 4) != 0);
                             if (ew) emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.5625f, fz + 0.0625f, fx + 0.5625f, fy + 1.0625f, fz + 0.9375f, pal, lp, at);
                             else    emit_full_box(out, kind, st, fx + 0.0625f, fy + 0.5625f, fz + 0.4375f, fx + 0.9375f, fy + 1.0625f, fz + 0.5625f, pal, lp, at);
                         } else {
@@ -4043,6 +4055,7 @@ void build_textured_section_mesh_padded(
                         break;
                     }
                     case SHAPE_SKULL: {
+                        if (!opts.skull_blocks) break;  // EntityRenderer draws them with their skins
                         const uint16_t top_l = pal.layer_for_face(st, FACE_POS_Y);
                         const uint16_t front_l = pal.layer_for_face(st, FACE_POS_Z);
                         const uint16_t side_l = pal.layer_for_face(st, FACE_POS_X);
@@ -4171,7 +4184,7 @@ void TexturedMesherPool::start(const BlockPalette* palette, size_t num_threads) 
     stop_flag_.store(false, std::memory_order_release);
     workers_.reserve(num_threads);
     for (size_t i = 0; i < num_threads; ++i) {
-        workers_.emplace_back(&TexturedMesherPool::worker_loop, this);
+        workers_.emplace_back(&TexturedMesherPool::worker_loop, this, i);
     }
 }
 
@@ -4189,6 +4202,7 @@ void TexturedMesherPool::clear_queues() {
     {
         std::lock_guard<std::mutex> lk(job_mu_);
         job_queue_.clear();
+        urgent_queue_.clear();
     }
     {
         std::lock_guard<std::mutex> lk(done_mu_);
@@ -4199,9 +4213,16 @@ void TexturedMesherPool::clear_queues() {
 void TexturedMesherPool::enqueue(ChunkWorld::DirtyTexturedSnapshot&& snap, const TexturedMeshOptions& opts) {
     {
         std::lock_guard<std::mutex> lk(job_mu_);
-        job_queue_.push_back({std::move(snap), opts});
+        if (snap.urgent) {
+            // The waiting job for this section would only build what has just become outdated
+            std::erase_if(job_queue_, [&](const Job& j) { return j.snap.key == snap.key; });
+            std::erase_if(urgent_queue_, [&](const Job& j) { return j.snap.key == snap.key; });
+            urgent_queue_.push_back({std::move(snap), opts});
+        } else {
+            job_queue_.push_back({std::move(snap), opts});
+        }
     }
-    job_cv_.notify_one();
+    job_cv_.notify_all();
 }
 
 void TexturedMesherPool::drain_completed(size_t max_count, std::vector<CompletedTexturedMesh>& out) {
@@ -4223,10 +4244,35 @@ bool TexturedMesherPool::try_pop_completed(CompletedTexturedMesh& out) {
 
 size_t TexturedMesherPool::pending_jobs() const {
     std::lock_guard<std::mutex> lk(job_mu_);
-    return job_queue_.size();
+    return job_queue_.size() + urgent_queue_.size();
 }
 
-void TexturedMesherPool::worker_loop() {
+namespace {
+
+uint64_t hash_mesh(const TexturedMeshData& md) {
+    uint64_t h = 0x9E3779B97F4A7C15ULL ^ md.vis_mask;
+    auto add = [&](const std::vector<TexturedQuad>& v) {
+        h = (h ^ v.size()) * 0xBF58476D1CE4E5B9ULL;
+        const auto* p = reinterpret_cast<const uint8_t*>(v.data());
+        for (size_t n = v.size() * sizeof(TexturedQuad); n >= 8u; n -= 8u, p += 8) {
+            uint64_t w;
+            std::memcpy(&w, p, 8u);
+            h = (h ^ w) * 0x94D049BB133111EBULL;
+            h ^= h >> 31u;
+        }
+    };
+    static_assert(sizeof(TexturedQuad) % 8u == 0u);
+    for (const auto& f : md.op_face) add(f);
+    add(md.cutout_culled);
+    add(md.cutout);
+    add(md.flora);
+    add(md.translucent);
+    return h;
+}
+
+}  // namespace
+
+void TexturedMesherPool::worker_loop(size_t index) {
     setpriority(PRIO_PROCESS, 0, 10);
 #ifdef SCHED_BATCH
     {
@@ -4239,17 +4285,21 @@ void TexturedMesherPool::worker_loop() {
         {
             std::unique_lock<std::mutex> lk(job_mu_);
             job_cv_.wait(lk, [&]() {
-                return stop_flag_.load(std::memory_order_acquire) || !job_queue_.empty();
+                // The second worker only helps with a backlog. In normal play one leaves more of the 6 watts to the GPU.
+                return stop_flag_.load(std::memory_order_acquire) || !urgent_queue_.empty() || job_queue_.size() > (index == 0 ? 0u : 3u);
             });
             if (stop_flag_.load(std::memory_order_acquire)) break;
-            job = std::move(job_queue_.front());
-            job_queue_.pop_front();
+            std::deque<Job>& q = urgent_queue_.empty() ? job_queue_ : urgent_queue_;
+            job = std::move(q.front());
+            q.pop_front();
         }
         CompletedTexturedMesh done;
         done.key = job.snap.key;
         done.generation = job.snap.generation;
+        done.seq = job.snap.seq;
         build_textured_section_mesh_padded(job.snap.padded, job.snap.key.cx, job.snap.key.sy, job.snap.key.cz,
                                            *palette_, done.data, job.opts);
+        done.hash = hash_mesh(done.data);
         {
             std::lock_guard<std::mutex> lk(done_mu_);
             done_queue_.push_back(std::move(done));
@@ -4531,11 +4581,12 @@ bool TexturedWorldRenderer::create_shaders() {
         crack_u_hi_ = gl::glGetUniformLocation(crack_prog_, "uHi");
         crack_u_stage_ = gl::glGetUniformLocation(crack_prog_, "uStage");
     }
-    outline_prog_ = gl::build_or_load_cached_program("tworld_outline_v1", kOutlineVS, kOutlineFS);
+    outline_prog_ = gl::build_or_load_cached_program("tworld_outline_v2", kOutlineVS, kOutlineFS);
     if (outline_prog_) {
         outline_u_vp_ = gl::glGetUniformLocation(outline_prog_, "uVP");
         outline_u_lo_ = gl::glGetUniformLocation(outline_prog_, "uLo");
         outline_u_hi_ = gl::glGetUniformLocation(outline_prog_, "uHi");
+        outline_u_color_ = gl::glGetUniformLocation(outline_prog_, "uColor");
     }
     return true;
 }
@@ -5197,8 +5248,15 @@ void TexturedWorldRenderer::upsert_empty_air_section(const SectionKey& key) {
     link_neighbors(idx);
 }
 
-void TexturedWorldRenderer::upsert_section(const SectionKey& key, const TexturedMeshData& md, float now_sec) {
+void TexturedWorldRenderer::upsert_section(const SectionKey& key, const TexturedMeshData& md, float now_sec, uint64_t hash) {
     if (!streaming_) return;
+    if (hash != 0u) {
+        if (const auto same = section_map_.find(key); same != section_map_.end()) {
+            TexturedSectionMesh& sm = sections_[same->second];
+            // A neighbor changed but nothing in here did: keep the buffers and the shadow map
+            if (sm.alive && !sm.is_air_only && sm.mesh_hash == hash) return;
+        }
+    }
     if (md.empty()) {
         upsert_empty_air_section(key);
         return;
@@ -5235,6 +5293,7 @@ void TexturedWorldRenderer::upsert_section(const SectionKey& key, const Textured
     sm.vis_mask = md.vis_mask;
     sm.is_air_only = false;
     sm.alive = true;
+    sm.mesh_hash = hash;
     sm.spawn_sec = is_new ? now_sec : -10.0f;
     sm.occ_group = occ_group_for(key);
     if (is_new) link_neighbors(idx);
@@ -6386,6 +6445,18 @@ void TexturedWorldRenderer::draw_translucent_pass(const TexturedFrameParams& p,
     stats.cpu_submit_ns += (now_ns() - t0);
 }
 
+void TexturedWorldRenderer::set_min_light(float brightness) {
+    if (brightness == min_light_) return;
+    min_light_ = brightness;
+    const float add = brightness * brightness * 1.1f;
+    for (uint32_t prog : {op_prog_, op_fx_prog_, op_bal_prog_, op_bal_direct_prog_, op_bal_dyn_prog_, op_bal_dyn_direct_prog_, op_pvp_prog_, op_pvp_direct_prog_,
+                          op_pvp_dyn_prog_, op_pvp_dyn_direct_prog_, cu_prog_, cu_direct_prog_, cu_pvp_prog_, cu_pvp_direct_prog_, tr_prog_, tr_direct_prog_}) {
+        if (!prog || gl::glGetUniformLocation(prog, "uMinLight") < 0) continue;
+        gl::glUseProgram(prog);
+        gl::glUniform3f(30, 0.014f + add, 0.018f + add, 0.028f + add);
+    }
+}
+
 void TexturedWorldRenderer::upload_destroy_stages(const std::vector<uint8_t>& rgba, uint32_t res) {
     if (res == 0u || rgba.size() != static_cast<size_t>(res) * res * 40u) return;
     if (crack_tex_) gl::glDeleteTextures(1, &crack_tex_);
@@ -6402,15 +6473,15 @@ void TexturedWorldRenderer::upload_destroy_stages(const std::vector<uint8_t>& rg
 
 void TexturedWorldRenderer::draw_block_overlays(const TexturedFrameParams& p, TexturedRenderStats& stats) {
     const bool crack = crack_prog_ && crack_tex_ && crack_progress_ > 0.0f && !crack_shape_.empty();
-    const bool outline = outline_prog_ && outline_active_;
-    if (!crack && !outline) return;
+    const bool outline = outline_prog_ && outline_active_ && (outline_style_.line_alpha > 0.0f || outline_style_.fill_alpha > 0.0f);
+    if (!crack && !outline && other_cracks_.empty()) return;
 
     gl::glEnable(GL_DEPTH_TEST);
     gl::glDepthFunc(GL_GEQUAL);
     gl::glDepthMask(GL_FALSE);
     gl::glEnable(GL_BLEND);
     gl::glBindVertexArray(dummy_vao_);
-    if (crack) {
+    if (crack || (!other_cracks_.empty() && crack_prog_ && crack_tex_)) {
         // RenderGlobal.preRenderDamagedBlocks: result = 2 * overlay * block
         gl::glBlendFunc(GL_DST_COLOR, GL_SRC_COLOR);
         gl::glEnable(GL_CULL_FACE);
@@ -6418,25 +6489,40 @@ void TexturedWorldRenderer::draw_block_overlays(const TexturedFrameParams& p, Te
         gl::glBindTextureUnit(0, crack_tex_);
         gl::glUseProgram(crack_prog_);
         gl::glUniformMatrix4fv(crack_u_vp_, 1, GL_FALSE, p.view_proj.m);
-        gl::glUniform1f(crack_u_stage_, static_cast<float>(std::clamp(static_cast<int>(crack_progress_ * 10.0f) - 1, 0, 9)));
-        for (const AABB& b : crack_shape_) {
-            gl::glUniform3f(crack_u_lo_, static_cast<float>(b.min_x), static_cast<float>(b.min_y), static_cast<float>(b.min_z));
-            gl::glUniform3f(crack_u_hi_, static_cast<float>(b.max_x), static_cast<float>(b.max_y), static_cast<float>(b.max_z));
-            gl::glDrawArrays(GL_TRIANGLES, 0, 36);
-            ++stats.draw_calls;
-        }
+        auto draw_shape = [&](const SmallBoxList& shape, int stage) {
+            gl::glUniform1f(crack_u_stage_, static_cast<float>(std::clamp(stage, 0, 9)));
+            for (const AABB& b : shape) {
+                gl::glUniform3f(crack_u_lo_, static_cast<float>(b.min_x), static_cast<float>(b.min_y), static_cast<float>(b.min_z));
+                gl::glUniform3f(crack_u_hi_, static_cast<float>(b.max_x), static_cast<float>(b.max_y), static_cast<float>(b.max_z));
+                gl::glDrawArrays(GL_TRIANGLES, 0, 36);
+                ++stats.draw_calls;
+            }
+        };
+        if (crack) draw_shape(crack_shape_, static_cast<int>(crack_progress_ * 10.0f) - 1);
+        for (const auto& [shape, stage] : other_cracks_) draw_shape(shape, stage);
     }
     if (outline) {
         constexpr double kGrow = 0.0020000000949949026;
         gl::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        gl::glLineWidth(2.0f);
+        gl::glLineWidth(outline_style_.width);
         gl::glUseProgram(outline_prog_);
         gl::glUniformMatrix4fv(outline_u_vp_, 1, GL_FALSE, p.view_proj.m);
         const AABB& b = outline_box_;
         gl::glUniform3f(outline_u_lo_, static_cast<float>(b.min_x - kGrow), static_cast<float>(b.min_y - kGrow), static_cast<float>(b.min_z - kGrow));
         gl::glUniform3f(outline_u_hi_, static_cast<float>(b.max_x + kGrow), static_cast<float>(b.max_y + kGrow), static_cast<float>(b.max_z + kGrow));
-        gl::glDrawArrays(GL_LINES, 0, 24);
-        ++stats.draw_calls;
+        const Vec3 c = outline_style_.color;
+        if (outline_style_.line_alpha > 0.0f) {
+            gl::glUniform4f(outline_u_color_, c.x, c.y, c.z, outline_style_.line_alpha);
+            gl::glDrawArrays(GL_LINES, 0, 24);
+            ++stats.draw_calls;
+        }
+        if (outline_style_.fill_alpha > 0.0f) {
+            gl::glUniform4f(outline_u_color_, c.x, c.y, c.z, outline_style_.fill_alpha);
+            gl::glEnable(GL_CULL_FACE);
+            gl::glCullFace(GL_BACK);
+            gl::glDrawArrays(GL_TRIANGLES, 24, 36);
+            ++stats.draw_calls;
+        }
     }
     gl::glDisable(GL_BLEND);
     gl::glDepthMask(GL_TRUE);
