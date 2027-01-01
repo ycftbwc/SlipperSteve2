@@ -204,6 +204,8 @@ public:
     void build_padded_textured_snapshot(int32_t cx, int32_t sy, int32_t cz, PaddedTexturedSection& out) const;
 
     size_t chunk_count() const { return chunks_.size(); }
+    /// How long a new column waits for its neighbors before it is built.
+    void set_settle_time(uint64_t ns) { settle_ns_ = ns; }
     bool has_section(const SectionKey& k) const {
         const auto it = chunks_.find({k.cx, k.cz});
         return it != chunks_.end() && k.sy >= 0 && k.sy < 16 && it->second.sections[k.sy] != nullptr;
@@ -246,6 +248,7 @@ private:
     std::unordered_map<ChunkCoord, ChunkColumn16, ChunkCoordHash> chunks_;
     mutable ChunkCacheSlot chunk_cache_[4]{};
     uint32_t snapshot_seq_ = 0;
+    uint64_t settle_ns_ = 0;
     std::vector<SectionKey> unloaded_sections_;
     std::vector<SectionKey> air_sections_;
     std::vector<DirtyCandidate> dirty_candidates_;

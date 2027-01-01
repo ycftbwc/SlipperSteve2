@@ -562,7 +562,7 @@ void ChunkWorld::pop_dirty_snapshots(
         // Every neighbor that arrives changes the faces at the border. A new column waits a moment for all four
         // instead of being built up to five times.
         const int32_t cx = coord.cx, cz = coord.cz;
-        const bool settled = now - col.loaded_ns > 150000000ULL ||
+        const bool settled = now - col.loaded_ns >= settle_ns_ ||
                              (chunks_.contains({cx + 1, cz}) && chunks_.contains({cx - 1, cz}) && chunks_.contains({cx, cz + 1}) && chunks_.contains({cx, cz - 1}));
         while (dm != 0u) {
             const int sy = __builtin_ctz(static_cast<unsigned>(dm));

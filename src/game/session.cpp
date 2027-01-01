@@ -79,7 +79,6 @@ void GameSession::start(const Config& cfg) {
     chat_log_.clear();
     chat_open_ = false;
     own_name_ = cfg.username;
-    last_rx_ns_ = 0;
     has_tab_matches_ = false;
     ++chat_version_;
     pending_auto_cmds_ = cfg.auto_cmds;
@@ -1483,7 +1482,6 @@ void GameSession::drain_rx_only(uint64_t now_ns_val, const Config& cfg) {
     if (!active_ || !net_.has_incoming()) return;
     last_update_ns_ = now_ns_val;
     chat_compact_ = cfg.chat_compact;
-    last_rx_ns_ = now_ns_val;
     net_.drain_incoming(rx_scratch_);
     if (rx_scratch_.empty()) return;
     {

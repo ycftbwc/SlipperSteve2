@@ -3325,7 +3325,7 @@ void test_server_lookup() {
     m[3] = 0x80;
     m[7] = 1;  // one answer
     const size_t example = 12u + 11u + 5u;  // "example.com" inside the question
-    for (const uint8_t v : {0xC0, 0x0C, 0, 33, 0, 1, 0, 0, 0, 60, 0, 11, 0, 0, 0, 5, 0x63, 0xE2, 2, 'm', 'c', 0xC0, static_cast<int>(example)}) m.push_back(static_cast<uint8_t>(v));
+    for (const int v : {0xC0, 0x0C, 0, 33, 0, 1, 0, 0, 0, 60, 0, 11, 0, 0, 0, 5, 0x63, 0xE2, 2, 0x6D, 0x63, 0xC0, static_cast<int>(example)}) m.push_back(static_cast<uint8_t>(v));
     std::string host;
     uint16_t port = 0;
     SS_CHECK(ss::parse_srv_answer(m.data(), m.size(), 0x1234, host, port) && host == "mc.example.com" && port == 25570);

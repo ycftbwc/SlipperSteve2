@@ -720,6 +720,7 @@ REAL_SKINS: list[str] = []
 
 
 GALLERY = False
+HIT_EVERY = int(__import__('os').environ.get('MOCK_HIT_EVERY', '40'))  # ticks between hits in the gallery
 CAPES: list = []
 
 
@@ -869,8 +870,8 @@ class ClientSession:
                     if t % 60 == 10:
                         self.send_packet(0x2C, pack_varint(900 + t) + b"\x01" + struct.pack(">iii", F(-14), F(64), F(4)))
                         self.send_packet(0x25, pack_varint(500) + pack_pos(3, 63, -17) + bytes([6]))
-                    if t % 40 == 30:  # hit from the left, then from the right
-                        side = 1 if t % 80 == 30 else -1
+                    if t % HIT_EVERY == HIT_EVERY - 1:  # hit from the left, then from the right
+                        side = 1 if t % (2 * HIT_EVERY) < HIT_EVERY else -1
                         self.send_packet(0x1A, struct.pack(">ib", 1, 2))
                         self.send_packet(0x12, pack_varint(1) + struct.pack(">hhh", 2400 * side, 1500, 0))
                 except OSError:

@@ -478,6 +478,7 @@ void NetClient::start_connect(const std::string& host, uint16_t port, const std:
     state_.store(static_cast<int>(NetState::Connecting), std::memory_order_release);
     compression_threshold_.store(-1, std::memory_order_release);
     rx_packets_.store(0, std::memory_order_relaxed);
+    last_rx_ns_.store(0, std::memory_order_relaxed);
     tx_packets_.store(0, std::memory_order_relaxed);
     keepalives_echoed_.store(0, std::memory_order_relaxed);
     tx_confirms_fast_echoed_.store(0, std::memory_order_relaxed);
@@ -1086,6 +1087,7 @@ void NetClient::io_loop() {
                                 if (pr == 0) break;
 
                                 rx_packets_.fetch_add(1, std::memory_order_relaxed);
+                                last_rx_ns_.store(now_ns(), std::memory_order_relaxed);
                                 const NetState cur_st = static_cast<NetState>(state_.load(std::memory_order_acquire));
 
                                 if (cur_st == NetState::Login) {

@@ -1041,6 +1041,7 @@ int main(int argc, char** argv) {
     };
 
     ss::ChunkWorld world;
+    world.set_settle_time(150000000ULL);
     ss::ChunkMesherPool mesher;
     ss::TexturedMesherPool tmesher;
     std::vector<ss::ChunkWorld::DirtySnapshot> dirty_snaps;

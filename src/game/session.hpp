@@ -98,7 +98,7 @@ public:
     NetState net_state() const { return net_.state(); }
     std::string kick_reason() const { return net_.kick_reason(); }
     /// Time of the last packet, to notice a server that stopped answering.
-    uint64_t last_rx_ns() const { return last_rx_ns_; }
+    uint64_t last_rx_ns() const { return net_.last_rx_ns(); }
     int32_t net_tcp_rtt_ms() const { return net_.tcp_rtt_ms(); }
     /// PlayerControllerMP.getBlockReachDistance and EntityRenderer.getMouseOver
     double block_reach() const { return (gamemode == 1) ? 5.0 : 4.5; }
@@ -324,7 +324,6 @@ private:
     bool chat_open_ = false;
     std::deque<ChatLine> chat_log_;
     std::string own_name_;
-    uint64_t last_rx_ns_ = 0;
     bool chat_compact_ = true;
     uint64_t chat_version_ = 1;
     uint64_t chat_serial_ = 0;
