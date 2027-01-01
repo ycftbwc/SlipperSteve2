@@ -3848,11 +3848,14 @@ void build_textured_section_mesh_padded(
                             emit_full_box(out, kind, st, fx + 0.4375f, fy, fz, fx + 0.5625f, fy + 1.0f, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz, stacked);
                             emit_full_box(out, kind, st, fx, fy, fz + 0.4375f, fx + 1.0f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz, stacked);
                         } else {
-                            emit_full_box(out, kind, st, fx + 0.4375f, fy, fz + 0.4375f, fx + 0.5625f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz, stacked);
-                            if (px) emit_full_box(out, kind, st, fx + 0.5625f, fy, fz + 0.4375f, fx + 1.0f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(stacked | 1u << FACE_NEG_X));
-                            if (nx) emit_full_box(out, kind, st, fx, fy, fz + 0.4375f, fx + 0.4375f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(stacked | 1u << FACE_POS_X));
-                            if (pz) emit_full_box(out, kind, st, fx + 0.4375f, fy, fz + 0.5625f, fx + 0.5625f, fy + 1.0f, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(stacked | 1u << FACE_NEG_Z));
-                            if (nz) emit_full_box(out, kind, st, fx + 0.4375f, fy, fz, fx + 0.5625f, fy + 1.0f, fz + 0.4375f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(stacked | 1u << FACE_POS_Z));
+                            // Sides where the pieces touch would shine through colored glass
+                            const uint32_t arms = (px ? 1u << FACE_POS_X : 0u) | (nx ? 1u << FACE_NEG_X : 0u) | (pz ? 1u << FACE_POS_Z : 0u) | (nz ? 1u << FACE_NEG_Z : 0u);
+                            constexpr uint32_t kEndsX = (1u << FACE_POS_X) | (1u << FACE_NEG_X), kEndsZ = (1u << FACE_POS_Z) | (1u << FACE_NEG_Z);
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy, fz + 0.4375f, fx + 0.5625f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(stacked | arms));
+                            if (px) emit_full_box(out, kind, st, fx + 0.5625f, fy, fz + 0.4375f, fx + 1.0f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(stacked | kEndsX));
+                            if (nx) emit_full_box(out, kind, st, fx, fy, fz + 0.4375f, fx + 0.4375f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(stacked | kEndsX));
+                            if (pz) emit_full_box(out, kind, st, fx + 0.4375f, fy, fz + 0.5625f, fx + 0.5625f, fy + 1.0f, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(stacked | kEndsZ));
+                            if (nz) emit_full_box(out, kind, st, fx + 0.4375f, fy, fz, fx + 0.5625f, fy + 1.0f, fz + 0.4375f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(stacked | kEndsZ));
                         }
                         // Panes that go on next door lose their frame there
                         for (size_t q = first; glass && q < made.size(); ++q) {
