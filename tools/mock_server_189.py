@@ -731,6 +731,8 @@ POSES = bool(__import__('os').environ.get('MOCK_POSES'))    # a row of players, 
 STATUS = bool(__import__('os').environ.get('MOCK_STATUS'))  # hunger and potion effects
 LOGIN = bool(__import__('os').environ.get('MOCK_LOGIN'))    # asks for /register, then for /login
 BURN = bool(__import__('os').environ.get('MOCK_BURN'))
+BUILDS = bool(__import__('os').environ.get('MOCK_BUILDS'))  # glass, panes, trunks and steps of earth to look at
+PARTICLES = bool(__import__('os').environ.get('MOCK_PARTICLES'))  # every particle there is, in rows
 HEALTH = bool(__import__('os').environ.get('MOCK_HEALTH'))  # the row of players shows every kind of health
 BARE = bool(__import__('os').environ.get('MOCK_BARE'))  # lobby players without armor, close together
 SCREEN = __import__('os').environ.get('MOCK_SCREEN', '')  # gallery: shop, death or title after two seconds
@@ -930,6 +932,50 @@ class ClientSession:
                     return
 
         threading.Thread(target=animate, daemon=True).start()
+
+    def spawn_builds(self):
+        """Things whose neighbors matter: connected glass, rounded trunks, natural slopes. In front of the start, looking along -Z... +Z."""
+        put = lambda x, y, z, b, m=0: self.send_packet(0x23, pack_pos(x, y, z) + pack_varint(b << 4 | m))
+        # Walls of clear and stained glass with a hole and a step, panes next to them
+        for i, (b, m) in enumerate(((20, 0), (95, 14), (95, 3), (102, 0), (160, 5))):
+            for dx in range(4):
+                for dy in range(4):
+                    if (dx, dy) in ((1, 1), (3, 3)):
+                        continue
+                    put(12 - i * 5 + dx, 64 + dy, -8, b, m)
+        # Ground that climbs: grass, then sand, with plants, a pit and a corner
+        for x in range(-14, 15):
+            for z in range(-30, -14):
+                h = max(0, min(4, int(2.2 + 2.2 * __import__('math').sin(x * 0.45) * __import__('math').cos(z * 0.38))))
+                b = 2 if x < 3 else 12 if x < 9 else 3
+                for y in range(h):
+                    put(x, 64 + y, z, 3 if b == 2 and y < h - 1 else b)
+                if b == 2 and h > 0 and (x * 7 + z * 3) % 5 == 0:
+                    put(x, 64 + h, z, 31, 1)
+        # Trunks: single, 2x2 with a shorter neighbor, a branch, on stone, under planks, two kinds
+        for x, z, n in ((-12, -12, 4), (-9, -12, 4), (-8, -12, 2), (-5, -12, 3), (-4, -12, 3), (-5, -11, 4), (-4, -11, 1), (0, -12, 4), (3, -12, 2), (6, -12, 3)):
+            for y in range(n):
+                put(x, 64 + y, z, 17, 0)
+        put(-11, 66, -12, 17, 4)
+        put(1, 65, -12, 1)
+        put(0, 66, -13, 5)
+        put(3, 66, -12, 5)
+        put(6, 65, -12, 162, 1)
+        put(7, 65, -12, 17, 0)
+
+    def spawn_particles(self):
+        """Every particle of the game in rows of eleven, again and again."""
+        def run():
+            while self.alive:
+                time.sleep(0.25)
+                try:
+                    for pid in range(42):
+                        x, y = 5.0 - (pid % 11), 66.6 - (pid // 11) * 0.8
+                        data = b"" if pid not in (36, 37, 38) else pack_varint(264) + pack_varint(0) if pid == 36 else pack_varint((31 << 4 | 1) if pid == 37 else 2 << 4)
+                        self.send_packet(0x2A, struct.pack(">i?fffffffi", pid, False, x, y, -46.5, 0.1, 0.1, 0.1, 0.0, 2) + data)
+                except OSError:
+                    return
+        threading.Thread(target=run, daemon=True).start()
 
     def spawn_poses(self):
         """One player per situation, left to right as the camera at the start sees them."""
@@ -1265,6 +1311,10 @@ class ClientSession:
                     self.send_packet(0x1C, pack_varint(eid) + meta_item)
             if GALLERY:
                 self.spawn_gallery()
+            if BUILDS:
+                self.spawn_builds()
+            if PARTICLES:
+                self.spawn_particles()
             if POSES:
                 self.spawn_poses()
             if STATUS:

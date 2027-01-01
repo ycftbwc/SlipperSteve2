@@ -87,6 +87,10 @@ void main() {
         else                c = vec2(0.0, 1.0);
     }
     vec3 pos = aP0 + aDU * c.x + aDV * c.y;
+    if ((aLayerFlags & 0x10000000u) != 0u) {
+        vec4 rise = vec4(aUV0, aUVSize);
+        pos.y += rise[int(c.x) * 2 + int(c.y)];
+    }
     gl_Position = uLightVP * vec4(pos, 1.0);
 }
 )GLSL";
@@ -235,6 +239,10 @@ void main() {
     pos += (aDU * (inversesqrt(dot(aDU, aDU)) * (c.x * 2.0 - 1.0)) + aDV * (inversesqrt(dot(aDV, aDV)) * (c.y * 2.0 - 1.0)))
          * (0.0004 + 0.00005 * abs((uViewProj * vec4(pos, 1.0)).w));
     pos.y -= (1.0 - uChunkFade) * 0.55;
+    bool shaped = (aLayerFlags & 0x10000000u) != 0u;
+    vec4 rise = vec4(aUV0, aUVSize);
+    int cu2 = cornerIdx & 2, cv1 = cornerIdx & 1;
+    if (shaped) pos.y += rise[cornerIdx];
 
     uint shift = uint(cornerIdx) * 4u;
     float sky = float((aSkyBlk >> shift) & 0xFu);
@@ -246,6 +254,7 @@ void main() {
     float blkLin = blkN * blkN * (1.0 - 0.75 * uDayFactor * skyLin);  // torches barely show in daylight
 
     vec3 geomN = kDirN[dirIdx];
+    if (shaped && dirIdx == 2u) geomN = normalize(vec3(rise[cv1] - rise[2 + cv1], 1.0, rise[cu2] - rise[cu2 + 1]));
     float hemi = geomN.y * 0.5 + 0.5;
     vec3 coolTint = mix(vec3(1.0), vec3(0.92, 0.96, 1.08), uDayFactor * 0.55);
     vec3 skyAmb = mix(uGroundBounce * 1.05, (uSkyZenith * 0.46 + uSkyHorizon * 0.48) * coolTint, 0.25 + 0.75 * hemi);
@@ -269,7 +278,8 @@ void main() {
     }
 
     vPos = pos;
-    vUVLayer = vec3(aUV0 + aUVSize * c, float(baseLayer));
+    vec2 uv = !shaped ? aUV0 + aUVSize * c : dirIdx == 2u ? c : vec2(c.x, c.y * (1.0 + rise[cu2] - rise[cu2 + 1]));
+    vUVLayer = vec3(uv, float(baseLayer));
     vec3 vtxDyn = vec3(0.0);
     if (uDynLightCount > uDynVtxStart) {
         for (int i = 0; i < 4; ++i) {
@@ -617,6 +627,10 @@ void main() {
 
     vec3 pos = aP0 + aDU * c.x + aDV * c.y;
     pos.y -= (1.0 - uChunkFade) * 0.55;
+    // Natural slopes: every corner has its own height, stored where other quads keep their texture coordinates
+    bool shaped = (lf & 0x10000000u) != 0u;
+    vec4 rise = vec4(aUV0, aUVSize);
+    if (shaped) pos.y += rise[corner];
 
     // Faces 0..5 are +X -X +Y -Y +Z -Z; log bevels use four diagonals
     uint d = (lf >> 24u) & 7u;
@@ -629,6 +643,7 @@ void main() {
         uint axis = d >> 1u;
         n = vec3(axis == 0u ? side : 0.0, axis == 1u ? side : 0.0, axis >= 2u ? side : 0.0);
     }
+    if (shaped && d == 2u) n = normalize(vec3(rise[cv] - rise[2u + cv], 1.0, rise[cu * 2u] - rise[cu * 2u + 1u]));
 
     uint shift = corner * 4u;
     float sky = float((aSkyBlk >> shift) & 15u) * (1.0 / 15.0);
@@ -677,7 +692,7 @@ void main() {
             }
         }
     }
-    vUV = aUV0 + aUVSize * c;
+    vUV = !shaped ? aUV0 + aUVSize * c : d == 2u ? c : vec2(c.x, c.y * (1.0 + rise[cu * 2u] - rise[cu * 2u + 1u]));
     vFlags = texFlags;
     vTintLayer = vec4(1.0, 1.0, 1.0, float(layer));
     if ((texFlags & 3u) != 0u) {
@@ -2571,8 +2586,9 @@ void compute_section_tight_aabb(const TexturedMeshData& md, int ox, int oy, int 
                                 float& ex, float& ey, float& ez) {
     float mnx = 1e9f, mny = 1e9f, mnz = 1e9f;
     float mxx = -1e9f, mxy = -1e9f, mxz = -1e9f;
-    auto scan = [&](const std::vector<TexturedQuad>& qs) {
+    auto scan = [&](const std::vector<TexturedQuad>& qs, bool may_rise = false) {
         for (const TexturedQuad& q : qs) {
+            if (may_rise && (q.layer_flags & (1u << 28u)) != 0u) mxy = std::max(mxy, q.p0[1] + 1.0f);
             const float x0 = q.p0[0], y0 = q.p0[1], z0 = q.p0[2];
             const float x1 = x0 + q.du[0], y1 = y0 + q.du[1], z1 = z0 + q.du[2];
             const float x2 = x0 + q.dv[0], y2 = y0 + q.dv[1], z2 = z0 + q.dv[2];
@@ -2585,7 +2601,7 @@ void compute_section_tight_aabb(const TexturedMeshData& md, int ox, int oy, int 
             mxz = std::max(mxz, std::max(std::max(z0, z1), std::max(z2, z3)));
         }
     };
-    for (int f = 0; f < 7; ++f) scan(md.op_face[f]);
+    for (int f = 0; f < 7; ++f) scan(md.op_face[f], f == 6);
     scan(md.cutout_culled);
     scan(md.cutout);
     scan(md.flora);
@@ -2834,6 +2850,66 @@ uint32_t uniform_ao_tint(int ao, uint32_t tint_rgb) {
     return a4 | (tint_rgb << 8u);
 }
 
+constexpr float kGlassFrame = 1.0f / 16.0f;  // width of the frame in glass textures
+
+/// Smooth terrain: where natural ground steps up or down by one block, the corners of its surface meet halfway.
+/// All blocks around a corner work out the same height for it, so the surface has no gaps.
+struct NaturalSlopes {
+    const PaddedWorldView& world;
+    const BlockPalette& pal;
+
+    static bool earth(uint16_t st) {
+        const int id = st >> 4;
+        return id == 2 || id == 3 || id == 12 || id == 13 || id == 80 || id == 82 || id == 110;
+    }
+    /// Nothing above that would show the ground moving away from it. Plants move along.
+    bool open(uint16_t st) const { return st == 0u || (pal.shape_for_state(st) == SHAPE_CROSS && (st >> 4) != 30); }
+    bool surface(int x, int y, int z) const { return earth(world.get_block_state(x, y, z)) && open(world.get_block_state(x, y + 1, z)); }
+
+    /// How far the corner at (x, z) of the surface on top of block layer y moves, 0 where it stays.
+    float corner(int x, int y, int z) const {
+        int lo = 1, hi = -1, sum = 0;
+        for (int i = 0; i < 4; ++i) {
+            const int cx = x - (i & 1), cz = z - (i >> 1);
+            const uint16_t here = world.get_block_state(cx, y, cz), above = world.get_block_state(cx, y + 1, cz);
+            int level = 0;
+            if (earth(above)) {
+                if (!open(world.get_block_state(cx, y + 2, cz))) return 0.0f;
+                level = 1;
+            } else if (!open(above)) return 0.0f;
+            else if (earth(here)) level = 0;
+            else if (open(here) && earth(world.get_block_state(cx, y - 1, cz))) level = -1;
+            else return 0.0f;
+            lo = std::min(lo, level);
+            hi = std::max(hi, level);
+            sum += level;
+        }
+        return hi - lo > 1 ? 0.0f : static_cast<float>(sum) * 0.25f;
+    }
+    /// Corners of a block's surface: (x,z), (x,z+1), (x+1,z), (x+1,z+1). False when it stays flat.
+    bool shape(int x, int y, int z, float (&h)[4]) const {
+        if (!surface(x, y, z)) return false;
+        for (int i = 0; i < 4; ++i) h[i] = corner(x + (i >> 1), y, z + (i & 1));
+        return h[0] != 0.0f || h[1] != 0.0f || h[2] != 0.0f || h[3] != 0.0f;
+    }
+    /// What stands on the middle of this block moves by that much.
+    float middle(int x, int y, int z) const {
+        float h[4];
+        return shape(x, y, z, h) ? (h[0] + h[1] + h[2] + h[3]) * 0.25f : 0.0f;
+    }
+    /// The two corners of a side, left and right as seen from outside. False when neither moves.
+    static bool side(const float (&h)[4], uint32_t face, float& left, float& right) {
+        switch (face) {
+            case FACE_POS_X: left = h[3]; right = h[2]; break;
+            case FACE_NEG_X: left = h[0]; right = h[1]; break;
+            case FACE_POS_Z: left = h[1]; right = h[3]; break;
+            case FACE_NEG_Z: left = h[2]; right = h[0]; break;
+            default: return false;
+        }
+        return left != 0.0f || right != 0.0f;
+    }
+};
+
 /// An upright log with its free corners cut off, `n` blocks tall.
 void emit_round_log(const PaddedWorldView& world, const BlockPalette& pal,
                     uint16_t st, int wx, int wy, int wz, int n, uint32_t corners, TexturedMeshData& out) {
@@ -2881,7 +2957,25 @@ void emit_round_log(const PaddedWorldView& world, const BlockPalette& pal,
         const uint16_t next = top ? above : below;
         const uint32_t face = top ? FACE_POS_Y : FACE_NEG_Y;
         const float y = top ? fy + static_cast<float>(n) : fy;
-        if (is_vertical_log_state(next)) continue;
+        if (is_vertical_log_state(next)) {
+            // Where this trunk keeps a corner that the next one has cut off, or the other way round, a piece of the cut shows
+            const uint32_t others = round_log_corners(world, pal, next, wx, top ? wy + n : wy - 1, wz);
+            const uint16_t l = pal.layer_for_face(st, face), fl = pal.flags_for_face(st, face), nl = pal.layer_for_face(next, top ? FACE_NEG_Y : FACE_POS_Y);
+            for (uint32_t i = 0; i < 4u; ++i) {
+                const bool px = i == 0u || i == 3u, pz = i < 2u, mine = ((corners >> i) & 1u) == 0u, theirs = ((others >> i) & 1u) == 0u;
+                const float x0 = px ? 1.0f - c : 0.0f, z0 = pz ? 1.0f - c : 0.0f;
+                if (mine && !theirs && l != 0xFFFFu) {
+                    emit_box_face(out.op_face[face], fx + x0, top ? y - 1.0f : y, fz + z0, fx + x0 + c, top ? y : y + 1.0f, fz + z0 + c, face, l, fl,
+                                  light_at(px ? 1 : -1, top ? n : -1, 0), uniform_ao_tint(2, 0xFFFFFFu), x0, top ? z0 : 1.0f - z0 - c, c, c);
+                } else if (!mine && others == 0u && nl != 0xFFFFu) {
+                    // A trunk without any cut is an ordinary block and does not know about this one
+                    const uint32_t back = top ? FACE_NEG_Y : FACE_POS_Y;
+                    emit_box_face(out.op_face[back], fx + x0, top ? y : y - 1.0f, fz + z0, fx + x0 + c, top ? y + 1.0f : y, fz + z0 + c, back, nl, pal.flags_for_face(next, back),
+                                  light_at(px ? 1 : -1, top ? n - 1 : 0, 0), uniform_ao_tint(1, 0xFFFFFFu), x0, top ? 1.0f - z0 - c : z0, c, c);
+                }
+            }
+            continue;
+        }
         if (pal.occludes_for_state(next)) {
             // That block hides its side behind a full cube, but the cut corners leave it in view
             const uint32_t seen = top ? FACE_NEG_Y : FACE_POS_Y;
@@ -3302,6 +3396,8 @@ void build_textured_section_mesh_padded(
     const PaddedWorldView world{&sec, base_x, base_y, base_z};
     const int bio_rad = std::clamp(opts.biome_blend, 0, 2);
 
+    const NaturalSlopes slopes{world, pal};
+
     auto pick_face_dst = [&](uint8_t kind, uint32_t face, uint16_t st) -> std::vector<TexturedQuad>& {
         if (kind == BLK_KIND_CUTOUT) {
             const int bid = st >> 4;
@@ -3319,8 +3415,9 @@ void build_textured_section_mesh_padded(
         uint32_t ao_tint = 0;
         uint16_t bid = 0;
         bool ao_flip = false;
+        uint8_t joined = 0;  // glass: sides where the same glass goes on, by texture: left, right, top, bottom
         bool operator==(const MaskKey& o) const {
-            return layer == o.layer && flags == o.flags && sky_blk == o.sky_blk &&
+            return joined == o.joined && layer == o.layer && flags == o.flags && sky_blk == o.sky_blk &&
                    ao_tint == o.ao_tint && ao_flip == o.ao_flip && bid == o.bid;
         }
     };
@@ -3352,6 +3449,10 @@ void build_textured_section_mesh_padded(
                     uint16_t layer = pal.layer_for_face(st, face);
                     if (layer == 0xFFFFu) continue;
                     if (!cube_face_visible(world, pal, st, kind, wx + nx, wy + ny, wz + nz)) continue;
+                    if (opts.smooth_terrain && face != FACE_NEG_Y && NaturalSlopes::earth(st)) {
+                        float h[4], left = 0.0f, right = 0.0f;
+                        if (slopes.shape(wx, wy, wz, h) && (face == FACE_POS_Y || NaturalSlopes::side(h, face, left, right))) continue;
+                    }
 
                     uint16_t fl = pal.flags_for_face(st, face);
                     // Connected Grass, Podzol & Mycelium (BetterGrassify)
@@ -3377,6 +3478,14 @@ void build_textured_section_mesh_padded(
                     mk.layer = layer;
                     mk.flags = fl;
                     mk.bid = (kind == BLK_KIND_CUTOUT) ? static_cast<uint16_t>(bid) : 0u;
+                    if (opts.ctm && (bid == 20 || bid == 95)) {
+                        // Direction of the texture's right and down on each side
+                        static constexpr int kRight[6][3] = {{0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {-1, 0, 0}};
+                        static constexpr int kDown[6][3] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
+                        auto same = [&](const int (&d)[3], int s) { return world.get_block_state(wx + d[0] * s, wy + d[1] * s, wz + d[2] * s) == st; };
+                        mk.joined = static_cast<uint8_t>(0x10u | (same(kRight[face], -1) ? 1u : 0u) | (same(kRight[face], 1) ? 2u : 0u) |
+                                                         (same(kDown[face], -1) ? 4u : 0u) | (same(kDown[face], 1) ? 8u : 0u));
+                    }
                     compute_face_lighting(world, pal, wx, wy, wz, face, tint, mk.sky_blk, mk.ao_tint, mk.ao_flip);
                     const int idx = v * 16 + u;
                     mask[idx] = mk;
@@ -3417,19 +3526,23 @@ void build_textured_section_mesh_padded(
                     const bool v_const = ((key.sky_blk & 0x0F0F0F0Fu) == ((key.sky_blk >> 4u) & 0x0F0F0F0Fu)) &&
                                          ((key.ao_tint & 0x33u) == ((key.ao_tint >> 2u) & 0x33u));
                     int w = 1, h = 1;
+                    // The middle of stained glass is one color and may be stretched. Clear glass has streaks, and a frame must not repeat
+                    const bool glass = key.joined != 0u, plain = kind == BLK_KIND_TRANSLUCENT;
+                    const bool merge_u = u_const && (!glass || (plain && (key.joined & 3u) == 3u));
+                    const bool merge_v = v_const && (!glass || (plain && (key.joined & 12u) == 12u));
                     // 0 = stop, 1 = hidden, 2 = the same face again
                     auto fits = [&](int i) {
                         if (kinds[i] == kind && mask[i] == key) return 2;
                         return (kind == BLK_KIND_OPAQUE && kinds[i] == BLK_KIND_AIR && is_hidden(i)) ? 1 : 0;
                     };
-                    if (u_const) {
+                    if (merge_u) {
                         for (int k = 1; u + k < 16; ++k) {
                             const int f = fits(i0 + k);
                             if (f == 0) break;
                             if (f == 2) w = k + 1;
                         }
                     }
-                    if (v_const) {
+                    if (merge_v) {
                         for (int k = 1; v + k < 16; ++k) {
                             int row = 1;
                             for (int j = 0; j < w && row != 0; ++j) {
@@ -3448,10 +3561,12 @@ void build_textured_section_mesh_padded(
                     } else {
                         lx0 = u; lx1 = u + w; ly0 = v; ly1 = v + h; lz0 = s; lz1 = s + 1;
                     }
-                    // Borderless connected glass (Continuity): trim frame borders on adjacent glass spans
                     float u0 = 0.0f, v0 = 0.0f, du = static_cast<float>(w), dv = static_cast<float>(h);
-                    if (opts.ctm && kind == BLK_KIND_TRANSLUCENT && (key.flags & TEX_FLAG_WATER) == 0u) {
-                        u0 = 0.08f; v0 = 0.08f; du = static_cast<float>(w) - 0.16f; dv = static_cast<float>(h) - 0.16f;
+                    if (glass) {
+                        u0 = (key.joined & 1u) != 0u ? kGlassFrame : 0.0f;
+                        v0 = (key.joined & 4u) != 0u ? kGlassFrame : 0.0f;
+                        du = ((key.joined & 2u) != 0u ? 1.0f - kGlassFrame : 1.0f) - u0;
+                        dv = ((key.joined & 8u) != 0u ? 1.0f - kGlassFrame : 1.0f) - v0;
                     }
                     emit_box_face(
                         pick_face_dst(kind, face, static_cast<uint16_t>(key.bid << 4)),
@@ -3546,7 +3661,7 @@ void build_textured_section_mesh_padded(
                                 const float sz = 0.22f + static_cast<float>((h >> 18u) & 7u) * 0.025f;
                                 TexturedQuad ql{};
                                 ql.p0[0] = static_cast<float>(wx) + 0.5f + ox - sz;
-                                ql.p0[1] = static_cast<float>(wy + 1) + 0.015f;
+                                ql.p0[1] = static_cast<float>(wy + 1) + 0.015f + (opts.smooth_terrain ? slopes.middle(wx, wy, wz) : 0.0f);
                                 ql.p0[2] = static_cast<float>(wz) + 0.5f + oz - sz;
                                 ql.du[0] = sz * 2.0f; ql.dv[2] = sz * 2.0f;
                                 ql.layer_flags = pack_layer_flags(lit_l, 0u, FACE_POS_Y, false, false, false);
@@ -3564,7 +3679,7 @@ void build_textured_section_mesh_padded(
                         (world.get_block_state(wx, wy, wz + 1) == 0u) ||
                         (world.get_block_state(wx, wy, wz - 1) == 0u);
                     if ((is_edge && (h & 3u) == 0u) || (h % 11u) == 0u) {
-                        const float fx = static_cast<float>(wx), fy = static_cast<float>(wy + 1), fz = static_cast<float>(wz);
+                        const float fx = static_cast<float>(wx), fy = static_cast<float>(wy + 1) + (opts.smooth_terrain ? slopes.middle(wx, wy, wz) : 0.0f), fz = static_cast<float>(wz);
                         const float ang = static_cast<float>(h & 0xFFu) * (6.2831853f / 256.0f);
                         const float ca = std::cos(ang) * 0.36f, sa = std::sin(ang) * 0.36f;
                         const float cxf = fx + 0.5f + ((static_cast<float>((h >> 8u) & 0xFu) / 15.0f) - 0.5f) * 0.20f;
@@ -3583,36 +3698,42 @@ void build_textured_section_mesh_padded(
                     }
                     }
                 }
-                // MOD-06: optional --smooth-terrain 45-deg natural slopes between 1-block steps
-                if (opts.smooth_terrain && (bid == 2 || bid == 3 || bid == 12 || bid == 13 || bid == 80) &&
-                    world.get_block_state(wx, wy + 1, wz) == 0u) {
-                    const uint16_t top_l = pal.layer_for_face(st, FACE_POS_Y);
-                    const uint16_t top_f = pal.flags_for_face(st, FACE_POS_Y);
-                    if (top_l != 0xFFFFu) {
-                        const uint32_t btint = ((top_f & TEX_FLAG_BIOME_TINT) != 0u)
-                            ? sample_biome_tint(world, wx, wz, false, bio_rad) : 0xFFFFFFu;
-                        const uint32_t blp = uniform_light_pack(world.get_sky_light(wx, wy + 1, wz), world.get_block_light(wx, wy + 1, wz));
-                        const uint32_t bat = uniform_ao_tint(3, btint);
-                        const uint32_t blf = pack_layer_flags(top_l, top_f, FACE_POS_Y, false, false, false);
-                        const float fx = static_cast<float>(wx), fy = static_cast<float>(wy), fz = static_cast<float>(wz);
-                        auto is_nat = [](int id) { return id == 2 || id == 3 || id == 12 || id == 13 || id == 80; };
-                        auto add_bevel = [&](float px, float py, float pz, float dux, float duy, float duz, float dvx, float dvy, float dvz) {
-                            TexturedQuad qb{};
-                            qb.p0[0] = px; qb.p0[1] = py; qb.p0[2] = pz;
-                            qb.du[0] = dux; qb.du[1] = duy; qb.du[2] = duz;
-                            qb.dv[0] = dvx; qb.dv[1] = dvy; qb.dv[2] = dvz;
-                            qb.layer_flags = blf; qb.sky_blk = blp; qb.ao_tint = bat;
-                            qb.uv0[0] = 0.0f; qb.uv0[1] = 0.0f; qb.uv_size[0] = 1.0f; qb.uv_size[1] = 1.0f;
-                            out.op_face[6].push_back(qb);
-                        };
-                        if (world.get_block_state(wx + 1, wy, wz) == 0u && is_nat(world.get_block_state(wx + 1, wy - 1, wz) >> 4))
-                            add_bevel(fx + 1.0f, fy + 1.0f, fz, 0.5f, -1.0f, 0.0f, 0.0f, 0.0f, 1.0f);
-                        if (world.get_block_state(wx - 1, wy, wz) == 0u && is_nat(world.get_block_state(wx - 1, wy - 1, wz) >> 4))
-                            add_bevel(fx - 0.5f, fy, fz, 0.5f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f);
-                        if (world.get_block_state(wx, wy, wz + 1) == 0u && is_nat(world.get_block_state(wx, wy - 1, wz + 1) >> 4))
-                            add_bevel(fx, fy + 1.0f, fz + 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.5f);
-                        if (world.get_block_state(wx, wy, wz - 1) == 0u && is_nat(world.get_block_state(wx, wy - 1, wz - 1) >> 4))
-                            add_bevel(fx, fy, fz - 0.5f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.5f);
+                float h[4];
+                if (opts.smooth_terrain && NaturalSlopes::earth(st) && slopes.shape(wx, wy, wz, h)) {
+                    const float fx = static_cast<float>(wx), fy = static_cast<float>(wy), fz = static_cast<float>(wz);
+                    for (uint32_t face : {FACE_POS_Y, FACE_POS_X, FACE_NEG_X, FACE_POS_Z, FACE_NEG_Z}) {
+                        const uint16_t layer = pal.layer_for_face(st, face), fl = pal.flags_for_face(st, face);
+                        if (layer == 0xFFFFu) continue;
+                        float rise[4];  // by corner of the quad: top left, bottom left, top right, bottom right
+                        if (face == FACE_POS_Y) {
+                            std::copy(h, h + 4, rise);
+                        } else {
+                            float left = 0.0f, right = 0.0f;
+                            if (!NaturalSlopes::side(h, face, left, right) || (left != 0.0f && right != 0.0f)) continue;
+                            if (!cube_face_visible(world, pal, st, BLK_KIND_OPAQUE, wx + kN[face][0], wy, wz + kN[face][2])) continue;
+                            // One end stays up: a triangle is left of this side
+                            rise[0] = left;
+                            rise[1] = left != 0.0f ? 1.0f + left : 0.0f;
+                            rise[2] = right;
+                            rise[3] = right != 0.0f ? 1.0f + right : 0.0f;
+                        }
+                        uint32_t tint = 0xFFFFFFu;
+                        if ((fl & (TEX_FLAG_BIOME_TINT | TEX_FLAG_GRASS_SIDE_OVERLAY)) != 0u) {
+                            tint = sample_biome_tint(world, wx, wz, false, bio_rad);
+                            apply_colored_block_light_tint(world, wx, wy, wz, tint);
+                        }
+                        uint32_t light = 0, ao = 0;
+                        bool flip = false;
+                        compute_face_lighting(world, pal, wx, wy, wz, face, tint, light, ao, flip);
+                        if (face == FACE_POS_Y) {
+                            // No dark line where the ground goes on upward
+                            for (uint32_t c = 0; c < 4u; ++c) {
+                                if (h[c] != 0.0f) ao |= 3u << (c * 2u);
+                            }
+                            flip = std::fabs(h[0] - h[3]) < std::fabs(h[1] - h[2]);
+                        }
+                        emit_box_face(out.op_face[6], fx, fy, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, face, layer, fl, light, ao, rise[0], rise[1], rise[2], rise[3], flip, false);
+                        out.op_face[6].back().layer_flags |= 1u << 28u;
                     }
                 }
             }
@@ -3752,6 +3873,9 @@ void build_textured_section_mesh_padded(
                         const float h_var = (is_crop || is_stacked) ? 1.0f : (0.84f + static_cast<float>((h >> 16u) & 0xFFu) / 255.0f * 0.30f);
                         const float tilt_x = (is_crop || is_stacked) ? 0.0f : ((static_cast<float>((h >> 24u) & 0xFu) / 15.0f - 0.5f) * 0.10f);
                         const float tilt_z = (is_crop || is_stacked) ? 0.0f : ((static_cast<float>((h >> 28u) & 0xFu) / 15.0f - 0.5f) * 0.10f);
+                        int ground = wy - 1;
+                        if (is_stacked && (world.get_block_state(wx, ground, wz) >> 4) == bid) --ground;
+                        const float fy = static_cast<float>(wy) + (opts.smooth_terrain ? slopes.middle(wx, ground, wz) : 0.0f);
                         const float y_top = (is_stacked) ? (fy + 1.0f) : (fy + 0.92f * h_var);
                         uint32_t stack_h = 0u;
                         if (is_stacked) {
@@ -3918,17 +4042,37 @@ void build_textured_section_mesh_padded(
                             const uint16_t nst = world.get_block_state(wx + dx, wy, wz + dz);
                             return pal.shape_for_state(nst) == SHAPE_PANE || pal.occludes_for_state(nst);
                         };
+                        const bool glass = opts.ctm && ((st >> 4) == 102 || (st >> 4) == 160);
+                        auto goes_on = [&](int dx, int dy, int dz) { return glass && world.get_block_state(wx + dx, wy + dy, wz + dz) == st; };
+                        const bool up = goes_on(0, 1, 0), down = goes_on(0, -1, 0);
+                        const uint8_t stacked = static_cast<uint8_t>((up ? 1u << FACE_POS_Y : 0u) | (down ? 1u << FACE_NEG_Y : 0u));
+                        std::vector<TexturedQuad>& made = kind == BLK_KIND_TRANSLUCENT ? out.translucent : out.cutout;
+                        const size_t first = made.size();
                         const bool px = pconn(1, 0), nx = pconn(-1, 0);
                         const bool pz = pconn(0, 1), nz = pconn(0, -1);
                         if (!px && !nx && !pz && !nz) {
-                            emit_full_box(out, kind, st, fx + 0.4375f, fy, fz, fx + 0.5625f, fy + 1.0f, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz);
-                            emit_full_box(out, kind, st, fx, fy, fz + 0.4375f, fx + 1.0f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz);
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy, fz, fx + 0.5625f, fy + 1.0f, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz, stacked);
+                            emit_full_box(out, kind, st, fx, fy, fz + 0.4375f, fx + 1.0f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz, stacked);
                         } else {
-                            emit_full_box(out, kind, st, fx + 0.4375f, fy, fz + 0.4375f, fx + 0.5625f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz);
-                            if (px) emit_full_box(out, kind, st, fx + 0.5625f, fy, fz + 0.4375f, fx + 1.0f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(1u << FACE_NEG_X));
-                            if (nx) emit_full_box(out, kind, st, fx, fy, fz + 0.4375f, fx + 0.4375f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(1u << FACE_POS_X));
-                            if (pz) emit_full_box(out, kind, st, fx + 0.4375f, fy, fz + 0.5625f, fx + 0.5625f, fy + 1.0f, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(1u << FACE_NEG_Z));
-                            if (nz) emit_full_box(out, kind, st, fx + 0.4375f, fy, fz, fx + 0.5625f, fy + 1.0f, fz + 0.4375f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(1u << FACE_POS_Z));
+                            emit_full_box(out, kind, st, fx + 0.4375f, fy, fz + 0.4375f, fx + 0.5625f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz, stacked);
+                            if (px) emit_full_box(out, kind, st, fx + 0.5625f, fy, fz + 0.4375f, fx + 1.0f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(stacked | 1u << FACE_NEG_X));
+                            if (nx) emit_full_box(out, kind, st, fx, fy, fz + 0.4375f, fx + 0.4375f, fy + 1.0f, fz + 0.5625f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(stacked | 1u << FACE_POS_X));
+                            if (pz) emit_full_box(out, kind, st, fx + 0.4375f, fy, fz + 0.5625f, fx + 0.5625f, fy + 1.0f, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(stacked | 1u << FACE_NEG_Z));
+                            if (nz) emit_full_box(out, kind, st, fx + 0.4375f, fy, fz, fx + 0.5625f, fy + 1.0f, fz + 0.4375f, pal, lp, at, true, &world, wx, wy, wz, static_cast<uint8_t>(stacked | 1u << FACE_POS_Z));
+                        }
+                        // Panes that go on next door lose their frame there
+                        for (size_t q = first; glass && q < made.size(); ++q) {
+                            TexturedQuad& p = made[q];
+                            const uint32_t face = (p.layer_flags >> 24u) & 7u;
+                            if (face == FACE_POS_Y || face == FACE_NEG_Y) continue;
+                            const int rx = face == FACE_POS_Z ? 1 : face == FACE_NEG_Z ? -1 : 0, rz = face == FACE_POS_X ? -1 : face == FACE_NEG_X ? 1 : 0;
+                            auto trim = [](float& from, float& size, bool start, bool end) {
+                                const float a = start ? std::max(from, kGlassFrame) : from, b = end ? std::min(from + size, 1.0f - kGlassFrame) : from + size;
+                                from = a;
+                                size = b - a;
+                            };
+                            trim(p.uv0[0], p.uv_size[0], goes_on(-rx, 0, -rz), goes_on(rx, 0, rz));
+                            trim(p.uv0[1], p.uv_size[1], up, down);
                         }
                         break;
                     }
@@ -4742,7 +4886,7 @@ bool TexturedWorldRenderer::create_shaders() {
     bl_ext_inv_hdr_ = gl::glGetUniformLocation(bloom_ext_prog_, "uInvHdr");
     bl_blur_inv_bloom_ = gl::glGetUniformLocation(bloom_blur_prog_, "uInvBloom");
 
-    shadow_op_prog_ = gl::build_or_load_cached_program("tworld_shadow_op_v1", kShadowOpaqueVS, kShadowEmptyFS);
+    shadow_op_prog_ = gl::build_or_load_cached_program("tworld_shadow_op_v2", kShadowOpaqueVS, kShadowEmptyFS);
     if (!shadow_op_prog_) return false;
     sh_op_vp_ = gl::glGetUniformLocation(shadow_op_prog_, "uLightVP");
 

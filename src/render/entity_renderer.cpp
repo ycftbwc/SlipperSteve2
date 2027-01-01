@@ -213,6 +213,13 @@ void main() {
         else if (aFaceId == 4u) vs = 1.0;
         else if (aFaceId == 5u) { v0 += vs - 1.0; vs = 1.0; }
     }
+    // Halves of a bent limb: the joint shows the row of skin next to it, and the hand keeps its own palm
+    if ((aExtra & 4096u) != 0u) {
+        if (aFaceId == 4u) { v0 = float(v + d); vs = 1.0; }
+        else if (aFaceId == 5u) v0 -= 5.0;
+    } else if ((aExtra & 8192u) != 0u && aFaceId == 5u) {
+        u0 = float(u + d); v0 = float(v + d + h) - 1.0; vs = 1.0;
+    }
 
     vec2 c = aCorner;
     if ((flags & 2u) != 0u) c.x = 1.0 - c.x;
@@ -431,6 +438,13 @@ void main() {
         else if (aFaceId == 3u) us = 1.0;
         else if (aFaceId == 4u) vs = 1.0;
         else if (aFaceId == 5u) { v0 += vs - 1.0; vs = 1.0; }
+    }
+    // Halves of a bent limb: the joint shows the row of skin next to it, and the hand keeps its own palm
+    if ((aExtra & 4096u) != 0u) {
+        if (aFaceId == 4u) { v0 = float(v + d); vs = 1.0; }
+        else if (aFaceId == 5u) v0 -= 5.0;
+    } else if ((aExtra & 8192u) != 0u && aFaceId == 5u) {
+        u0 = float(u + d); v0 = float(v + d + h) - 1.0; vs = 1.0;
     }
 
     vec2 c = aCorner;

@@ -19,6 +19,7 @@ constexpr float kPx = 1.0f / 16.0f;
 constexpr uint32_t kFlagCutout = 1u;
 constexpr uint32_t kFlagMirrorX = 2u;
 constexpr uint32_t kFlagSolidTint = 4u;  // ignore the texture
+constexpr uint32_t kExtraLowerHalf = 4096u, kExtraUpperHalf = 8192u;  // of a bent limb
 
 struct Rgb {
     float r = 1.0f, g = 1.0f, b = 1.0f;
@@ -95,9 +96,11 @@ public:
         const float texel = (12.0f + 2.0f * b.grow) / 12.0f;
         const float w = b.w + 2.0f * b.grow, d = b.d + 2.0f * b.grow, cx = b.x + b.w * 0.5f, cz = b.z + b.d * 0.5f;
         raw(xform(p), {cx, -(b.y - b.grow + 3.0f * texel), -cz}, {w, 6.0f * texel, d}, b, b.v, 6, layer, flags, c);
+        out_.back().extra |= kExtraUpperHalf;
         // Seven rows, starting one above the joint
         const float top = -b.grow + 5.0f * texel - 6.0f;
         raw(lower(p, b.y, bend), {cx, -(top + 3.5f * texel), -cz}, {w - 0.03f, 7.0f * texel, d - 0.03f}, b, static_cast<uint8_t>(b.v + 5), 7, layer, flags, c);
+        out_.back().extra |= kExtraLowerHalf;
     }
 
     /// Center and size in pixels, already in the shader's axes.
