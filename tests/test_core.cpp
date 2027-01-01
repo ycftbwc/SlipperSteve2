@@ -3,6 +3,9 @@
 #include "core/bench.hpp"
 #include "core/config.hpp"
 #include "core/disk_cache.hpp"
+#include "core/mc_text.hpp"
+#include "core/settings.hpp"
+#include "core/text_edit.hpp"
 #include "core/vblank_pacer.hpp"
 #include "core/types.hpp"
 #include "game/combat.hpp"
@@ -11,7 +14,10 @@
 #include "game/inventory.hpp"
 #include "game/server_list.hpp"
 #include "net/byte_buf.hpp"
+#include "net/chat_format.hpp"
 #include "net/chat_json.hpp"
+#include "net/server_ping.hpp"
+#include "net/srv_lookup.hpp"
 #include "net/packet_framer.hpp"
 #include "net/protocol47.hpp"
 #include "physics/collision.hpp"
@@ -23,6 +29,7 @@
 #include "render/greedy_mesher.hpp"
 #include "render/item_atlas.hpp"
 #include "render/quad_pool.hpp"
+#include "render/skin_relief.hpp"
 #include "render/textured_world.hpp"
 #include "render/section_cover.hpp"
 #include "render/sky_tiles.hpp"
@@ -3240,6 +3247,174 @@ void test_reach() {
     SS_CHECK(look(65.0, 6.0).entity_id == 9);
 }
 
+void test_text_and_settings() {
+    // Typing: code points count, not bytes; a section sign would get the player kicked
+    ss::TextEdit e;
+    e.max_len = 5;
+    SS_CHECK(e.insert("a\xC3\xA7" "b") && e.text == "a\xC3\xA7" "b" && e.caret == 4u);
+    e.left();
+    e.left();
+    SS_CHECK(e.caret == 1u);
+    SS_CHECK(!e.insert("\xC2\xA7\n"));
+    e.insert("12345");
+    SS_CHECK(ss::utf8_length(e.text) == 5u && e.text == "a12\xC3\xA7" "b");
+    e.end();
+    e.backspace();
+    e.backspace();
+    SS_CHECK(e.text == "a12");
+    e.home();
+    e.del();
+    SS_CHECK(e.text == "12" && e.caret == 0u);
+    e.max_len = 100;
+    e.set("/msg some body");
+    e.backspace(true);
+    SS_CHECK(e.text == "/msg some ");
+
+    // Wrapping keeps the color on the next line and splits words that are too long
+    std::vector<std::string> lines;
+    auto six = [](std::string_view, bool) { return 6.0f; };
+    ss::mc_wrap("\xC2\xA7" "chello world", 36.0f, six, lines, {});
+    SS_CHECK(lines.size() == 2u && lines[0].find("hello") != std::string::npos && lines[1].find("\xC2\xA7" "c") != std::string::npos && lines[1].find("world") != std::string::npos);
+    lines.clear();
+    ss::mc_wrap("aaaaaaaaaa", 30.0f, six, lines, {});
+    SS_CHECK(lines.size() == 2u);
+
+    // Chat components: inherited colors, translations, click actions
+    std::vector<ss::ChatAction> actions;
+    const std::string c = ss::parse_chat_formatted(
+        R"({"text":"Hi ","color":"gold","extra":[{"text":"you","bold":true,"clickEvent":{"action":"run_command","value":"/join"}},"!"]})", &actions);
+    SS_CHECK(ss::strip_mc_formatting(c).find("Hi ") == 0u && c.find("\xC2\xA7" "6") != std::string::npos && c.find("\xC2\xA7" "l") != std::string::npos);
+    SS_CHECK(actions.size() == 1u && actions[0].kind == ss::ChatAction::RUN_COMMAND && actions[0].value == "/join");
+    SS_CHECK(ss::format_translation("<%s> %2$s %%", {"a", "b"}) == "<a> b %");
+    SS_CHECK(ss::strip_mc_formatting(ss::parse_chat_formatted(R"({"translate":"chat.type.text","with":["Bob","hey"]})")) == "<Bob> hey");
+    SS_CHECK(ss::chat_or_plain_formatted("plain") == "plain");
+    for (const char* bad : {"", "{", "{\"text\":", "[[[[", "{\"extra\":[{\"extra\":[{", "\"\\uD83D\"", "{\"with\":5}"}) ss::parse_chat_formatted(bad);
+
+    // Every option survives a trip through text, and the file only holds what differs
+    ss::Config a;
+    for (const ss::Option& o : ss::all_options()) {
+        ss::Config b;
+        ss::step_option(o, b, 1);
+        const std::string v = ss::option_value(o, b);
+        ss::Config back;
+        SS_CHECK(ss::set_option(o, back, v) && ss::option_value(o, back) == v);
+        SS_CHECK(ss::find_option(o.key) == &o);
+    }
+    const std::string path = "/tmp/ss2_test_settings.conf";
+    a.hurt_shake = 35;
+    a.crosshair = "dot";
+    a.keys.set(ss::Action::Zoom, KEY_V);
+    a.hud[ss::HudPart::Clock] = {0.25f, 0.75f, 2.0f};
+    SS_CHECK(ss::save_settings(path, a));
+    ss::Config b;
+    SS_CHECK(ss::load_settings(path, b));
+    SS_CHECK(b.hurt_shake == 35 && b.crosshair == "dot" && b.keys[ss::Action::Zoom] == KEY_V);
+    SS_CHECK(std::fabs(b.hud[ss::HudPart::Clock].x - 0.25f) < 1e-3f && std::fabs(b.hud[ss::HudPart::Clock].scale - 2.0f) < 1e-3f);
+    std::remove(path.c_str());
+    SS_CHECK(!ss::apply_setting(b, "no_such_thing", "1"));
+    ss::set_option(*ss::find_option("hurt_shake"), b, "9999");
+    SS_CHECK(b.hurt_shake == 100);
+    std::printf("[PASS] test_text_and_settings\n");
+}
+
+void test_server_lookup() {
+    // _minecraft._tcp.example.com SRV 0 5 25570 mc.example.com, with a compressed name
+    std::vector<uint8_t> m = ss::build_srv_query(0x1234, "_minecraft._tcp.example.com");
+    SS_CHECK(m.size() > 12u && m[0] == 0x12 && m[1] == 0x34);
+    m[2] = 0x81;
+    m[3] = 0x80;
+    m[7] = 1;  // one answer
+    const size_t example = 12u + 11u + 5u;  // "example.com" inside the question
+    for (const uint8_t v : {0xC0, 0x0C, 0, 33, 0, 1, 0, 0, 0, 60, 0, 11, 0, 0, 0, 5, 0x63, 0xE2, 2, 'm', 'c', 0xC0, static_cast<int>(example)}) m.push_back(static_cast<uint8_t>(v));
+    std::string host;
+    uint16_t port = 0;
+    SS_CHECK(ss::parse_srv_answer(m.data(), m.size(), 0x1234, host, port) && host == "mc.example.com" && port == 25570);
+    SS_CHECK(!ss::parse_srv_answer(m.data(), m.size(), 0x1235, host, port));
+    for (size_t n = 0; n < m.size(); ++n) ss::parse_srv_answer(m.data(), n, 0x1234, host, port);  // cut anywhere
+
+    ss::ServerStatus st;
+    SS_CHECK(ss::parse_server_status(R"({"version":{"name":"1.8.9","protocol":47},"players":{"max":100,"online":7},"description":{"text":"Hello","color":"red"}})", st));
+    SS_CHECK(st.online == 7 && st.max == 100 && st.protocol == 47 && ss::strip_mc_formatting(st.motd) == "Hello");
+    SS_CHECK(!ss::parse_server_status("nonsense", st));
+    std::printf("[PASS] test_server_lookup\n");
+}
+
+void test_inventory_drag_and_skins() {
+    ss::InventoryState inv;
+    auto stack = [](int16_t id, int8_t n) {
+        ss::ItemStack s;
+        s.id = id;
+        s.count = n;
+        return s;
+    };
+    inv.cursor_item = stack(35, 10);
+    std::vector<ss::InventoryClickWire> wires;
+    inv.drag_split({9, 10, 11}, false, wires);  // left button: even shares, the rest stays on the cursor
+    SS_CHECK(wires.size() == 5u && wires.front().slot == -999 && wires.back().slot == -999);
+    SS_CHECK(inv.player_slots[9].count == 3 && inv.player_slots[11].count == 3 && inv.cursor_item.count == 1);
+    wires.clear();
+    inv.cursor_item = stack(35, 5);
+    inv.drag_split({12, 13}, true, wires);      // right button: one each
+    SS_CHECK(inv.player_slots[12].count == 1 && inv.player_slots[13].count == 1 && inv.cursor_item.count == 3);
+    ss::InventoryClickWire w;
+    SS_CHECK(inv.click_slot(9, 0, 6, w));       // double click collects everything of the same kind
+    SS_CHECK(inv.cursor_item.count == 14);
+
+    ss::ItemStack sword = stack(276, 1);
+    sword.enchants.push_back({16, 5});
+    std::vector<std::string> tip;
+    ss::build_tooltip(sword, true, tip);
+    SS_CHECK(tip.size() >= 2u && ss::strip_mc_formatting(tip[1]) == "Sharpness V");
+
+    // The raised outer layer covers each visible pixel once and nothing else
+    ss::SkinAlpha alpha;
+    uint32_t seed = 7;
+    for (uint64_t& r : alpha.row) {
+        for (int i = 0; i < 64; ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            r = (r << 1) | ((seed >> 20) & 1u);
+        }
+    }
+    for (const bool slim : {false, true}) {
+        const int aw = slim ? 3 : 4;
+        const int dims[6][3] = {{8, 8, 8}, {8, 12, 4}, {aw, 12, 4}, {aw, 12, 4}, {4, 12, 4}, {4, 12, 4}};
+        size_t faces = 0, covered = 0;
+        int seen[6][6][12][8]{};
+        for (const ss::SkinRelief& q : ss::build_skin_relief(alpha, slim)) {
+            const int* d = dims[q.part];
+            const int fw = q.face < 2 || q.face > 3 ? d[0] : d[2], fh = q.face < 4 ? d[1] : d[2];
+            SS_CHECK(q.x + q.w <= fw && q.y + q.h <= fh);
+            SS_CHECK(q.part < 2 || q.face > 3 || q.y >= 6 || q.y + q.h <= 6);
+            for (int y = 0; y < q.h; ++y) {
+                for (int x = 0; x < q.w; ++x) SS_CHECK(++seen[q.part][q.face][q.y + y][q.x + x] == 1);
+            }
+            covered += static_cast<size_t>(q.w) * q.h;
+            ++faces;
+        }
+        SS_CHECK(faces > 100u && covered > 400u);
+    }
+
+    // Cloth: hangs at rest, swings back while running, lifts while falling, never explodes
+    ss::BodyMotion m;
+    for (int i = 0; i < 100; ++i) m.step(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, true);
+    SS_CHECK(std::fabs(m.cape[3] - 0.10f) < 0.02f && m.air < 0.01f);
+    for (int i = 0; i < 100; ++i) m.step(1.0f, 0.28f, 0.0f, 0.0f, 0.0f, true);
+    SS_CHECK(m.cape[0] > 0.6f && m.cape[0] < 1.2f);
+    for (int i = 0; i < 12; ++i) m.step(1.0f, 0.0f, 0.0f, -0.8f, 0.0f, false);
+    const float flying = m.cape[3];
+    SS_CHECK(flying > 0.5f && m.air > 0.9f);
+    m.step(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, true);
+    SS_CHECK(m.land > 0.5f);
+    for (int i = 0; i < 2000; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        const float r = static_cast<float>(seed >> 16) / 32768.0f - 1.0f;
+        m.step(0.1f + std::fabs(r) * 3.0f, r, -r, r * 3.0f, r * 180.0f, (seed & 1024u) != 0u);
+        for (const float a : m.cape) SS_CHECK(a >= 0.0f && a <= 2.5f);
+        SS_CHECK(std::fabs(m.cape_side) < 2.0f);
+    }
+    std::printf("[PASS] test_inventory_drag_and_skins\n");
+}
+
 }  // namespace
 
 int main() {
@@ -3267,6 +3442,9 @@ int main() {
     test_vblank_pacer();
     test_ladders_and_shapes();
     test_reach();
+    test_text_and_settings();
+    test_server_lookup();
+    test_inventory_drag_and_skins();
     std::printf("All SlipperSteve2 tests passed.\n");
     return 0;
 }

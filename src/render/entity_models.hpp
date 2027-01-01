@@ -4,6 +4,7 @@
 #include "game/entities.hpp"
 #include "render/fresh_moves.hpp"
 #include "render/item_mesh.hpp"
+#include "render/skin_relief.hpp"
 
 #include <array>
 #include <cstdint>
@@ -42,21 +43,6 @@ constexpr uint32_t kEntityTexSize = 128;
 
 /// Loads the fixed layers from the local 1.8.9 packs (cached after the first start). Returns kEntityTexSize^2 * 32 RGBA.
 std::vector<uint8_t> load_entity_textures(const std::string& pack_dir, const std::string& jar_path);
-
-/// Pixels of a skin's outer layer that are visible, one bit each.
-struct SkinAlpha {
-    std::array<uint64_t, 64> row{};
-    bool at(uint32_t x, uint32_t y) const { return (row[y & 63u] >> (x & 63u)) & 1u; }
-};
-
-/// A rectangle of visible outer-layer pixels that becomes one raised box.
-struct SkinRelief {
-    uint8_t part = 0;             // 0 head, 1 body, 2 right arm, 3 left arm, 4 right leg, 5 left leg
-    uint8_t face = 0;             // front, back, +X, -X, top, bottom
-    uint8_t x = 0, y = 0, w = 1, h = 1;  // inside the face
-};
-/// Covers every visible pixel exactly once. Limbs are never covered across the elbow or knee.
-std::vector<SkinRelief> build_skin_relief(const SkinAlpha& alpha, bool slim);
 
 /// Everything the model code needs to know about one entity in this frame.
 struct EntityModelInput {
