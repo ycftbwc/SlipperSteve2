@@ -214,6 +214,7 @@ constexpr bool is_handled_play_packet(int32_t pid) {
         case p47::kS_Respawn:
         case p47::kS_PlayerPosLook:
         case p47::kS_HeldItemSlot:
+        case p47::kS_UseBed:
         case p47::kS_Animation:
         case p47::kS_SpawnPlayer:
         case p47::kS_CollectItem:
@@ -281,6 +282,7 @@ constexpr bool is_causal_play_packet(int32_t pid) {
     switch (pid) {
         case p47::kS_Chat:
         case p47::kS_EntityEquipment:
+        case p47::kS_UseBed:
         case p47::kS_Animation:
         case p47::kS_EntityHeadLook:
         case p47::kS_TabComplete:

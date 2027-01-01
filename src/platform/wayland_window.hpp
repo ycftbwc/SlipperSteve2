@@ -97,6 +97,17 @@ public:
     bool viewport_scaling_active() const { return viewport_scaling_active_; }
     bool is_tearing_active() const { return tearing_control_ != nullptr; }
     bool is_pointer_locked() const { return pointer_locked_; }
+    /// Input without a window, for tests. It takes the same way as real input.
+    void inject_key(uint32_t code, bool down) {
+        if (code >= 0x110u) handle_pointer_button(0, code, down ? 1u : 0u);
+        else handle_keyboard_key(0, code, down ? 1u : 0u);
+    }
+    void inject_motion(double x, double y) { handle_pointer_motion(x, y); }
+    void inject_look(double dx, double dy) {
+        pending_dx_ += dx;
+        pending_dy_ += dy;
+    }
+    void inject_lock(bool on) { pointer_locked_ = on; }
 
     bool is_key_down(uint32_t evdev_code) const {
         return evdev_code < 512 && keys_down_[evdev_code];

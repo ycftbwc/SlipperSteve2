@@ -20,6 +20,7 @@ struct PlayerInput {
     bool using_item = false;
     bool lmb_held = false;
     bool rmb_held = false;
+    bool auto_jump = false;
 };
 
 struct MotionPacketOut {
@@ -109,6 +110,7 @@ private:
     void move_entity_with_heading(float strafe, float forward, const ChunkWorld& world);
     void move_entity(double dx, double dy, double dz, const ChunkWorld& world);
     bool is_on_ladder(const ChunkWorld& world) const;
+    bool wants_auto_jump(float strafe, float forward, const ChunkWorld& world);
     void update_fluid_flags(const ChunkWorld& world);
     bool is_offset_position_in_liquid(double ox, double oy, double oz, const ChunkWorld& world);
 

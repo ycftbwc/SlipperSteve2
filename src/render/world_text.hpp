@@ -44,9 +44,11 @@ private:
         float layer;  // -1 = font atlas
     };
     static_assert(sizeof(Vertex) == 28);
-    static constexpr uint32_t kMaxSignQuads = 16384, kMaxMapQuads = 256, kMapLayers = 96;
+    static constexpr uint32_t kMaxSignQuads = 16384, kMaxMapQuads = 1024, kMapLayers = 1024;
+    static constexpr int32_t kMapMips = 5;
 
     void quad(std::vector<Vertex>& out, const Vec3& p, const Vec3& r, const Vec3& d, const float (&uv)[4], uint32_t rgba, float layer);
+    void grow_maps();
     void draw(const Mat4& vp, uint32_t first, uint32_t quads, float direct_exp, const Vec3& light);
 
     struct Layer {
@@ -58,7 +60,7 @@ private:
     std::vector<Vertex> signs_, maps_;
     std::vector<uint8_t> scratch_;
     std::unordered_map<int32_t, Layer> map_layer_;
-    uint32_t sign_quads_ = 0, map_slot_ = 0;
+    uint32_t sign_quads_ = 0, map_slot_ = 0, map_cap_ = 0;
     uint64_t clock_ = 0;
 };
 

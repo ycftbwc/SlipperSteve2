@@ -6,6 +6,7 @@
 #include "game/entities.hpp"
 #include "game/hud_state.hpp"
 #include "game/inventory.hpp"
+#include "game/logins.hpp"
 #include "net/chat_format.hpp"
 #include "net/net_client.hpp"
 #include "physics/player_physics.hpp"
@@ -76,6 +77,8 @@ public:
 
     void open_chat() { chat_open_ = true; }
     void close_chat() { chat_open_ = false; }
+    /// Where passwords of servers with their own accounts are kept. Without one nothing is answered.
+    void set_login_book(LoginBook* book) { logins_ = book; }
     /// Line that only this client sees.
     void add_local_chat(const std::string& formatted);
     /// Answer to the last request_tab_complete(); empties it.
@@ -147,6 +150,7 @@ public:
         int8_t amp = 0;
         int32_t ticks = 0;     // at `start_ns`
         uint64_t start_ns = 0;
+        int32_t full = 0;      // length when it was drunk, for the time bar
     };
     /// S2A, as the server asks for it.
     struct WorldParticles {
@@ -257,6 +261,7 @@ public:
     bool pending_block_cue = false;
     bool cue_is_break = false;   // last block cue was a break (not a place)
     int32_t cue_x = 0, cue_y = 0, cue_z = 0;
+    uint16_t cue_state = 0;      // the block with its variant, for pieces of the right color
     uint16_t pending_block_id_ = 0;
     bool pending_hit_cue = false;
     bool pending_crit_cue = false;
@@ -308,6 +313,7 @@ private:
     };
 
     void handle_packet(int32_t pkt_id, const uint8_t* payload, size_t payload_len, const Config& cfg);
+    void look_for_login(const std::string& plain);
     void push_chat_line(std::string formatted, std::vector<ChatAction> actions = {});
     void reset_world_state();
     void sync_entity_hud_meta();
@@ -335,6 +341,12 @@ private:
     bool chat_open_ = false;
     std::deque<ChatLine> chat_log_;
     std::string own_name_;
+    LoginBook* logins_ = nullptr;
+    std::string host_;
+    bool auto_login_ = true;
+    int login_tries_ = 0;
+    std::string login_answer_;      // goes out at login_at_ns_
+    uint64_t login_at_ns_ = 0;
     bool chat_compact_ = true;
     uint64_t chat_version_ = 1;
     uint64_t chat_serial_ = 0;
@@ -358,6 +370,7 @@ private:
     bool has_tab_matches_ = false;
     bool hud_meta_dirty_ = false;
 
+    const ChunkWorld* world_seen_ = nullptr;  // what explosions tear apart
     WorldResetFn on_world_reset_;
     ChunkPacketFn on_chunk_packet_;
 };

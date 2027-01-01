@@ -79,6 +79,10 @@ void GameSession::start(const Config& cfg) {
     chat_log_.clear();
     chat_open_ = false;
     own_name_ = cfg.username;
+    host_ = cfg.connect_host;
+    auto_login_ = cfg.auto_login;
+    login_tries_ = 0;
+    login_answer_.clear();
     has_tab_matches_ = false;
     ++chat_version_;
     pending_auto_cmds_ = cfg.auto_cmds;
@@ -312,7 +316,41 @@ void GameSession::sync_entity_hud_meta() {
 void GameSession::send_chat(const std::string& msg) {
     if (!active_ || msg.empty()) return;
     net_.send_packet(p47::build_chat(msg));
+    if (const std::string_view pw = password_in_command(msg); !pw.empty()) {
+        // Typed by hand once, answered on its own from then on. It never shows up in the log.
+        std::printf("[chat ->] %s ***\n", msg.substr(0, msg.find(' ')).c_str());
+        if (logins_ && auto_login_) logins_->remember(host_, own_name_, pw);
+        login_answer_.clear();
+        login_tries_ = 9;
+        return;
+    }
     std::printf("[chat ->] %s\n", msg.c_str());
+}
+
+void GameSession::look_for_login(const std::string& plain) {
+    if (!logins_ || !auto_login_ || plain.empty()) return;
+    if (login_tries_ > 0 && login_tries_ < 9 && is_wrong_password_line(plain)) {
+        login_tries_ = 9;
+        add_local_chat("\xC2\xA7" "cThe saved password was refused. Type /login yourself once, it replaces the old one.");
+        return;
+    }
+    // Only right after joining, and never more than twice
+    if (login_tries_ >= 2 || !login_answer_.empty() || (spawn_time_ns_ != 0 && last_update_ns_ > spawn_time_ns_ + 90000000000ULL)) return;
+    const LoginPrompt p = find_login_prompt(plain);
+    if (p.kind == LoginPrompt::NONE) return;
+    const std::string* known = logins_->find(host_, own_name_);
+    std::string password = known ? *known : std::string();
+    if (!known) {
+        if (p.kind != LoginPrompt::REGISTER) return;
+        password = LoginBook::make_password();
+        if (password.empty()) return;
+        logins_->remember(host_, own_name_, password);
+        add_local_chat("\xC2\xA7" "aRegistering with a new random password. You find it under Main menu > Account.");
+    }
+    login_answer_ = p.command + " " + password;
+    for (int i = 1; i < p.passwords; ++i) login_answer_ += " " + password;
+    login_at_ns_ = last_update_ns_ + 900000000ULL;
+    ++login_tries_;
 }
 
 void GameSession::request_tab_complete(const std::string& text) {
@@ -437,6 +475,7 @@ bool GameSession::start_digging_block(const RaycastResult& hit, ChunkWorld& worl
     ++block_digs_sent;
 
     if (gamemode == 1) {
+        cue_state = world.get_block_state(hit.bx, hit.by, hit.bz);
         cue_is_break = true; cue_x = hit.bx; cue_y = hit.by; cue_z = hit.bz;
         pending_block_cue = true;
         pending_block_id_ = bid;
@@ -449,6 +488,7 @@ bool GameSession::start_digging_block(const RaycastResult& hit, ChunkWorld& worl
         bid, inv.held_item(), physics.on_ground, physics.in_water,
         haste_amp, mining_fatigue_amp);
     if (dmg >= 1.0f) {
+        cue_state = world.get_block_state(hit.bx, hit.by, hit.bz);
         cue_is_break = true; cue_x = hit.bx; cue_y = hit.by; cue_z = hit.bz;
         pending_block_cue = true;
         pending_block_id_ = bid;
@@ -1124,7 +1164,17 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
                 !r.read_f32(rad) || !r.read_i32(cnt) || cnt < 0 || cnt > 100000) {
                 return;
             }
-            if (!r.skip(static_cast<size_t>(cnt) * 3u)) return;
+            if (r.remaining() < static_cast<size_t>(cnt) * 3u) return;
+            // A few of the blocks it takes, spread over the crater, fly off in pieces
+            for (int32_t i = 0, every = std::max(1, cnt / 10); i < cnt; ++i) {
+                int8_t ox = 0, oy = 0, oz = 0;
+                r.read_i8(ox);
+                r.read_i8(oy);
+                r.read_i8(oz);
+                if (i % every != 0 || !world_seen_ || pending_effects.size() >= 64u) continue;
+                const int32_t bx = static_cast<int32_t>(std::floor(ex)) + ox, by = static_cast<int32_t>(std::floor(ey)) + oy, bz = static_cast<int32_t>(std::floor(ez)) + oz;
+                if (const uint16_t st = world_seen_->get_block_state(bx, by, bz)) pending_effects.push_back({-2, bx, by, bz, st, false});
+            }
             // Explosion.doExplosionB: the client makes the noise and the smoke itself
             WorldParticles boom;
             boom.id = rad >= 2.0f ? 2 : 1;
@@ -1229,8 +1279,13 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             int8_t eff = 0, amp = 0;
             if (r.read_varint(eid) && eid == entity_id && r.read_i8(eff) &&
                 r.read_i8(amp) && r.read_varint(dur)) {
+                // The same effect running on keeps its full length; beacons refresh theirs all the time
+                int32_t full = dur;
+                for (const ActiveEffect& e : effects) {
+                    if (e.id == static_cast<uint8_t>(eff) && e.amp == amp) full = std::max(dur, std::min(e.full, dur + static_cast<int32_t>((last_update_ns_ - e.start_ns) / 50000000ULL) + 20));
+                }
                 std::erase_if(effects, [&](const ActiveEffect& e) { return e.id == static_cast<uint8_t>(eff); });
-                effects.push_back({static_cast<uint8_t>(eff), amp, dur, last_update_ns_});
+                effects.push_back({static_cast<uint8_t>(eff), amp, dur, last_update_ns_, full});
                 if (eff == 1) physics.speed_amp = amp;
                 else if (eff == 2) physics.slowness_amp = amp;
                 else if (eff == 3) haste_amp = amp;
@@ -1278,6 +1333,7 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
                 std::printf("[chat] %s\n", plain.c_str());
             }
             push_chat_line(std::move(line), std::move(actions));
+            look_for_login(plain);
             break;
         }
         case p47::kS_UpdateHealth: {
@@ -1297,6 +1353,7 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
                     if (inv.any_window_open()) inv.on_close_window(inv.active_window_id());
                 }
                 food = fd;
+                if (float sat = 0.0f; r.read_f32(sat)) saturation = sat;
                 physics.food = fd;
             }
             break;
@@ -1420,7 +1477,7 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
                 !r.skip(static_cast<size_t>(icons) * 3u) || !r.read_u8(cols)) {
                 break;
             }
-            if (maps.size() >= 128u && !maps.contains(id)) maps.erase(maps.begin());
+            if (maps.size() >= 1024u && !maps.contains(id)) maps.erase(maps.begin());  // 16 MB
             MapImage& m = maps[id];
             if (m.colors.empty()) m.colors.assign(128u * 128u, 0u);
             if (cols > 0) {
@@ -1496,6 +1553,7 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             entities.handle_packet(pkt_id, payload, payload_len);
             break;
         }
+        case p47::kS_UseBed:
         case p47::kS_Animation:
         case p47::kS_SpawnPainting:
         case p47::kS_SpawnXpOrb:
@@ -1523,6 +1581,10 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
         case p47::kS_Teams:
         case p47::kS_Title: {
             hud_state.handle_packet(pkt_id, payload, payload_len, last_update_ns_);
+            if (pkt_id == p47::kS_Title) {
+                look_for_login(strip_mc_formatting(hud_state.title_fmt));
+                look_for_login(strip_mc_formatting(hud_state.subtitle_fmt));
+            }
             hud_meta_dirty_ |= pkt_id == p47::kS_PlayerListItem || pkt_id == p47::kS_Teams ||
                                (!hud_state.below_objective.empty() && (pkt_id == p47::kS_UpdateScore || pkt_id == p47::kS_DisplayScoreboard));
             break;
@@ -1554,12 +1616,19 @@ void GameSession::drain_rx_only(uint64_t now_ns_val, const Config& cfg) {
 
 void GameSession::update(uint64_t now_ns_val, const Config& cfg, const PlayerInput& input, ChunkWorld* world) {
     if (!active_) return;
+    world_seen_ = world;
     last_update_ns_ = now_ns_val;
 
     drain_rx_only(now_ns_val, cfg);
 
     if (has_spawned && spawn_time_ns_ == 0) {
         spawn_time_ns_ = now_ns_val;
+    }
+
+    if (!login_answer_.empty() && has_spawned && now_ns_val >= login_at_ns_ && net_.is_play()) {
+        net_.send_packet(p47::build_chat(login_answer_));
+        std::printf("[chat ->] %s *** (automatic)\n", login_answer_.substr(0, login_answer_.find(' ')).c_str());
+        login_answer_.clear();
     }
 
     if (has_spawned && next_auto_cmd_ < pending_auto_cmds_.size()) {
@@ -1750,6 +1819,7 @@ void GameSession::update(uint64_t now_ns_val, const Config& cfg, const PlayerInp
                                 if (dig_progress >= 1.0f) {
                                     net_.send_packet(p47::build_player_digging(2, dig_x, dig_y, dig_z, cur.face));
                                     ++block_digs_sent;
+                                    cue_state = world->get_block_state(dig_x, dig_y, dig_z);
                                     predict_block_change(*world, dig_x, dig_y, dig_z, 0u);
                                     is_digging = false;
                                     dig_progress = 0.0f;

@@ -214,7 +214,7 @@ def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False
                 set_w(wx, 62, wz, 1)
                 set_w(wx, 63, wz, 2)
         for wx in range(-9, 10):
-            for wy in range(64, 69):
+            for wy in range(64, 72):
                 set_w(wx, wy, -12, 5, 1)
         for i, wx in enumerate((-8, -6, -4)):
             set_w(wx, 65, -13, 68, 2)
@@ -226,6 +226,13 @@ def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False
         for wx in range(5, 9):
             for wz in range(-19, -15):
                 set_w(wx, 63, wz, 79)
+        for wz in range(-19, -15):  # water right next to the ice, and under it
+            set_w(9, 63, wz, 9)
+            set_w(8, 62, wz, 9)
+        for wy in range(64, 69):  # a thin and a thick trunk
+            set_w(-9, wy, -18, 17, 0)
+            for dx, dz in ((0, 0), (1, 0), (0, 1), (1, 1)):
+                set_w(-10 + dx, wy, -15 + dz, 162, 1)
         for i in range(4):
             set_w(5 + i, 64, -14, (20, 95, 95, 79)[i], (0, 14, 3, 0)[i])
             set_w(5 + i, 65, -14, (20, 95, 95, 79)[i], (0, 14, 3, 0)[i])
@@ -720,7 +727,11 @@ REAL_SKINS: list[str] = []
 
 
 GALLERY = False
+POSES = bool(__import__('os').environ.get('MOCK_POSES'))    # a row of players, one in every situation
+STATUS = bool(__import__('os').environ.get('MOCK_STATUS'))  # hunger and potion effects
+LOGIN = bool(__import__('os').environ.get('MOCK_LOGIN'))    # asks for /register, then for /login
 BURN = bool(__import__('os').environ.get('MOCK_BURN'))
+BARE = bool(__import__('os').environ.get('MOCK_BARE'))  # lobby players without armor, close together
 SCREEN = __import__('os').environ.get('MOCK_SCREEN', '')  # gallery: shop, death or title after two seconds
 HIT_EVERY = int(__import__('os').environ.get('MOCK_HIT_EVERY', '40'))  # ticks between hits in the gallery
 CAPES: list = []
@@ -801,6 +812,18 @@ class ClientSession:
             eid = 820 + m
             self.send_packet(0x0E, pack_varint(eid) + struct.pack(">biiibb", 71, F(-2 + m), F(66), F(-13), 0, -128) + struct.pack(">ihhh", 2, 0, 0, 0))
             self.send_packet(0x1C, pack_varint(eid) + bytes([(5 << 5) | 8]) + pack_slot(358, 1, m) + b"\x7f")
+        # A wall of 6x3 frames that makes one picture: rings with a diagonal line through them
+        for m in range(18):
+            col, row = m % 6, m // 6
+            px = bytearray()
+            for y in range(128):
+                for x in range(128):
+                    gx, gy = col * 128 + x - 384, row * 128 + y - 192
+                    r = int(math.hypot(gx, gy))
+                    px.append(18 * 4 + 2 if abs(gx - gy) < 5 else ((r // 24) % 12 + 13) * 4 + (r // 8) % 3)
+            self.send_packet(0x34, pack_varint(100 + m) + b"\x00" + pack_varint(0) + bytes([128, 128, 0, 0]) + pack_varint(len(px)) + bytes(px))
+            self.send_packet(0x0E, pack_varint(850 + m) + struct.pack(">biiibb", 71, F(5 - col), F(70 - row), F(-13), 0, -128) + struct.pack(">ihhh", 2, 0, 0, 0))
+            self.send_packet(0x1C, pack_varint(850 + m) + bytes([(5 << 5) | 8]) + pack_slot(358, 1, 100 + m) + b"\x7f")
         self.send_packet(0x10, pack_varint(830) + pack_str("Pigscene") + pack_pos(7, 66, -13) + b"\x02")
         self.send_packet(0x10, pack_varint(831) + pack_str("Kebab") + pack_pos(1, 66, -13) + b"\x02")
         self.send_packet(0x10, pack_varint(832) + pack_str("Wanderer") + pack_pos(3, 66, -13) + b"\x02")
@@ -907,21 +930,123 @@ class ClientSession:
 
         threading.Thread(target=animate, daemon=True).start()
 
+    def spawn_poses(self):
+        """One player per situation, left to right as the camera at the start sees them."""
+        import base64
+        import math
+        F = lambda v: int(round(v * 32))
+        names = ["idle", "walk", "run", "back", "sneak", "sword", "fists", "block", "bow", "eat", "jump", "fall", "swim", "climb", "sleep", "die", "ride"]
+        n = len(names)
+        held = {"sword": 276, "block": 267, "bow": 261, "eat": 322, "run": 276, "jump": 276}
+        pl = bytearray(pack_varint(0) + pack_varint(n))
+        for i, name in enumerate(names):
+            tex = {"SKIN": {"url": "http://textures.minecraft.net/texture/" + REAL_SKINS[i % len(REAL_SKINS)]}} if REAL_SKINS else {}
+            val = base64.b64encode(json.dumps({"textures": tex}).encode()).decode()
+            pl += skin_uuid(300 + i) + pack_str(name) + pack_varint(1) + pack_str("textures") + pack_str(val) + b"\x00" + pack_varint(0) + pack_varint(20) + b"\x00"
+        self.send_packet(0x38, bytes(pl))
+        row = lambda i: (9.0 - (i % 9) * 2.1, 64.0, -17.0 if i < 9 else -12.0)
+
+        def spawn(i):
+            x, y, z = row(i)
+            self.send_packet(0x0C, pack_varint(600 + i) + skin_uuid(300 + i) + struct.pack(">iiibb", F(x), F(y), F(z), -128, 0) + struct.pack(">h", held.get(names[i], 0)) + b"\x7f")
+            self.send_packet(0x1C, pack_varint(600 + i) + bytes([(3 << 5) | 6]) + struct.pack(">f", 20.0) + b"\x7f")
+
+        for i, name in enumerate(names):
+            x, y, z = row(i)
+            bx, bz = math.floor(x), math.floor(z)
+            if name == "swim":
+                for wx in range(bx - 1, bx + 2):
+                    for wy in (64, 65):
+                        self.send_packet(0x23, pack_pos(wx, wy, bz) + pack_varint(9 << 4))
+            if name == "climb":
+                for wy in range(64, 70):
+                    self.send_packet(0x23, pack_pos(bx, wy, bz + 1) + pack_varint(1 << 4))
+                    self.send_packet(0x23, pack_pos(bx, wy, bz) + pack_varint(65 << 4 | 2))
+            if name == "ride":
+                self.send_packet(0x0E, pack_varint(650) + struct.pack(">biiibb", 10, F(x), F(64), F(z), 0, 0) + struct.pack(">i", 0))
+            spawn(i)
+            if name == "ride":
+                self.send_packet(0x1B, struct.pack(">iib", 600 + i, 650, 0))
+            if name == "sleep":
+                self.send_packet(0x0A, pack_varint(600 + i) + pack_pos(bx, 64, bz))
+
+        def animate():
+            t = 0
+            while self.alive:
+                time.sleep(0.05)
+                t += 1
+                try:
+                    for i, name in enumerate(names):
+                        if name in ("sleep", "ride"):
+                            continue
+                        x, y, z = row(i)
+                        flags, ground, yaw = 0, True, 180
+                        speed = {"walk": 0.2, "run": 0.28, "back": 0.2, "sneak": 0.065, "swim": 0.1}.get(name, 0.0)
+                        if speed:
+                            # Back and forth along X, seen from the side
+                            d = (t * speed) % 3.2
+                            x += (d if d < 1.6 else 3.2 - d) - 0.8
+                            yaw = (-90 if d < 1.6 else 90) + (180 if name == "back" else 0)
+                        flags |= {"sneak": 2, "run": 8, "block": 16, "bow": 16, "eat": 16}.get(name, 0)
+                        if name == "eat" and t % 50 > 32:
+                            flags = 0
+                        if name == "bow" and t % 60 > 40:
+                            flags = 0
+                        if name == "jump":
+                            j = t % 20
+                            y += max(0.0, 0.42 * j - 0.04 * j * j)
+                            ground = j > 10
+                        if name == "fall":
+                            j = t % 30
+                            y += max(0.0, 12.0 - 1.2 * j)
+                            ground = j >= 10
+                        if name == "climb":
+                            j = t % 60
+                            y += (j if j < 30 else 60 - j) * 0.12
+                            z += 0.3
+                            yaw, ground = 0, False
+                        yb = int(yaw % 360 * 256 / 360) & 255
+                        yb -= 256 if yb > 127 else 0
+                        if name == "die" and t % 60 >= 30:
+                            if t % 60 == 30:
+                                self.send_packet(0x1A, struct.pack(">ib", 600 + i, 3))
+                            continue
+                        if name == "die" and t % 60 == 0:
+                            self.send_packet(0x13, pack_varint(1) + pack_varint(600 + i))
+                            spawn(i)
+                        self.send_packet(0x18, pack_varint(600 + i) + struct.pack(">iiibb?", F(x), F(y), F(z), yb, 0, ground))
+                        self.send_packet(0x19, pack_varint(600 + i) + struct.pack(">b", yb))
+                        if t % 10 == 1:
+                            self.send_packet(0x1C, pack_varint(600 + i) + bytes([0, flags]) + b"\x7f")
+                        if name in ("sword", "fists") and t % 7 == 0:
+                            self.send_packet(0x0B, pack_varint(600 + i) + b"\x00")
+                except OSError:
+                    return
+
+        threading.Thread(target=animate, daemon=True).start()
+
     def spawn_crowd(self):
         """Lobby players that never stop walking in circles around the hub, 20 updates per second."""
         n = self.lobby_players
         pos = {}
         for i in range(n):
-            r, a = 3.0 + (i * 7 % 40), i * 2.399
+            r, a = 3.0 + (i * 7 % (14 if BARE else 40)), i * 2.399
             x, z = int(r * math.cos(a) * 32), int(r * math.sin(a) * 32)
             eid = 1000 + i
-            uid = b"\x00" * 12 + struct.pack(">I", n)
-            self.send_packet(0x38, pack_varint(0) + pack_varint(1) + uid + pack_str(f"Lobby{i}") + pack_varint(0) +
+            uid = b"\x00" * 12 + struct.pack(">I", eid)
+            props = pack_varint(0)
+            if REAL_SKINS:  # like a real server: everybody wears a skin, some a cape
+                tex = {"SKIN": {"url": "http://textures.minecraft.net/texture/" + REAL_SKINS[i % len(REAL_SKINS)]}}
+                if CAPES and i % 3 == 0:
+                    tex["CAPE"] = {"url": "http://textures.minecraft.net/texture/" + CAPES[i % len(CAPES)]}
+                val = __import__("base64").b64encode(json.dumps({"textures": tex}).encode()).decode()
+                props = pack_varint(1) + pack_str("textures") + pack_str(val) + b"\x00"
+            self.send_packet(0x38, pack_varint(0) + pack_varint(1) + uid + pack_str(f"Lobby{i}") + props +
                              pack_varint(0) + pack_varint(20) + b"\x00")
             self.send_packet(0x0C, pack_varint(eid) + uid + struct.pack(">iiibb", x, 63 * 32, z, i % 127, 0) +
                              struct.pack(">h", 276 if i % 2 else 0) + b"\x7f")
             for slot, item in ((1, 309), (2, 308), (3, 307), (4, 306)):
-                if i % 3:
+                if i % 3 and not BARE:
                     self.send_packet(0x04, pack_varint(eid) + struct.pack(">h", slot) + pack_slot(item, 1, 0))
             pos[eid] = a
 
@@ -1124,6 +1249,15 @@ class ClientSession:
                     self.send_packet(0x1C, pack_varint(eid) + meta_item)
             if GALLERY:
                 self.spawn_gallery()
+            if POSES:
+                self.spawn_poses()
+            if STATUS:
+                # Hungry, some saturation, three effects that run out at different times
+                self.send_packet(0x06, struct.pack(">f", 15.0) + pack_varint(13) + struct.pack(">f", 7.0))
+                for eff, amp, dur in ((1, 1, 1800), (5, 0, 300), (10, 0, 120)):
+                    self.send_packet(0x1D, pack_varint(1) + struct.pack(">bb", eff, amp) + pack_varint(dur) + b"\x00")
+            if LOGIN:
+                self.send_chat("Please register with the command: /register <password> <confirmPassword>")
             self.send_chat("Welcome to Mock189! Type /register or /login or /switch.")
 
             def keepalive_loop():

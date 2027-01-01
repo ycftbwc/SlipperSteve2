@@ -28,6 +28,7 @@ if(SLIPPERSTEVE2_BUILD_TESTS)
         src/physics/player_physics.cpp
         src/game/inventory.cpp
         src/game/server_list.cpp
+        src/game/logins.cpp
         src/game/entities.cpp
         src/game/combat.cpp
         src/game/hud_state.cpp
@@ -112,6 +113,8 @@ if(SLIPPERSTEVE2_BUILD_CLIENT)
         src/render/world_renderer.cpp
         src/render/entity_renderer.cpp
         src/render/post_effects.cpp
+        src/render/panorama.cpp
+        src/render/debris.cpp
         src/render/world_text.cpp
         src/render/hud_renderer.cpp
         src/render/item_mesh.cpp
@@ -125,6 +128,7 @@ if(SLIPPERSTEVE2_BUILD_CLIENT)
         src/net/net_client.cpp
         src/game/inventory.cpp
         src/game/server_list.cpp
+        src/game/logins.cpp
         src/game/entities.cpp
         src/game/combat.cpp
         src/game/hud_state.cpp

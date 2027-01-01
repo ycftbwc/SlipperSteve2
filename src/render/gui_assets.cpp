@@ -39,7 +39,7 @@ constexpr SpriteSrc kSrc[GuiAssets::POTION_FIRST] = {
     {ICONS, 0, 176, 10, 8}, {ICONS, 0, 184, 10, 8}, {ICONS, 0, 192, 10, 8}, {ICONS, 0, 200, 10, 8}, {ICONS, 0, 208, 10, 8}, {ICONS, 0, 216, 10, 8},
     {ICONS, 25, 0, 9, 9}, {ICONS, 88, 0, 9, 9}, {ICONS, 97, 0, 9, 9}, {ICONS, 124, 0, 9, 9}, {ICONS, 133, 0, 9, 9},
     {ICONS, 16, 18, 9, 9}, {ICONS, 25, 18, 9, 9}, {ICONS, 52, 9, 9, 9}, {ICONS, 88, 9, 9, 9}, {ICONS, 97, 9, 9, 9},
-    {ICONS, 133, 27, 9, 9}, {ICONS, 88, 27, 9, 9}, {ICONS, 97, 27, 9, 9}, {ICONS, 0, 0, 16, 16},
+    {ICONS, 133, 27, 9, 9}, {ICONS, 88, 27, 9, 9}, {ICONS, 97, 27, 9, 9}, {ICONS, 0, 0, 16, 16}, {ICONS, 16, 27, 9, 9}, {ICONS, 16, 27, 9, 9},
 };
 
 // FontRenderer's character table for ascii.png outside of 0x20..0x7E
@@ -236,6 +236,25 @@ bool GuiAssets::bake_packs(const std::vector<std::string>& archives) {
             uint32_t x = 0, y = 0;
             shelf.place(w, h, x, y);
             resample(im, r.x * k, r.y * k, r.w * k, r.h * k, pixels, kW, x, y, w, h);
+            if (i == SATURATION_FULL || i == SATURATION_HALF) {
+                // The outline of the empty drumstick in gold, as far as the filling reaches
+                const SpriteSrc fill = kSrc[i == SATURATION_FULL ? FOOD_FULL : FOOD_HALF];
+                std::vector<uint8_t> food(static_cast<size_t>(w) * h * 4u);
+                resample(im, fill.x * k, fill.y * k, fill.w * k, fill.h * k, food, w, 0, 0, w, h);
+                auto filled = [&](int px, int py) { return px >= 0 && py >= 0 && px < static_cast<int>(w) && py < static_cast<int>(h) && food[(static_cast<size_t>(py) * w + static_cast<size_t>(px)) * 4u + 3u] > 96u; };
+                const int reach = static_cast<int>(s);
+                for (int py = 0; py < static_cast<int>(h); ++py) {
+                    for (int px = 0; px < static_cast<int>(w); ++px) {
+                        uint8_t* d = &pixels[(static_cast<size_t>(y + static_cast<uint32_t>(py)) * kW + x + static_cast<uint32_t>(px)) * 4u];
+                        bool rim = d[3] > 96u && !filled(px, py), near = false;
+                        for (int oy = -reach; oy <= reach && rim && !near; ++oy) {
+                            for (int ox = -reach; ox <= reach && !near; ++ox) near = filled(px + ox, py + oy);
+                        }
+                        const uint8_t gold[4] = {255, 204, 40, 255}, none[4] = {0, 0, 0, 0};
+                        std::memcpy(d, rim && near ? gold : none, 4u);
+                    }
+                }
+            }
             sprites_[s - 1u][i] = {static_cast<uint16_t>(x), static_cast<uint16_t>(y),
                                    static_cast<uint16_t>(w), static_cast<uint16_t>(h)};
         }
@@ -321,8 +340,8 @@ void GuiAssets::load(const std::string& pack_dir, const std::string& jar_path, c
         float ascii_w[256];
         Rect sprites[kMaxGuiScale][SPRITE_COUNT];
     };
-    const uint64_t key = fingerprint_files(fnv1a_str("SS_GUI_V3", 14695981039346656037ULL), archives);
-    const std::string path = cache_dir_path() + "/gui_v3.bin";
+    const uint64_t key = fingerprint_files(fnv1a_str("SS_GUI_V4", 14695981039346656037ULL), archives);
+    const std::string path = cache_dir_path() + "/gui_v4.bin";
     std::vector<uint8_t> blob;
     Header h{};
     bool hit = false;

@@ -37,6 +37,12 @@ void main() {
     vec4 t = vUV.z < 0.0 ? texture(uFont, vUV.xy) : texture(uMaps, vUV);
     if (t.a * vColor.a < 0.3) discard;
     vec3 c = t.rgb * vColor.rgb;
+    if (vUV.z >= 0.0) {
+        // Pictures keep the exact colors the server painted. Without the tone curve in here they get its inverse.
+        if (uDirectExp <= 0.0) c = c * c * 1.15 / max(vec3(1.06) - c * 0.55, vec3(0.3));
+        outColor = vec4(c, 1.0);
+        return;
+    }
     c = c * c * uLight;
     if (uDirectExp > 0.0) {
         vec3 r = inversesqrt(c * uDirectExp + 0.039);
@@ -54,7 +60,7 @@ constexpr uint32_t kMapColors[36] = {0x000000, 0x7FB238, 0xF7E9A3, 0xA7A7A7, 0xF
 }  // namespace
 
 bool WorldText::init() {
-    prog_ = gl::build_or_load_cached_program("world_text_v1", kVS, kFS);
+    prog_ = gl::build_or_load_cached_program("world_text_v2", kVS, kFS);
     if (!prog_) return false;
     u_vp_ = gl::glGetUniformLocation(prog_, "uViewProj");
     u_exp_ = gl::glGetUniformLocation(prog_, "uDirectExp");
@@ -98,6 +104,7 @@ void WorldText::destroy() {
     if (prog_) gl::glDeleteProgram(prog_);
     map_tex_ = vbo_ = ibo_ = vao_ = prog_ = 0;
     map_layer_.clear();
+    map_cap_ = 0;
     sign_quads_ = 0;
 }
 
@@ -162,18 +169,12 @@ void WorldText::upload_map(int32_t id, uint32_t version, const std::vector<uint8
             auto oldest = std::min_element(map_layer_.begin(), map_layer_.end(), [](const auto& a, const auto& b) { return a.second.used < b.second.used; });
             l.index = oldest->second.index;
             map_layer_.erase(oldest);
+        } else if (l.index >= map_cap_) {
+            grow_maps();
         }
         it = map_layer_.emplace(id, l).first;
     }
     it->second.version = version;
-    if (!map_tex_) {
-        gl::glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &map_tex_);
-        gl::glTextureStorage3D(map_tex_, 1, GL_RGBA8, 128, 128, kMapLayers);
-        gl::glTextureParameteri(map_tex_, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        gl::glTextureParameteri(map_tex_, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        gl::glTextureParameteri(map_tex_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        gl::glTextureParameteri(map_tex_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    }
     scratch_.resize(128u * 128u * 4u);
     constexpr uint32_t kShade[4] = {180, 220, 255, 135};
     for (size_t i = 0; i < 128u * 128u; ++i) {
@@ -184,7 +185,42 @@ void WorldText::upload_map(int32_t id, uint32_t version, const std::vector<uint8
         scratch_[i * 4u + 3u] = colors[i] < 4u ? 0u : 255u;
     }
     gl::glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    gl::glTextureSubImage3D(map_tex_, 0, 0, 0, static_cast<GLint>(it->second.index), 128, 128, 1, GL_RGBA, GL_UNSIGNED_BYTE, scratch_.data());
+    // Smaller copies for far away, or a wall of pictures flickers while walking
+    const GLint layer = static_cast<GLint>(it->second.index);
+    uint32_t n = 128u;
+    for (GLint mip = 0; mip < kMapMips; ++mip) {
+        gl::glTextureSubImage3D(map_tex_, mip, 0, 0, layer, static_cast<GLsizei>(n), static_cast<GLsizei>(n), 1, GL_RGBA, GL_UNSIGNED_BYTE, scratch_.data());
+        const uint32_t h = n / 2u;
+        for (uint32_t y = 0; y < h; ++y) {
+            for (uint32_t x = 0; x < h; ++x) {
+                for (uint32_t c = 0; c < 4u; ++c) {
+                    const auto px = [&](uint32_t a, uint32_t b) { return static_cast<uint32_t>(scratch_[((y * 2u + b) * n + x * 2u + a) * 4u + c]); };
+                    scratch_[(y * h + x) * 4u + c] = static_cast<uint8_t>((px(0, 0) + px(1, 0) + px(0, 1) + px(1, 1) + 2u) / 4u);
+                }
+            }
+        }
+        n = h;
+    }
+}
+
+/// Twice as many layers, with what is already there.
+void WorldText::grow_maps() {
+    const uint32_t cap = map_cap_ == 0u ? 64u : std::min(map_cap_ * 2u, kMapLayers);
+    uint32_t tex = 0;
+    gl::glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &tex);
+    gl::glTextureStorage3D(tex, kMapMips, GL_RGBA8, 128, 128, static_cast<GLsizei>(cap));
+    gl::glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    gl::glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    gl::glTextureParameteri(tex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    gl::glTextureParameteri(tex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (map_tex_) {
+        for (GLint mip = 0; mip < kMapMips; ++mip) {
+            gl::glCopyImageSubData(map_tex_, GL_TEXTURE_2D_ARRAY, mip, 0, 0, 0, tex, GL_TEXTURE_2D_ARRAY, mip, 0, 0, 0, 128 >> mip, 128 >> mip, static_cast<GLsizei>(map_cap_));
+        }
+        gl::glDeleteTextures(1, &map_tex_);
+    }
+    map_tex_ = tex;
+    map_cap_ = cap;
 }
 
 void WorldText::push_map(int32_t id, const Vec3& corner, const Vec3& right, const Vec3& down, float light) {

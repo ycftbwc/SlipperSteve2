@@ -25,6 +25,9 @@ constexpr const char* kThemes[] = {"vanilla", "dark", "classic", "minimal", null
 constexpr const char* kCrosshairs[] = {"cross", "vanilla", "dot", "circle", "t", "off", nullptr};
 constexpr const char* kTimes[] = {"server", "real", "day", "noon", "sunset", "night", nullptr};
 
+constexpr const char* kAnimStyles[] = {"mobends", "fresh", nullptr};
+constexpr const char* kHealthStyles[] = {"hearts", "number", "both", nullptr};
+
 constexpr Option opt_b(OptPage p, const char* k, const char* l, bool Config::* m, const char* tip = "") {
     Option o{Option::BOOL, p, k, l, tip};
     o.b = m;
@@ -101,8 +104,9 @@ constexpr Option kOptions[] = {
     opt_b(P::Look, "item_physics", "Item physics", &C::item_physics, "Dropped items lie on the ground and tumble while falling."),
     opt_b(P::Look, "skin_layers_3d", "3D skin layers", &C::skin_layers_3d, "Hats, jackets and sleeves of nearby players have real depth."),
     opt_b(P::Look, "anim_17", "1.7 animations", &C::anim_17, "Block-hitting and swinging while eating or drawing a bow."),
-    opt_b(P::Look, "fresh_moves", "Fresh Moves", &C::bendy_limbs, "Smoother player animations."),
-    opt_b(P::Look, "limb_joints", "Bending knees and elbows", &C::limb_joints, "Needs Fresh Moves. Running, jumping and landing look alive."),
+    opt_b(P::Look, "fresh_moves", "Lively player animations", &C::bendy_limbs, "Off = the plain animations of 1.8."),
+    opt_s(P::Look, "anim_style", "Animation style", &C::anim_style, kAnimStyles, "mobends: big, lively moves with combos. fresh: calmer, like the Fresh Moves pack."),
+    opt_b(P::Look, "limb_joints", "Bending knees and elbows", &C::limb_joints, "Running, jumping and landing look alive."),
     opt_b(P::Look, "capes", "3D capes", &C::capes),
     opt_i(P::Look, "motion_blur", "Motion blur", &C::motion_blur, 0, 90, 5, "%"),
     opt_c(P::Look, "hit_color", "Hit color", &C::hit_color, "Color of players and mobs that were just hit."),
@@ -123,13 +127,18 @@ constexpr Option kOptions[] = {
     opt_f(P::Look, "hand_x", "Hand left / right", &C::hand_x, -0.5f, 0.5f, 0.02f),
     opt_f(P::Look, "hand_y", "Hand down / up", &C::hand_y, -0.5f, 0.5f, 0.02f),
     opt_f(P::Look, "hand_z", "Hand near / far", &C::hand_z, -0.5f, 0.5f, 0.02f),
+    opt_b(P::Look, "trajectory", "Arrow path", &C::trajectory, "Shows where arrows, pearls, eggs and potions will land. Off on servers that ban it, like Hypixel."),
+    opt_b(P::Look, "block_debris", "Blocks break into pieces", &C::block_debris, "Little cubes that fall, bounce and roll."),
     opt_b(P::Look, "first_person_body", "See own body", &C::first_person_body),
     opt_b(P::Look, "nametag_background", "Name tag background", &C::nametag_background),
     opt_b(P::Look, "nametag_shadow", "Name tag text shadow", &C::nametag_shadow),
     opt_b(P::Look, "nametag_health", "Health next to names", &C::nametag_health, "Only works where the server sends real health. Some servers do not allow it."),
+    opt_s(P::Look, "nametag_health_style", "Health is shown as", &C::nametag_health_style, kHealthStyles, "Small hearts under the name, a number next to it, or both."),
+    opt_b(P::Look, "nametag_hurt", "Names turn red when hit", &C::nametag_hurt),
     opt_b(P::Look, "nametag_armor", "Armor under name tags", &C::nametag_armor),
     opt_b(P::Look, "own_nametag", "Own name tag in third person", &C::own_nametag),
     opt_i(P::Look, "saturation", "Saturation", &C::saturation, 0, 200, 5, "%"),
+    opt_i(P::Look, "vibrance", "Vibrance", &C::vibrance, 0, 100, 5, "%", "Makes pale colors of blocks stronger and leaves strong ones alone. Costs no FPS. Applies after a restart."),
     opt_i(P::Look, "brightness", "Brightness", &C::brightness, 0, 100, 5, "%", "Lights up caves and nights. 100% is fullbright."),
     opt_s(P::Look, "mood", "Color mood", &C::mood, kMoods),
     opt_s(P::Look, "time_mode", "Time of day", &C::time_mode, kTimes, "real follows the clock of this computer."),
@@ -147,7 +156,9 @@ constexpr Option kOptions[] = {
     opt_i(P::Crosshair, "crosshair_thickness", "Thickness", &C::crosshair_thickness, 1, 6, 1, " px"),
     opt_b(P::Crosshair, "crosshair_outline", "Black outline", &C::crosshair_outline),
     opt_b(P::Crosshair, "crosshair_dynamic", "Reacts to swings and targets", &C::crosshair_dynamic),
-    opt_b(P::Crosshair, "hitmarker", "Hit marker", &C::hitmarker),
+    opt_b(P::Crosshair, "hitmarker", "Hit marker", &C::hitmarker, "White for a hit, gold for a critical hit, red for a kill."),
+    opt_b(P::Crosshair, "damage_numbers", "Damage numbers", &C::damage_numbers, "Only where the server sends the health of others."),
+    opt_b(P::Crosshair, "damage_direction", "Where hits come from", &C::damage_direction, "A red arc on the side you were hit from."),
 
     opt_b(P::Hud, "clean_screen", "Maximum real screen estate", &C::clean_screen, "Hides the HUD, chat and hand. Hearts, food and hotbar come back for a moment when they change. Hold Tab to see everything."),
     opt_s(P::Hud, "hud_theme", "Hotbar style", &C::hud_theme, kThemes),
@@ -166,12 +177,15 @@ constexpr Option kOptions[] = {
     opt_b(P::Hud, "armor_hud", "Armor", &C::show_armor_hud),
     opt_b(P::Hud, "armor_percent", "Armor: durability in percent", &C::armor_percent),
     opt_b(P::Hud, "potions", "Potion effects", &C::show_potions),
+    opt_b(P::Hud, "effect_bars", "Potion effects: time bars", &C::effect_bars),
+    opt_b(P::Hud, "food_info", "Saturation and food values", &C::food_info, "Gold outlines show your saturation. Food in your hand shows what it would fill."),
     opt_b(P::Hud, "sprint_status", "Sprint status", &C::show_sprint_status),
     opt_b(P::Hud, "combat_info", "Combo and reach", &C::show_combat_info),
     opt_b(P::Hud, "clock", "Real time clock", &C::show_clock),
     opt_b(P::Hud, "boss_bar", "Boss bar", &C::show_boss_bar),
     opt_b(P::Hud, "item_name_popup", "Held item name", &C::item_name_popup),
     opt_b(P::Hud, "damage_bars", "Durability bars on items", &C::show_damage_bars),
+    opt_b(P::Hud, "smooth_ui", "Smooth menus and HUD", &C::smooth_ui, "Menus, lists, items and the F5 camera glide instead of jumping."),
     opt_b(P::Hud, "smooth_hotbar", "Smooth hotbar", &C::smooth_hotbar),
     opt_b(P::Hud, "scoreboard", "Scoreboard", &C::show_scoreboard),
     opt_b(P::Hud, "scoreboard_numbers", "Scoreboard: red numbers", &C::scoreboard_numbers),
@@ -198,6 +212,9 @@ constexpr Option kOptions[] = {
     opt_b(P::Game, "always_sprint", "Start with sprint on", &C::always_sprint),
     opt_b(P::Game, "toggle_sneak", "Sneak key toggles", &C::toggle_sneak),
     opt_b(P::Game, "cinematic_camera", "Cinematic camera", &C::cinematic_camera),
+    opt_b(P::Game, "auto_jump", "Auto jump", &C::auto_jump, "Jumps up single blocks while you walk into them."),
+    opt_b(P::Game, "move_in_gui", "Walk with open inventory", &C::move_in_gui, "Some servers kick or ban for clicking items while moving. Use it where it is allowed."),
+    opt_b(P::Game, "auto_login", "Automatic login", &C::auto_login, "Remembers the password of each server and answers /login and /register."),
     opt_b(P::Game, "item_scroller", "Shift-drag moves items", &C::item_scroller),
     opt_i(P::Game, "item_scroller_ticks", "Shift-drag delay", &C::item_scroller_ticks_per_click, 1, 20, 1, " ticks"),
     opt_b(P::Game, "auto_tool", "Auto tool", &C::auto_tool, "Picks the best tool while mining. Not allowed on every server."),
@@ -374,6 +391,10 @@ bool apply_setting(Config& cfg, std::string_view key, std::string_view value) {
         cfg.username_chosen = true;
         return true;
     }
+    if (key == "last_server") {
+        cfg.last_server = value;
+        return true;
+    }
     if (key.starts_with("key.")) {
         double code = 0.0;
         if (!parse_number(value, code) || code < 0.0 || code > 767.0) return false;
@@ -425,6 +446,7 @@ bool save_settings(const std::string& path, const Config& cfg) {
     std::string out = "# SlipperSteve2 settings. Only what differs from the defaults is listed.\n";
     const Config def;
     if (cfg.username_chosen) out += "username = " + cfg.username + "\n";
+    if (!cfg.last_server.empty()) out += "last_server = " + cfg.last_server + "\n";
     for (const Option& o : kOptions) {
         const bool bloom = o.b == &Config::bloom && cfg.bloom_explicit;
         // The preset decides these when they are missing, so they are always written
@@ -513,6 +535,27 @@ void apply_best_fps(Config& cfg) {
     cfg.occlusion_culling = cfg.entity_culling = cfg.spherical_culling = true;
     cfg.vsync = false;
     cfg.fps_limit = 0;
+}
+
+void apply_preset(Config& cfg, int preset) {
+    if (preset == 0) return apply_best_fps(cfg);
+    const Config def;
+    cfg.quality = preset == 2 ? "high" : "balanced";
+    cfg.shadow_res = -1;
+    cfg.shadows = cfg.dynamic_lights = true;
+    cfg.clouds = true;
+    cfg.opaque_ice = false;
+    cfg.particles = preset == 2 ? "all" : def.particles;
+    cfg.fxaa = cfg.pbr_maps = preset == 2;
+    cfg.bloom = preset == 2;
+    cfg.bloom_explicit = preset == 2;
+}
+
+int current_preset(const Config& cfg) {
+    if (cfg.quality == "pvp" && !cfg.shadows && !cfg.clouds && !cfg.fxaa) return 0;
+    if (cfg.quality == "balanced" && cfg.shadows && cfg.clouds && !cfg.fxaa && !cfg.pbr_maps && !cfg.effective_bloom()) return 1;
+    if (cfg.quality == "high" && cfg.shadows && cfg.clouds && cfg.fxaa) return 2;
+    return -1;
 }
 
 const char* fixed_key_name(uint32_t code) {

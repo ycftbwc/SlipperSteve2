@@ -37,6 +37,8 @@ ItemMeta item_meta_for(int16_t id, int16_t damage);
 
 /// Classifies Minecraft 1.8.9 right-click item behavior (bow, food, gapple, potion, sword block, etc.).
 ItemUseKind item_use_kind(int16_t id, int16_t damage);
+/// ItemFood: half drumsticks and saturation it gives, false for anything else.
+bool food_value(int16_t id, int16_t damage, int& hunger, float& saturation);
 
 /// True for blocks that normally open a UI or toggle state on vanilla right-click unless sneaking.
 bool is_interactive_block(uint16_t block_id);

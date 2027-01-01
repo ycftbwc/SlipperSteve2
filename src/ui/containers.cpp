@@ -1,5 +1,7 @@
 #include "ui/containers.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace ss {
@@ -173,11 +175,87 @@ void draw_item_icon(HudRenderer& hud, const ItemTextureAtlas& atlas, FaceStore& 
     }
 }
 
+float ItemFlights::progress(const Flight& f, uint64_t now_ns) {
+    const float t = std::clamp(static_cast<float>(now_ns - f.t0) * (f.to < 0 ? 1.1e-8f : 7.5e-9f), 0.0f, 1.0f);
+    return 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
+}
+
+bool ItemFlights::hides(int16_t slot) const {
+    return std::any_of(flying_.begin(), flying_.end(), [&](const Flight& f) { return f.to == slot && f.was_empty; });
+}
+
+void ItemFlights::update(const InventoryState& inv, const ContainerLayout& lay, float mx, float my, uint64_t now_ns) {
+    std::erase_if(flying_, [&](const Flight& f) { return progress(f, now_ns) >= 0.999f; });
+    auto at = [&](int16_t slot) -> const ItemStack& {
+        static const ItemStack kNone;
+        const ItemStack* st = inv.view_slot(slot);
+        return st ? *st : kNone;
+    };
+    auto count = [](const ItemStack& s) { return s.empty() ? 0 : static_cast<int>(s.count); };
+    auto alike = [](const ItemStack& a, const ItemStack& b) { return !a.empty() && !b.empty() && a.id == b.id && a.damage == b.damage; };
+    const bool same_window = window_ == inv.container_window_id && texture_ == lay.texture && seen_.size() == lay.slots.size();
+    if (!same_window) {
+        window_ = inv.container_window_id;
+        texture_ = lay.texture;
+        flying_.clear();
+    } else {
+        struct Lost {
+            ItemStack item;
+            float x, y;
+            int n;
+            bool cursor;
+        };
+        std::vector<Lost> lost;
+        int changes = 0;
+        for (size_t i = 0; i < seen_.size(); ++i) {
+            const ItemStack &was = seen_[i].item, &is = at(lay.slots[i].window_slot);
+            const int less = alike(was, is) ? count(was) - count(is) : count(was);
+            if (!alike(was, is) ? count(was) + count(is) > 0 : count(was) != count(is)) ++changes;
+            if (less > 0 && !(alike(was, is) && less <= 0)) lost.push_back({was, lay.slots[i].ix, lay.slots[i].iy, less, false});
+        }
+        const float half = lay.slots.empty() ? 8.0f : lay.slots[0].isz * 0.5f;
+        const int cursor_less = alike(cursor_, inv.cursor_item) ? count(cursor_) - count(inv.cursor_item) : count(cursor_);
+        if (cursor_less > 0) lost.push_back({cursor_, mx - half, my - half, cursor_less, true});
+        // A whole page that changed is the server turning it, not somebody moving things
+        if (changes > 0 && changes <= 14) {
+            auto take = [&](const ItemStack& item, bool for_cursor) -> const Lost* {
+                for (Lost& l : lost) {
+                    if (l.n <= 0 || !alike(l.item, item) || (for_cursor && l.cursor)) continue;
+                    l.n -= count(item);
+                    return &l;
+                }
+                return nullptr;
+            };
+            for (size_t i = 0; i < seen_.size(); ++i) {
+                const ItemStack &was = seen_[i].item, &is = at(lay.slots[i].window_slot);
+                const bool more = alike(was, is) ? count(is) > count(was) : count(is) > 0;
+                if (!more) continue;
+                const Lost* from = take(is, false);
+                // What was under the mouse is already there
+                if (!from || (from->cursor && std::hypot(from->x - lay.slots[i].ix, from->y - lay.slots[i].iy) < half * 0.5f)) continue;
+                std::erase_if(flying_, [&](const Flight& f) { return f.to == lay.slots[i].window_slot; });
+                flying_.push_back({lay.slots[i].window_slot, from->x, from->y, now_ns, is, !alike(was, is)});
+            }
+            if (!inv.cursor_item.empty() && (!alike(cursor_, inv.cursor_item) || count(inv.cursor_item) > count(cursor_))) {
+                if (const Lost* from = take(inv.cursor_item, true)) flying_.push_back({-1, from->x, from->y, now_ns, inv.cursor_item, true});
+            }
+        }
+    }
+    seen_.resize(lay.slots.size());
+    for (size_t i = 0; i < seen_.size(); ++i) {
+        seen_[i].slot = lay.slots[i].window_slot;
+        const ItemStack& is = at(lay.slots[i].window_slot);
+        if (seen_[i].item.id != is.id || seen_[i].item.count != is.count || seen_[i].item.damage != is.damage) seen_[i].item = is;
+    }
+    if (cursor_.id != inv.cursor_item.id || cursor_.count != inv.cursor_item.count || cursor_.damage != inv.cursor_item.damage) cursor_ = inv.cursor_item;
+}
+
 int draw_container(Ui& ui, const ItemTextureAtlas& atlas, FaceStore& faces, const InventoryState& inv, const ContainerLayout& lay,
                    const ContainerView& view) {
     HudRenderer& hud = ui.hud;
     const UiRect& p = lay.panel;
     const float k = static_cast<float>(lay.scale);
+    const size_t from = hud.mark();
     const bool textured = !lay.texture.empty() && hud.gui_mut().load_container(lay.texture, lay.scale);
     const std::string& title = inv.container_window_id != 0 ? inv.container_title_fmt : std::string();
     int clicked_button = -1;
@@ -262,12 +340,38 @@ int draw_container(Ui& ui, const ItemTextureAtlas& atlas, FaceStore& faces, cons
             shown.count = static_cast<int8_t>(have + put);
             handed_out += put;
             draw_item_icon(hud, atlas, faces, r.ix, r.iy, r.isz, shown, style);
-        } else if (st) {
+        } else if (st && !(view.flights && view.flights->hides(r.window_slot))) {
+            const size_t icon = hud.mark();
             draw_item_icon(hud, atlas, faces, r.ix, r.iy, r.isz, *st, style);
+            if (view.flights && !st->empty()) {
+                // The item under the mouse comes a little closer
+                const float h = ui.heat({r.x, r.y, r.w, r.h}, r.window_slot == hov);
+                if (h > 0.01f) hud.animate(icon, 1.0f + 0.14f * h, r.ix + r.isz * 0.5f, r.iy + r.isz * 0.5f, 0.0f, 0.0f, 1.0f);
+            }
         }
         if (textured && (r.window_slot == hov || in_drag)) hud.push_rect(r.ix, r.iy, r.isz, r.isz, 0x80FFFFFFu);
         if (r.window_slot == hov && st && !st->empty()) hovered = st;
     }
+    bool cursor_flies = false;
+    if (view.flights) {
+        for (const ItemFlights::Flight& f : view.flights->flying()) {
+            const float t = ItemFlights::progress(f, view.now_ns), sz = lay.slots.empty() ? 32.0f : lay.slots[0].isz;
+            float tx = ui.mx - sz * 0.5f, ty = ui.my - sz * 0.5f;
+            for (const UiSlotRect& r : lay.slots) {
+                if (r.window_slot == f.to) {
+                    tx = r.ix;
+                    ty = r.iy;
+                }
+            }
+            cursor_flies |= f.to < 0;
+            draw_item_icon(hud, atlas, faces, f.x + (tx - f.x) * t, f.y + (ty - f.y) * t, sz, f.item, style);
+        }
+    }
+    if (view.opened < 1.0f) {
+        const float gone = 1.0f - view.opened;
+        hud.animate(from, 1.0f - 0.10f * gone, p.x + p.w * 0.5f, p.y + p.h * 0.5f, 0.0f, 14.0f * k * gone, view.opened);
+    }
+    if (cursor_flies) return clicked_button;
     if (!inv.cursor_item.empty()) {
         ItemStack held = inv.cursor_item;
         held.count = static_cast<int8_t>(held.count - handed_out);
@@ -276,6 +380,13 @@ int draw_container(Ui& ui, const ItemTextureAtlas& atlas, FaceStore& faces, cons
     } else if (hovered) {
         static std::vector<std::string> lines;
         build_tooltip(*hovered, view.advanced_tooltips, lines);
+        int hunger = 0;
+        float sat = 0.0f;
+        if (view.food_info && food_value(hovered->id, hovered->damage, hunger, sat)) {
+            char b[80];
+            std::snprintf(b, sizeof(b), "\xC2\xA7" "6+%.1f food\xC2\xA7" "7, \xC2\xA7" "e+%.1f saturation", static_cast<double>(hunger) * 0.5, static_cast<double>(sat) * 0.5);
+            lines.emplace_back(b);
+        }
         ui.tooltip(lines, ui.mx, ui.my);
     }
     return clicked_button;

@@ -84,7 +84,7 @@ struct FirstPersonHandState {
 
 /// What the player can change about how entities look.
 struct EntityLooks {
-    bool item_physics = false, skin_layers_3d = false, joints = false;
+    bool item_physics = false, skin_layers_3d = false, joints = false, mobends = false;
     Vec3 hit_color{1.0f, 0.12f, 0.10f};
     float hit_strength = 0.68f;
     Vec3 glint{0.50f, 0.25f, 0.80f};
@@ -178,7 +178,7 @@ private:
 
     static constexpr uint32_t kInFlight = 3;
     static constexpr uint32_t kMaxBoxes = 8192;
-    static constexpr size_t kMaxDetail = 3000;
+    static constexpr size_t kMaxDetail = 1400;
     static constexpr size_t kMaxDroppedItems = 64;
 
     uint32_t program_ = 0;
@@ -231,6 +231,7 @@ private:
     std::vector<EntityPartGPU> shadow_staging_;
     std::vector<EntityPartGPU> cutout_staging_;
     std::vector<EntityPartGPU> detail_staging_;
+    std::vector<float> near_;  // squared distances of players
     std::vector<std::pair<float, const Entity*>> dropped_;  // squared distance
     std::vector<const Entity*> visible_nametags_;
     std::vector<std::pair<float, const Entity*>> tag_candidates_;  // squared distance

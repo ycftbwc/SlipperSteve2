@@ -141,10 +141,12 @@ struct Config {
     // Benchmark & test automation options
     bool benchmark = false;
     bool start_menu = false;
+    bool no_menu = false;               // the offline arena instead
     bool auto_menu_test = false;
     bool auto_combat_test = false;
     bool test_use = false;  // headless only: hold right / left click, to look at the poses
     bool test_dig = false;
+    std::string test_input;   // headless only: "0.5 key 17 1; 1.0 move 300 200; 1.2 look 90 0", seconds after joining
     std::string test_screen;  // headless only: open this screen, to look at it
     double bench_seconds = 5.0;
     double bench_warmup_seconds = 0.5;
@@ -207,6 +209,9 @@ struct Config {
     bool clean_screen = false;          // hides everything that is not needed at the moment
     bool hide_fire = false;             // no flames in front of the camera at all
     bool nametag_health = true;         // health of other players next to their name
+    std::string nametag_health_style = "hearts";  // hearts | number | both
+    bool nametag_hurt = true;           // names turn red for a moment after a hit
+    bool smooth_ui = true;              // menus, lists and the F5 camera glide instead of jumping
     bool limb_joints = true;            // knees and elbows, part of the player animations
     bool smooth_terrain = false;
     bool opaque_ice = false;
@@ -239,6 +244,7 @@ struct Config {
     bool view_bobbing = false;          // camera moves while walking, the hand always does
     uint32_t glint_color = 0x8040CC;
     int saturation = 100;               // percent
+    int vibrance = 35;                  // percent, lifts pale colors and leaves strong ones alone
     int brightness = 0;                 // percent of extra light in dark places
     std::string time_mode = "server";   // server | real (this computer's clock) | day | noon | sunset | night
     bool server_weather = true;         // rain sent by the server
@@ -249,6 +255,17 @@ struct Config {
     bool own_nametag = false;           // in third person
     bool nametag_armor = true;
     bool smooth_zoom = true;
+    bool food_info = true;              // saturation as gold outlines, what the held food would give
+    bool effect_bars = true;            // remaining time of status effects as a bar
+    bool damage_numbers = true;         // how much a hit took, next to the crosshair
+    bool damage_direction = true;       // red arc on the side a hit came from
+    bool auto_login = true;             // answers /login and /register of servers with their own accounts
+    bool move_in_gui = false;           // walk while a chest or the inventory is open
+    bool auto_jump = false;
+    bool trajectory = true;             // path of arrows, pearls and other things before they are thrown
+    bool block_debris = true;           // broken blocks fall apart into pieces
+    std::string anim_style = "mobends"; // mobends | fresh
+    std::string last_server;            // host:port, for the big button in the main menu
     bool smooth_hotbar = true;          // the selection slides to the next slot
     bool smooth_chat = true;
 
@@ -403,7 +420,7 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
     };
     static constexpr BoolFlag kBoolFlags[] = {
         {"--menu", &Config::start_menu, true},
-        {"--no-menu", &Config::start_menu, false},
+        {"--no-menu", &Config::no_menu, true},
         {"--armor-hud", &Config::show_armor_hud, true},
         {"--no-armor-hud", &Config::show_armor_hud, false},
         {"--keystrokes", &Config::show_keystrokes, true},
@@ -571,7 +588,7 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 "Usage: slippersteve [options] (both --flag VAL and --flag=VAL supported)\n"
                 "  --connect HOST[:PORT]   Connect to a 1.8.9 server (--server, -c, connect)\n"
                 "  --port PORT             Override server port 1..65535 (-p)\n"
-                "  --menu / --no-menu      Open servers.dat switcher overlay on startup\n"
+                "  --menu / --no-menu      Main menu (the default without --connect) / offline arena\n"
                 "  --user NAME             Set offline username (--username, -u; default random)\n"
                 "  --windowed/--fullscreen Window mode (default fullscreen)\n"
                 "  --width W --height H    Window/framebuffer dimensions (default 1024x768)\n"
@@ -919,6 +936,10 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             if (!need_val(key.c_str())) return CliParseStatus::Error;  // read before parse_cli()
         } else if (key == "--no-settings") {
             if (reject_eq()) return CliParseStatus::Error;
+        } else if (key == "--test-input") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.test_input = v;
         } else if (key == "--test-screen") {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;

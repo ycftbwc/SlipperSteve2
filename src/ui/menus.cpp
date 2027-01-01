@@ -1,5 +1,6 @@
 #include "ui/menus.hpp"
 
+#include "game/logins.hpp"
 #include "net/chat_json.hpp"
 
 #include <cerrno>
@@ -99,6 +100,8 @@ void Menus::save_servers() const {
 
 void Menus::show(Screen s) {
     if (s != screen_) {
+        from_menu_ = screen_ != Screen::None;
+        revealed_ = -1;
         scroll_ = 0.0f;
         key_sel_ = -1;
         binding_ = -1;
@@ -107,7 +110,7 @@ void Menus::show(Screen s) {
         opened_ns_ = 0;
         dragging_ = -1;
     }
-    if (s == Screen::Settings || s == Screen::Controls || s == Screen::HudEditor || s == Screen::Servers || s == Screen::EditServer || s == Screen::DirectConnect) {
+    if (s == Screen::Settings || s == Screen::Controls || s == Screen::HudEditor || s == Screen::Servers || s == Screen::EditServer || s == Screen::DirectConnect || s == Screen::Account) {
         if (s != screen_) parent_ = screen_;
     } else {
         parent_ = Screen::None;
@@ -128,15 +131,15 @@ void Menus::show(Screen s) {
 void Menus::back(MenuContext& c) {
     Screen to = parent_;
     if (screen_ == Screen::EditServer || screen_ == Screen::DirectConnect) to = Screen::Servers;
-    if (to == Screen::None && !c.online && screen_ != Screen::Servers) to = Screen::Servers;
+    if (to == Screen::None && !c.online) to = Screen::Title;
     if (to == screen_) to = Screen::None;
     show(to);
     // Going back must not make the two screens each other's parent
-    parent_ = (to == Screen::Settings && c.online) ? Screen::Pause : Screen::None;
+    parent_ = to == Screen::Title || to == Screen::None ? Screen::None : c.online ? Screen::Pause : Screen::Title;
 }
 
 bool Menus::wants_text() const {
-    return screen_ == Screen::Settings || screen_ == Screen::EditServer || screen_ == Screen::DirectConnect || screen_ == Screen::SignEditor || (screen_ == Screen::Servers && focus_ == 9);
+    return screen_ == Screen::Settings || screen_ == Screen::EditServer || screen_ == Screen::DirectConnect || screen_ == Screen::SignEditor || ((screen_ == Screen::Servers || screen_ == Screen::Title || screen_ == Screen::Account) && focus_ == 9);
 }
 
 void Menus::disconnected(const std::string& reason) {
@@ -162,9 +165,11 @@ void Menus::select_server(const std::string& host, uint16_t port) {
 }
 
 void Menus::backdrop(MenuContext& c, bool solid) {
-    // GuiScreen.drawDefaultBackground over the world, a plain dark page without one
-    if (solid || !c.online) c.ui.hud.push_rect(0.0f, 0.0f, c.ui.w, c.ui.h, 0xFF1A1512u);
+    // GuiScreen.drawDefaultBackground over the world, lighter over the main menu's landscape
+    if (!c.online && c.scenery) c.ui.hud.push_gradient(0.0f, 0.0f, c.ui.w, c.ui.h, screen_ == Screen::Title ? 0x30000000u : 0x90101010u, screen_ == Screen::Title ? 0x90000000u : 0xB0101010u);
+    else if (solid || !c.online) c.ui.hud.push_rect(0.0f, 0.0f, c.ui.w, c.ui.h, 0xFF1A1512u);
     else c.ui.hud.push_gradient(0.0f, 0.0f, c.ui.w, c.ui.h, 0xB0101010u, 0xC8101010u);
+    content_from_ = c.ui.hud.mark();
 }
 
 void Menus::max_scroll(float content, float view) {
@@ -179,8 +184,27 @@ void Menus::join(const ServerEntry& e, MenuActions& out) {
 
 void Menus::frame(MenuContext& c, HudWidgets& widgets, MenuActions& out) {
     if (opened_ns_ == 0) opened_ns_ = c.now_ns;
+    const float t = c.cfg.smooth_ui ? std::min(1.0f, static_cast<float>(c.now_ns - opened_ns_) * 5.5e-9f) : 1.0f;
+    const bool whole = !from_menu_;
+    const size_t from = content_from_ = c.ui.hud.mark();
+    struct Glide {
+        Menus& m;
+        MenuContext& c;
+        float t;
+        bool whole;
+        size_t from;
+        ~Glide() {
+            if (t >= 1.0f) return;
+            // The background fades, what is on it also rises into place
+            const float gone = (1.0f - t) * (1.0f - t) * (1.0f - t), cx = c.ui.w * 0.5f, cy = c.ui.h * 0.5f;
+            c.ui.hud.animate(m.content_from_, 1.0f - 0.05f * gone, cx, cy, 0.0f, 10.0f * c.ui.k() * gone, whole ? 1.0f : 1.0f - gone);
+            if (whole) c.ui.hud.animate(from, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f - gone);
+        }
+    } glide{*this, c, t, whole, from};
     switch (screen_) {
         case Screen::None: break;
+        case Screen::Title: title(c, out); break;
+        case Screen::Account: account(c, out); break;
         case Screen::Pause: pause(c, out); break;
         case Screen::Settings: settings(c, out); break;
         case Screen::Controls: controls(c, out); break;
@@ -193,6 +217,142 @@ void Menus::frame(MenuContext& c, HudWidgets& widgets, MenuActions& out) {
         case Screen::HudEditor: hud_editor(c, widgets, out); break;
         case Screen::SignEditor: sign_editor(c, out); break;
     }
+}
+
+void Menus::player_name(MenuContext& c, const UiRect& uf, MenuActions& out) {
+    Ui& ui = c.ui;
+    if (focus_ != 9) user_.set(c.cfg.username);
+    const bool typed = focus_ == 9;
+    if (ui.take_click(uf)) focus_ = 9;
+    else if (typed && std::any_of(ui.clicks.begin(), ui.clicks.end(), [](const MouseEvent& e) { return e.pressed; })) focus_ = 0;
+    if (focus_ == 9) {
+        const bool finish = ui.take_key(KEY_ENTER) || ui.take_key(KEY_ESC);
+        ui.type_into(user_, c.window);
+        ui.keys.clear();
+        if (is_valid_username(user_.text) && user_.text != c.cfg.username) {
+            c.cfg.username = user_.text;
+            c.cfg.username_chosen = true;
+            out.config_changed = true;
+        }
+        if (finish) focus_ = 0;
+    }
+    ui.field(uf, user_, focus_ == 9, c.now_ns, "Player name");
+    if (focus_ == 9 && !is_valid_username(user_.text)) ui.tip = "3 to 16 letters, digits or _";
+}
+
+void Menus::title(MenuContext& c, MenuActions& out) {
+    Ui& ui = c.ui;
+    backdrop(c, true);
+    const float k = ui.k(), bw = 204.0f * k, half = 100.0f * k, bh = 20.0f * k, step = 24.0f * k;
+    const float x = std::floor((ui.w - bw) * 0.5f);
+    float y = std::floor(ui.h * 0.5f - 46.0f * k);
+
+    // The name, with a splash that breathes like vanilla's
+    const float big = 4.0f * k, name_w = ui.hud.text_width("SlipperSteve2", big);
+    const float nx = std::floor((ui.w - name_w) * 0.5f), ny = std::max(14.0f * k, y - 76.0f * k);
+    ui.hud.push_text(nx + k, ny + 2.0f * k, big, 0xB0000000u, "SlipperSteve2", false);
+    ui.hud.push_text(nx, ny, big, 0xFFFFFFFFu, "\xC2\xA7" "fSlipper\xC2\xA7" "bSteve2");
+    static constexpr const char* kSplash[] = {"Now with knees!", "Runs on a potato!", "Hold the middle mouse button!", "F10 for a clean view!", "Also try sleeping!", "Steve, but slippery!",
+                                              "No Java was harmed!", "Gold outline = saturation!", "Your items glide!", "Written for Bed Wars!"};
+    if (splash_ == 0) splash_ = 1 + static_cast<size_t>(c.now_ns / 1000u) % std::size(kSplash);
+    const float beat = 1.8f - 0.06f * std::fabs(std::sin(static_cast<float>(c.now_ns % 1000000000ULL) * 1e-9f * 6.2831853f));
+    const char* splash = kSplash[splash_ - 1];
+    const float sw = ui.hud.text_width(splash, k * beat * 0.7f);
+    ui.hud.push_text(std::floor((ui.w - sw) * 0.5f), ny + 38.0f * k, k * beat * 0.7f, 0xFF00FFFFu, splash);
+
+    // Straight back to where you played last
+    std::string host;
+    uint16_t port = 25565;
+    const bool again = parse_address(c.cfg.last_server, host, port);
+    std::string label = "Play";
+    if (again) {
+        label = host;
+        for (const ServerEntry& e : servers_) {
+            if (e.host == host && e.port == port) label = strip_mc_formatting(e.name);
+        }
+        label = "Play on " + label;
+    }
+    if (ui.button({x, y, bw, bh}, label, true, again ? "The server you played on last." : "Pick a server first.")) {
+        if (!again) return show(Screen::Servers);
+        out.connect = true;
+        out.host = host;
+        out.port = port;
+        return;
+    }
+    y += step;
+    if (ui.button({x, y, half, bh}, "Servers")) return show(Screen::Servers);
+    if (ui.button({x + bw - half, y, half, bh}, "Direct Connect")) return show(Screen::DirectConnect);
+    y += step;
+    if (ui.button({x, y, half, bh}, "Settings...")) return show(Screen::Settings);
+    if (ui.button({x + bw - half, y, half, bh}, "Controls...")) return show(Screen::Controls);
+    y += step;
+    const int preset = current_preset(c.cfg);
+    static constexpr const char* kPresets[] = {"Fastest", "Balanced", "Prettiest"};
+    static constexpr const char* kTips[] = {"No shadows and few effects, for the most FPS.", "Shadows and effects that this laptop can carry.", "Everything on. Needs a stronger GPU."};
+    if (ui.button({x, y, bw, bh}, std::string("Graphics: ") + (preset < 0 ? "Custom" : kPresets[preset]), true, preset < 0 ? "Your own mix. A click goes back to the presets." : kTips[preset])) {
+        apply_preset(c.cfg, (preset + 1) % 3);
+        out.config_changed = true;
+    }
+    y += step + 4.0f * k;
+    if (ui.button({x, y, half, bh}, "Account...")) return show(Screen::Account);
+    if (ui.button({x + bw - half, y, half, bh}, "Quit Game")) out.quit = true;
+
+    ui.text(8.0f * k, 9.0f * k, "Playing as");
+    player_name(c, {8.0f * k + ui.hud.text_width("Playing as ", k), 5.0f * k, 104.0f * k, 16.0f * k}, out);
+    ui.text(2.0f * k, ui.h - 10.0f * k, "Minecraft 1.8.9", 0xFFD0D0D0u);
+    const std::string hint = "F11 fullscreen";
+    ui.text(ui.w - ui.hud.text_width(hint, k) - 2.0f * k, ui.h - 10.0f * k, hint, 0xFFD0D0D0u);
+    ui.take_key(KEY_ESC);
+    if (ui.take_key(KEY_ENTER)) {
+        if (!again) return show(Screen::Servers);
+        out.connect = true;
+        out.host = host;
+        out.port = port;
+        return;
+    }
+    if (!ui.tip.empty()) ui.tooltip({ui.tip}, ui.mx, ui.my);
+}
+
+void Menus::account(MenuContext& c, MenuActions& out) {
+    Ui& ui = c.ui;
+    backdrop(c, false);
+    const float k = ui.k(), pw = std::min(320.0f * k, ui.w - 16.0f * k), x = std::floor((ui.w - pw) * 0.5f), row = 22.0f * k;
+    ui.centered(ui.w * 0.5f, 10.0f * k, "Account");
+    float y = 30.0f * k;
+    ui.text(x, y + 5.0f * k, "Player name");
+    player_name(c, {x + pw - 140.0f * k, y, 140.0f * k, 18.0f * k}, out);
+    y += row + 2.0f * k;
+    ui.text(x, y + 6.0f * k, "Log in and register automatically");
+    bool& on = c.cfg.auto_login;
+    if (ui.button({x + pw - 50.0f * k, y, 50.0f * k, 20.0f * k}, kSec + (on ? "aON" : "cOFF"), true, "For servers that ask for /login or /register in chat.")) {
+        on = !on;
+        out.config_changed = true;
+    }
+    y += row + 8.0f * k;
+    ui.text(x, y, kSec + "lSaved passwords");
+    y += 14.0f * k;
+    const float top = y, bottom = ui.h - 40.0f * k, view = bottom - top;
+    ui.hud.push_rect(x - 4.0f * k, top - 2.0f * k, pw + 8.0f * k, view + 4.0f * k, 0x80000000u);
+    const size_t n = c.logins ? c.logins->entries().size() : 0u;
+    scroll_ += static_cast<float>(ui.scroll) * row;
+    max_scroll(static_cast<float>(n) * row, view);
+    for (size_t i = 0; i < n; ++i) {
+        const LoginBook::Entry& e = c.logins->entries()[i];
+        const float ry = std::floor(top + static_cast<float>(i) * row - scroll_);
+        if (ry < top - 1.0f || ry + 20.0f * k > bottom + 1.0f) continue;
+        const bool open = revealed_ == static_cast<int>(i);
+        ui.text(x, ry + 6.0f * k, ui.fitted(e.host + kSec + "7  " + e.user + "  " + kSec + "e" + (open ? e.password : std::string("********")), pw - 170.0f * k));
+        if (ui.button({x + pw - 164.0f * k, ry, 50.0f * k, 20.0f * k}, open ? "Hide" : "Show")) revealed_ = open ? -1 : static_cast<int>(i);
+        if (ui.button({x + pw - 110.0f * k, ry, 50.0f * k, 20.0f * k}, "Copy")) c.window.set_clipboard_text(e.password);
+        if (ui.button({x + pw - 56.0f * k, ry, 56.0f * k, 20.0f * k}, "Forget", true, "Only forgets it here. The account on the server stays.")) {
+            c.logins->forget(i);
+            revealed_ = -1;
+            break;
+        }
+    }
+    if (n == 0) ui.centered(ui.w * 0.5f, top + 12.0f * k, "None yet. Log in on a server once and it is remembered.", 0xFFA0A0A0u);
+    if (ui.button({std::floor((ui.w - 200.0f * k) * 0.5f), ui.h - 28.0f * k, 200.0f * k, 20.0f * k}, "Done") || ui.take_key(KEY_ESC)) return back(c);
+    if (!ui.tip.empty()) ui.tooltip({ui.tip}, ui.mx, ui.my);
 }
 
 void Menus::pause(MenuContext& c, MenuActions& out) {
@@ -482,34 +642,16 @@ void Menus::server_list(MenuContext& c, MenuActions& out) {
     Ui& ui = c.ui;
     backdrop(c, false);
     const float k = ui.k(), pw = std::min(340.0f * k, ui.w - 16.0f * k), x = std::floor((ui.w - pw) * 0.5f), row = 36.0f * k;
-    ui.centered(ui.w * 0.5f, 10.0f * k, c.online ? "Play Multiplayer" : "SlipperSteve2");
+    ui.centered(ui.w * 0.5f, 10.0f * k, "Play Multiplayer");
     const int n = static_cast<int>(servers_.size());
     server_sel_ = std::clamp(server_sel_, 0, std::max(0, n - 1));
 
     // Name of the player, right where a game is started
     const UiRect uf{x + pw - 104.0f * k, 5.0f * k, 104.0f * k, 16.0f * k};
-    if (focus_ != 9) user_.set(c.cfg.username);
-    const bool typed = focus_ == 9;
-    if (ui.take_click(uf)) focus_ = 9;
-    else if (typed && std::any_of(ui.clicks.begin(), ui.clicks.end(), [](const MouseEvent& e) { return e.pressed; })) focus_ = 0;
-    if (focus_ == 9) {
-        const bool finish = ui.take_key(KEY_ENTER) || ui.take_key(KEY_ESC);
-        ui.type_into(user_, c.window);
-        ui.keys.clear();
-        if (is_valid_username(user_.text) && user_.text != c.cfg.username) {
-            c.cfg.username = user_.text;
-            c.cfg.username_chosen = true;
-            out.config_changed = true;
-        }
-        if (finish) focus_ = 0;
-    }
-    ui.field(uf, user_, focus_ == 9, c.now_ns, "Player name");
-    if (focus_ == 9 && !is_valid_username(user_.text)) ui.tip = "3 to 16 letters, digits or _";
+    player_name(c, uf, out);
 
     if (ui.take_key(KEY_ESC) || (ui.take_key(KEY_F6) && c.online)) {
-        if (c.online) return back(c);
-        out.quit = true;
-        return;
+        return back(c);
     }
     if (n > 0) {
         if (ui.take_key(KEY_UP)) server_sel_ = (server_sel_ + n - 1) % n;
@@ -606,10 +748,7 @@ void Menus::server_list(MenuContext& c, MenuActions& out) {
     }
     if (ui.button({x + 2.0f * (w5 + 4.0f * k), y, w5, bh}, "Refresh")) pinger_.forget_all();
     if (ui.button({x + 3.0f * (w5 + 4.0f * k), y, w5, bh}, "Settings")) return show(Screen::Settings);
-    if (ui.button({x + 4.0f * (w5 + 4.0f * k), y, w5, bh}, c.online ? "Back" : "Quit")) {
-        if (c.online) back(c);
-        else out.quit = true;
-    }
+    if (ui.button({x + 4.0f * (w5 + 4.0f * k), y, w5, bh}, "Back")) return back(c);
     if (!ui.tip.empty()) ui.tooltip({ui.tip}, ui.mx, ui.my);
 }
 
@@ -689,6 +828,7 @@ void Menus::death(MenuContext& c, MenuActions& out) {
     Ui& ui = c.ui;
     // GuiGameOver; the buttons wait a second so a click in the heat of a fight does not hit them
     ui.hud.push_gradient(0.0f, 0.0f, ui.w, ui.h, 0x60000050u, 0xA0303080u);
+    content_from_ = ui.hud.mark();
     const float k = ui.k(), pw = 200.0f * k, x = std::floor((ui.w - pw) * 0.5f);
     ui.centered(ui.w * 0.5f, std::floor(ui.h * 0.25f) - 20.0f * k, "You died!", 0xFFFFFFFFu, 2.0f);
     if (!c.session.death_message.empty()) ui.centered(ui.w * 0.5f, std::floor(ui.h * 0.25f) + 10.0f * k, c.session.death_message);
@@ -703,6 +843,7 @@ void Menus::hud_editor(MenuContext& c, HudWidgets& widgets, MenuActions& out) {
     Ui& ui = c.ui;
     const float k = ui.k();
     ui.hud.push_rect(0.0f, 0.0f, ui.w, ui.h, 0x50000000u);
+    content_from_ = ui.hud.mark();
     int hover = -1;
     for (int i = static_cast<int>(kHudPartCount) - 1; i >= 0 && hover < 0; --i) {
         const UiRect& r = widgets.rect(static_cast<HudPart>(i));

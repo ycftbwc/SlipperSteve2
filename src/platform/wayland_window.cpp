@@ -844,6 +844,8 @@ void WaylandWindow::lock_pointer() {
 }
 
 void WaylandWindow::unlock_pointer() {
+    // Menus ask for this every frame. Only the first time may move the cursor to the middle.
+    if (!locked_ptr_ && !pointer_locked_) return;
     cursor_x_ = static_cast<float>(fb_width_) * 0.5f;
     cursor_y_ = static_cast<float>(fb_height_) * 0.5f;
     if (locked_ptr_) {

@@ -22,6 +22,12 @@ struct HumanoidAnim {
     float hurt_time = 0.0f;         // 10..0 ticks
     BodyMotion motion;              // jumping, landing, strafing and cape cloth
     bool joints = false;            // knees and elbows
+    int combo = 0;                  // how many swings in a row
+    enum Grip : uint8_t { OTHER, BLADE, TOOL } grip = OTHER;  // how the held item is swung
+    float use_ticks = 0.0f;         // drawing, eating
+    float death = 0.0f;             // 0..1
+    float height_y = 0.0f;          // world height, drives climbing
+    bool drinking = false, sleeping = false;
     bool holding = false, blocking = false, aiming_bow = false, eating = false, riding = false, climbing = false;
 };
 

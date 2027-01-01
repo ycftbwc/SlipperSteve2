@@ -13,7 +13,7 @@ enum class Action : uint8_t {
     Attack, Use, PickBlock, Drop,
     Hotbar1, Hotbar2, Hotbar3, Hotbar4, Hotbar5, Hotbar6, Hotbar7, Hotbar8, Hotbar9,
     Inventory, Chat, Command, PlayerList,
-    ToggleSprint, ToggleSneak, Zoom, Perspective, Settings, Servers, Scoreboard, HudEditor,
+    ToggleSprint, ToggleSneak, Zoom, Perspective, Freelook, Settings, Servers, Scoreboard, HudEditor,
     CleanScreen, HideHud, Screenshot, Debug, PhotoMode, Cinematic, Fullscreen,
     COUNT
 };
@@ -55,6 +55,7 @@ constexpr std::array<ActionInfo, kActionCount> kActions = {{
     {"toggle_sneak", "Toggle sneak on/off", "Client", 0},
     {"zoom", "Zoom", "Client", KEY_C},
     {"perspective", "Camera view", "Client", KEY_F5},
+    {"freelook", "Look around (hold)", "Client", BTN_MIDDLE},
     {"settings", "Settings", "Client", KEY_O},
     {"servers", "Server list", "Client", KEY_F6},
     {"scoreboard", "Show scoreboard", "Client", KEY_F7},
@@ -84,11 +85,15 @@ struct Keybinds {
         }
         return false;
     }
-    /// How many actions share this action's key.
+    /// Another action has the same key. Picking a block is a short press and looking around a long one, so those two can share.
     bool conflicts(Action a) const {
-        int n = 0;
-        for (const uint16_t k : code) n += (k != 0u && k == (*this)[a]) ? 1 : 0;
-        return n > 1;
+        for (size_t i = 0; i < kActionCount; ++i) {
+            const Action b = static_cast<Action>(i);
+            if (b == a || code[i] == 0u || code[i] != (*this)[a]) continue;
+            if ((a == Action::PickBlock && b == Action::Freelook) || (a == Action::Freelook && b == Action::PickBlock)) continue;
+            return true;
+        }
+        return false;
     }
 };
 

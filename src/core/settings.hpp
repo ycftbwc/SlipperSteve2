@@ -59,4 +59,8 @@ bool load_settings_for_cli(int argc, char** argv, Config& cfg);
 /// One click for the weak laptop: everything that costs GPU time without helping in a fight.
 void apply_best_fps(Config& cfg);
 
+/// Graphics presets of the main menu: 0 fastest, 1 balanced, 2 prettiest. -1 = something in between.
+void apply_preset(Config& cfg, int preset);
+int current_preset(const Config& cfg);
+
 }  // namespace ss

@@ -452,6 +452,27 @@ ItemMeta item_meta_for(int16_t id, int16_t damage) {
     return ItemMeta{fallback_name, "ITM", col, 64};
 }
 
+bool food_value(int16_t id, int16_t damage, int& hunger, float& saturation) {
+    struct Food {
+        int16_t id;
+        uint8_t hunger;
+        float modifier;
+    };
+    static constexpr Food kFoods[] = {{260, 4, 0.3f}, {282, 6, 0.6f}, {297, 5, 0.6f}, {319, 3, 0.3f}, {320, 8, 0.8f}, {322, 4, 1.2f}, {349, 2, 0.1f}, {350, 5, 0.6f},
+                                      {357, 2, 0.1f}, {360, 2, 0.3f}, {363, 3, 0.3f}, {364, 8, 0.8f}, {365, 2, 0.3f}, {366, 6, 0.6f}, {367, 4, 0.1f}, {375, 2, 0.8f},
+                                      {391, 3, 0.6f}, {392, 1, 0.3f}, {393, 5, 0.6f}, {394, 2, 0.3f}, {396, 6, 1.2f}, {400, 8, 0.3f}, {411, 3, 0.3f}, {412, 5, 0.6f},
+                                      {413, 10, 0.6f}, {423, 2, 0.3f}, {424, 6, 0.8f}};
+    for (Food f : kFoods) {
+        if (f.id != id) continue;
+        if (id == 349 && damage >= 2) f.hunger = 1;                    // clownfish, pufferfish
+        if (id == 350 && damage == 1) f = {350, 6, 0.8f};              // salmon
+        hunger = f.hunger;
+        saturation = static_cast<float>(f.hunger) * f.modifier * 2.0f;
+        return true;
+    }
+    return false;
+}
+
 ItemUseKind item_use_kind(int16_t id, int16_t damage) {
     if (id <= 0) return ItemUseKind::NONE;
     if (id == 261) return ItemUseKind::BOW;
