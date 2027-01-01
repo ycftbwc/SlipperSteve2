@@ -408,7 +408,8 @@ void EntityManager::tick(const ChunkWorld* world) {
 
 const Entity* EntityManager::find(int32_t id) const {
     auto it = entities.find(id);
-    return (it == entities.end()) ? nullptr : &it->second;
+    if (it == entities.end()) return (id >= 0 && id == self_id) ? &self_entity : nullptr;
+    return &it->second;
 }
 
 bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) {
@@ -778,6 +779,9 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
             if (r.read_varint(eid)) {
                 if (auto it = entities.find(eid); it != entities.end()) {
                     parse_entity_metadata(r, it->second);
+                } else if (eid == self_id) {
+                    self_entity.kind = Entity::Kind::PLAYER;
+                    parse_entity_metadata(r, self_entity);
                 }
             }
             return true;

@@ -924,6 +924,9 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
                 return;
             }
             entity_id = eid;
+            entities.self_id = eid;
+            entities.self_entity = Entity{};
+            entities.self_entity.id = eid;
             gamemode = static_cast<uint8_t>(gm & 0x07u);
             dimension = dim;
             has_joined = true;
@@ -951,6 +954,8 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             dimension = static_cast<int8_t>(dim);
             gamemode = static_cast<uint8_t>(gm & 0x07u);
             has_spawned = false;
+            entities.self_entity = Entity{};
+            entities.self_entity.id = entity_id;
             ++respawn_count;
             reset_world_state();
             hud_state.on_respawn();

@@ -253,6 +253,17 @@ bool GuiAssets::bake_packs(const std::vector<std::string>& archives) {
         if (!skin.empty()) set_face(i, skin.data());
     }
 
+    for (const char* name : {"assets/minecraft/textures/blocks/fire_layer_1.png", "assets/minecraft/textures/block/fire_1.png"}) {
+        Image im;
+        if (!read_image(zips, name, 64u, im) || im.w == 0 || im.h < im.w * kFireFrames) continue;
+        for (uint32_t f = 0; f < kFireFrames; ++f) {
+            const Rect r = fire_frame(f);
+            const uint32_t from = f * (im.h / im.w) / kFireFrames;
+            resample(im, 0.0f, static_cast<float>(from * im.w), static_cast<float>(im.w), static_cast<float>(im.w), pixels, kW, r.x, r.y, r.w, r.h);
+        }
+        break;
+    }
+
     destroy_stages.clear();
     destroy_res = 0;
     for (int i = 0; i < 10; ++i) {
@@ -310,8 +321,8 @@ void GuiAssets::load(const std::string& pack_dir, const std::string& jar_path, c
         float ascii_w[256];
         Rect sprites[kMaxGuiScale][SPRITE_COUNT];
     };
-    const uint64_t key = fingerprint_files(fnv1a_str("SS_GUI_V2", 14695981039346656037ULL), archives);
-    const std::string path = cache_dir_path() + "/gui_v2.bin";
+    const uint64_t key = fingerprint_files(fnv1a_str("SS_GUI_V3", 14695981039346656037ULL), archives);
+    const std::string path = cache_dir_path() + "/gui_v3.bin";
     std::vector<uint8_t> blob;
     Header h{};
     bool hit = false;

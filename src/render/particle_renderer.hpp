@@ -56,6 +56,7 @@ public:
     void add_orb(const Vec3& pos, float size, int value, float age_ticks);
     /// Random number with a normal distribution, for the spread of server particles.
     float gauss();
+    void add_flame(const Vec3& pos, float size, uint32_t frame);
     bool lightning_active() const { return !bolts_.empty(); }
     // Ground footprint decal on soft snow/sand/dirt/grass/soul sand (ANM-07).
     void spawn_footprint(const Vec3& pos, float yaw_deg, const Vec3& tint);

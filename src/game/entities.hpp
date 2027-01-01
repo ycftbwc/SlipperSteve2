@@ -238,6 +238,7 @@ class EntityManager {
 public:
     std::unordered_map<int32_t, Entity> entities;
     int32_t self_id = -1;
+    Entity self_entity;  // flags the server reports about ourselves: burning, invisible
     double self_x = 0.0, self_y = 0.0, self_z = 0.0;  // where picked up items fly to for our own player
 
     void clear();

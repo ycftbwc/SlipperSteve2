@@ -650,6 +650,9 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 "  --settings PATH         Settings file (default ~/.config/slippersteve2/settings.conf)\n"
                 "  --no-settings           Ignore the settings file and do not write it\n"
                 "  --set KEY=VALUE         Change one line of the settings file for this run only\n"
+                "  --test-screen NAME      Headless: open a screen for a screenshot (pause, settingsN, controls, servers,\n"
+                "                          direct, hud, sign, inventory, chat, disconnected)\n"
+                "\nIn the game: Esc opens the menu, O the settings, right Shift moves HUD parts.\n\n"
                 "  --legacy-flat           Force Phase 0 flat renderer in online mode\n"
                 "  --log-gl-caps           Log GPU texture/compression/anisotropy caps\n"
                 "  --headless              Silent offscreen UHD 605 EGL mode (no window/audio)\n");

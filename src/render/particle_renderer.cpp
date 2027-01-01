@@ -160,16 +160,16 @@ void main() {
 }
 )GLSL";
 
-constexpr uint32_t kSheet = 256, kSheets = 3;
+constexpr uint32_t kSheet = 256, kSheets = 4;
 
-/// particles.png, the experience orbs and the explosion, each scaled to one layer.
+/// particles.png, the experience orbs, the explosion and 16 frames of fire, each scaled to one layer.
 std::vector<uint8_t> load_sprites(const std::string& pack_dir, const std::string& jar_path, bool& ok) {
     std::vector<uint8_t> px(static_cast<size_t>(kSheet) * kSheet * 4u * kSheets, 0u);
     std::vector<std::string> archives;
     if (!pack_dir.empty()) archives.push_back(pack_dir + "/Faithful 32x - 1.8.9.zip");
     if (!jar_path.empty()) archives.push_back(jar_path);
-    const uint64_t key = fingerprint_files(fnv1a_str("SS_PARTICLES_V1", 14695981039346656037ULL), archives);
-    const std::string cache = cache_dir_path() + "/particles_v1.bin";
+    const uint64_t key = fingerprint_files(fnv1a_str("SS_PARTICLES_V2", 14695981039346656037ULL), archives);
+    const std::string cache = cache_dir_path() + "/particles_v2.bin";
     std::vector<uint8_t> blob;
     if (read_cache_file(cache, blob) && blob.size() == px.size() + sizeof(key) && std::memcmp(blob.data(), &key, sizeof(key)) == 0) {
         std::memcpy(px.data(), blob.data() + sizeof(key), px.size());
@@ -181,7 +181,7 @@ std::vector<uint8_t> load_sprites(const std::string& pack_dir, const std::string
         ZipArchive z;
         if (z.open(a)) zips.push_back(std::move(z));
     }
-    constexpr const char* kFiles[kSheets] = {"particle/particles", "entity/experience_orb", "entity/explosion"};
+    constexpr const char* kFiles[kSheets] = {"particle/particles", "entity/experience_orb", "entity/explosion", "blocks/fire_layer_0"};
     uint32_t found = 0;
     for (uint32_t l = 0; l < kSheets; ++l) {
         for (const ZipArchive& z : zips) {
@@ -189,6 +189,21 @@ std::vector<uint8_t> load_sprites(const std::string& pack_dir, const std::string
             uint32_t w = 0, h = 0;
             if (!z.read_file(std::string("assets/minecraft/textures/") + kFiles[l] + ".png", png) ||
                 !decode_png_rgba(png.data(), png.size(), w, h, rgba) || w == 0 || h == 0) continue;
+            if (l == 3u) {
+                // A tall strip becomes a 4x4 grid
+                constexpr uint32_t t = kSheet / 4u;
+                const uint32_t frames = std::max(1u, h / w);
+                for (uint32_t f = 0; f < 16u; ++f) {
+                    for (uint32_t y = 0; y < t; ++y) {
+                        for (uint32_t x = 0; x < t; ++x) {
+                            std::memcpy(&px[((static_cast<size_t>(l) * kSheet + (f / 4u) * t + y) * kSheet + (f % 4u) * t + x) * 4u],
+                                        &rgba[(static_cast<size_t>((f * frames / 16u) * w + y * w / t) * w + x * w / t) * 4u], 4u);
+                        }
+                    }
+                }
+                found |= 1u << l;
+                break;
+            }
             for (uint32_t y = 0; y < kSheet; ++y) {
                 for (uint32_t x = 0; x < kSheet; ++x) {
                     std::memcpy(&px[((static_cast<size_t>(l) * kSheet + y) * kSheet + x) * 4u],
@@ -200,7 +215,7 @@ std::vector<uint8_t> load_sprites(const std::string& pack_dir, const std::string
         }
     }
     ok = (found & 1u) != 0u;
-    if (found == 7u) {
+    if (found == (1u << kSheets) - 1u) {
         blob.resize(sizeof(key) + px.size());
         std::memcpy(blob.data(), &key, sizeof(key));
         std::memcpy(blob.data() + sizeof(key), px.data(), px.size());
@@ -617,6 +632,11 @@ void ParticleRenderer::spawn_vanilla(int id, const Vec3& pos, const Vec3& vel, i
 
 void ParticleRenderer::spawn_lightning(const Vec3& ground) {
     if (bolts_.size() < 8u) bolts_.push_back({ground, 0.0f, hash_u32(rng_state_ += 77u)});
+}
+
+void ParticleRenderer::add_flame(const Vec3& pos, float size, uint32_t frame) {
+    if (!has_sprites_ || orbs_.size() >= 256u) return;
+    orbs_.push_back({{pos.x, pos.y, pos.z}, size, {static_cast<float>(3u * 1024u + frame % 16u + 1u), 0.0f, 0.0f}, pack_pr_color(1.0f, 1.0f, 1.0f, 1.0f, kModeGlow)});
 }
 
 void ParticleRenderer::add_orb(const Vec3& pos, float size, int value, float age) {

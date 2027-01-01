@@ -64,6 +64,9 @@ public:
     /// Atlas rectangle of a part of the loaded container texture, given in GUI pixels.
     Rect container_part(uint32_t x, uint32_t y, uint32_t w, uint32_t h) const;
 
+    /// Frames of the burning block, for the view from inside a fire.
+    static constexpr uint32_t kFireFrames = 16;
+    static Rect fire_frame(uint32_t i) { return {static_cast<uint16_t>(1792u + (i % 8u) * 32u), static_cast<uint16_t>(800u + (i / 8u) * 32u), 32, 32}; }
     /// Where the picture of the own player for the inventory screen goes.
     static Rect portrait_rect(uint32_t scale) { return {1800, 580, static_cast<uint16_t>(49u * scale), static_cast<uint16_t>(70u * scale)}; }
 

@@ -32,3 +32,20 @@ python3 tools/ci_fetch.py
 ```
 
 `--help` lists every option. The first start after an update compiles shaders and takes longer; later starts take about half a second.
+
+## In the game
+
+| Key | What it does |
+|---|---|
+| Esc | Pause menu: settings, controls, server list, HUD editor |
+| O or F9 | Settings with search. Everything is saved in `~/.config/slippersteve2/settings.conf` |
+| Right Shift | Move and resize HUD parts |
+| F6 | Server list with player count and ping |
+| F / C / F5 | Toggle sprint / zoom (scroll to change it) / camera view |
+| F1 / F2 / F3 / F4 / F7 / F8 / F11 | Hide HUD / screenshot / debug / photo mode / scoreboard / cinematic camera / fullscreen |
+
+Every key can be changed under Controls. `--set KEY=VALUE` changes one setting for a single run, for example `--set motion_blur=40`.
+
+What costs FPS, most expensive first: shadows (`--quality pvp` turns them off), 3D skin layers in crowds, motion blur. "Best FPS" in the pause menu sets all of it at once.
+
+See [checklist.md](checklist.md) for what works, what is being tested and what is missing.

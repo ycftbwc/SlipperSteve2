@@ -1269,6 +1269,7 @@ int main(int argc, char** argv) {
     };
     bool have_portrait = false;
     std::unordered_map<ss::SectionKey, uint32_t, ss::SectionKeyHash> applied_seq;
+    const ss::Entity* own_model = nullptr;  // our own entity when it is drawn
     const ss::Entity* own_tag = nullptr;  // our model, when its name should show
     float bob_amount = 0.0f;
     bool show_f3 = cfg.show_f3;
@@ -2472,6 +2473,7 @@ int main(int argc, char** argv) {
                 static int32_t last_self_eid = -1;
                 const ss::Entity* self_override = nullptr;
                 own_tag = nullptr;
+                own_model = nullptr;
                 item_atlas.compass_frame = session.compass_frame;
                 item_atlas.clock_frame = session.clock_frame;
                 const bool show_self = (camera_mode != 0 || cfg.first_person_body);
@@ -2546,6 +2548,7 @@ int main(int argc, char** argv) {
                     dress_self(self_ent);
                     self_ent.cached_nametag = session.hud_state.formatted_name(cfg.username);
                     self_override = &self_ent;
+                    own_model = &self_ent;
                     if (camera_mode != 0 && cfg.own_nametag) own_tag = &self_ent;
                 }
                 {
@@ -2650,6 +2653,23 @@ int main(int argc, char** argv) {
                     const ss::Vec3 at = orb.interpolated_pos(frame_alpha), d = at - cam_eye;
                     if (ss::dot(d, d) < 40.0f * 40.0f) particles.add_orb({at.x, at.y + 0.12f, at.z}, 0.15f, orb.xp_value, static_cast<float>(orb.age_ticks) + static_cast<float>(frame_alpha) + static_cast<float>(oid % 64));
                 }
+                // RenderFire: flames around everybody who burns, facing the camera
+                auto burn = [&](const ss::Entity& b) {
+                    const ss::Vec3 at = b.interpolated_pos(frame_alpha), d = at - cam_eye;
+                    const float d2 = ss::dot(d, d);
+                    if (d2 > 48.0f * 48.0f) return;
+                    const float w = std::max(0.4f, b.half_width * 2.0f) * 1.4f;
+                    const ss::Vec3 front = ss::normalize(ss::Vec3{-d.x, 0.0f, -d.z});
+                    float half = w * 0.55f;
+                    int k = 0;
+                    for (float y = half * 0.85f; y < b.height + 0.1f && k < 8; y += half * 0.9f, half *= 0.92f, ++k) {
+                        particles.add_flame({at.x + front.x * 0.28f, at.y + y, at.z + front.z * 0.28f}, half, static_cast<uint32_t>(t_anim_sec * 20.0f) + static_cast<uint32_t>(k) * 5u + static_cast<uint32_t>(b.id));
+                    }
+                };
+                for (const auto& [fid, fe] : session.entities.entities) {
+                    if (fe.on_fire && fid != session.entity_id && !fe.dead && fe.kind != ss::Entity::Kind::ITEM) burn(fe);
+                }
+                if (camera_mode != 0 && self_on_fire && own_model) burn(*own_model);
                 const ss::Vec3 moved = eye - signs_built_at;
                 if (session.signs_version != signs_built_version || ss::dot(moved, moved) > 64.0f || t_frame_start - signs_built_ns > 2000000000ULL) {
                     signs_built_version = session.signs_version;
@@ -2854,21 +2874,13 @@ int main(int argc, char** argv) {
             hud.set_tick(t_frame_start / 50000000ULL);
             faces.pump(hud);
             ss::Ui ui = make_ui(hud, window, cfg, ui_in);
-            if (online_mode && cfg.low_fire) {
-                const ss::Entity* me_f = session.entities.find(session.entity_id);
-                if (me_f && me_f->on_fire) {
-                    const float fw = static_cast<float>(window.width());
-                    const float fh = static_cast<float>(window.height());
-                    const float strip_h = fh * 0.16f;
-                    const int cols = 20;
-                    const float cw = fw / static_cast<float>(cols);
-                    for (int i = 0; i < cols; ++i) {
-                        const float flick = 0.65f + 0.35f * std::sin(t_anim_sec * 16.0f + static_cast<float>(i) * 1.7f);
-                        const float hh = strip_h * flick;
-                        hud.push_rect(static_cast<float>(i) * cw, fh - hh, cw + 1.0f, hh, 0x990066FFu);
-                        hud.push_rect(static_cast<float>(i) * cw + cw * 0.2f, fh - hh * 0.62f, cw * 0.6f, hh * 0.62f, 0xAA22DDFFu);
-                    }
-                }
+            if (const ss::Entity* me_f = online_mode ? session.entities.find(session.entity_id) : nullptr; me_f && me_f->on_fire && camera_mode == 0) {
+                // ItemRenderer.renderFireInFirstPerson: two flames that lean toward the middle. Low fire only shows their tips.
+                const float fw = static_cast<float>(window.width()), fh = static_cast<float>(window.height());
+                const float size = fh * 1.05f, top = cfg.low_fire ? fh * 0.80f : fh * 0.42f;
+                const uint32_t frame = static_cast<uint32_t>(t_anim_sec * 20.0f) % ss::GuiAssets::kFireFrames;
+                hud.push_part(fw * 0.5f - size * 0.98f, top, size, size, ss::GuiAssets::fire_frame(frame), 0xD8FFFFFFu);
+                hud.push_part(fw * 0.5f - size * 0.02f, top, size, size, ss::GuiAssets::fire_frame((frame + 7u) % ss::GuiAssets::kFireFrames), 0xD8FFFFFFu);
             }
             if (online_mode && t_frame_start < hurt_flash_until_ns) {
                 const float fw = static_cast<float>(window.width());

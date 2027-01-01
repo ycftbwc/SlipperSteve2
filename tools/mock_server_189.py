@@ -720,6 +720,7 @@ REAL_SKINS: list[str] = []
 
 
 GALLERY = False
+BURN = bool(__import__('os').environ.get('MOCK_BURN'))
 HIT_EVERY = int(__import__('os').environ.get('MOCK_HIT_EVERY', '40'))  # ticks between hits in the gallery
 CAPES: list = []
 
@@ -846,7 +847,7 @@ class ClientSession:
                             yaw = -90 if fwd else 90
                             jump = (t + i * 5) % 12
                             y = 64 + (max(0.0, 0.42 * jump - 0.04 * jump * jump) if i == 1 else 0.0)
-                            flags = 8
+                            flags = 8 | (1 if i == 2 else 0)
                         elif i == 3:  # walking circles
                             a = t * 0.05
                             x, z, y, yaw = 5 + math.cos(a) * 1.5, -19.5 + math.sin(a) * 1.5, 64, math.degrees(a)
@@ -860,6 +861,8 @@ class ClientSession:
                         self.send_packet(0x19, pack_varint(500 + i) + struct.pack(">b", yb))
                         if t == 5:
                             self.send_packet(0x1C, pack_varint(500 + i) + bytes([0, flags, (3 << 5) | 6]) + struct.pack(">f", (20, 13.5, 6, 1, 18, 10)[i]) + b"\x7f")
+                        if t == 6 and i == 0 and BURN:
+                            self.send_packet(0x1C, pack_varint(1) + bytes([0, 1, 0x7f]))
                         if t % 30 == i * 4:
                             self.send_packet(0x0B, pack_varint(500 + i) + b"\x00")
                     if t % 20 == 0:

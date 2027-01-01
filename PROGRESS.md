@@ -388,3 +388,14 @@ All 3 tests loaded `faithful_64_skins.bin` (`128x128x12`) cleanly in online mode
 - World vertex shader `431 -> 264` instructions.
 - **The GPU clock is the hard limit**: i915 asks for 750 MHz, the chip grants 200-250 MHz because the CPU cores hold 2.7 GHz. Other programs using the CPU push it to 100-170 MHz: at `1366x768` the big map dropped from about 96 to 67-80 FPS with 28-37% foreign CPU load.
 - **Not done**: horses use the cow model.
+
+## Phase 10 - Menus, HUD, chat, looks (`wip/mods2`)
+
+- **Menus**: pause, settings (every option, search, saved file), controls, server list with status ping and SRV records, direct connect, disconnect reason, death, sign editor, HUD editor.
+- **Chat**: colors, click and hover actions, links, heads, history, tab completion, joined repeats.
+- **Containers**: textures of the resource pack, drag splitting, double click, pick block, enchanting, the own player in the inventory, full tooltips.
+- **Network**: the packet filter had dropped time, sounds, experience and signs since the first version, so none of them ever worked. Items, arrows and pearls now fly on their own between position updates.
+- **Looks**: item physics, raised outer skin layers, knees and elbows, cloth capes, jump and landing poses, vanilla particle sprites, sign text, filled maps, player and mob heads, paintings, horses, XP orbs, lightning, block cracks of other players, motion blur, menu blur, saturation, brightness, hit color, glint color, outline styles, hurt camera by direction, real-time clock and sky.
+- **BedWars**: compass needle and clock move, items can be used with a player in front, fireballs are not thrown twice, explosions have smoke and sound.
+- **Mesh jobs**: edited blocks go first, new columns wait up to 150 ms for their neighbors, identical meshes are not uploaded again, the second worker only helps with a backlog.
+
