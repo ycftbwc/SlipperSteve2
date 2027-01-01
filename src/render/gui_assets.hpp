@@ -64,6 +64,9 @@ public:
     /// Atlas rectangle of a part of the loaded container texture, given in GUI pixels.
     Rect container_part(uint32_t x, uint32_t y, uint32_t w, uint32_t h) const;
 
+    /// Where the picture of the own player for the inventory screen goes.
+    static Rect portrait_rect(uint32_t scale) { return {1800, 580, static_cast<uint16_t>(49u * scale), static_cast<uint16_t>(70u * scale)}; }
+
     /// 8x8 player faces for chat and the player list. 0 and 1 are Steve and Alex.
     static constexpr uint32_t kMaxFaces = 1024;
     Rect face(uint32_t index) const;

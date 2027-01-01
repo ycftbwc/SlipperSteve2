@@ -56,6 +56,8 @@ public:
     /// Vertical gradient in a few bands.
     void push_gradient(float x, float y, float w, float h, uint32_t top, uint32_t bottom);
     GuiAssets& gui_mut() { return gui_; }
+    /// Copies a piece of a framebuffer (top left origin) into the atlas.
+    void copy_to_atlas(uint32_t fbo, uint32_t fb_h, int x, int y, const GuiAssets::Rect& to);
     void push_sprite(GuiAssets::Sprite s, float x, float y, uint32_t gui_scale, float fraction = 1.0f, uint32_t rgba = 0xFFFFFFFFu);
     const GuiAssets& gui() const { return gui_; }
     void push_crosshair(uint32_t win_w, uint32_t win_h, uint32_t rgba = 0xE6FFFFFFu);
@@ -78,6 +80,7 @@ private:
     int32_t u_screen_loc_ = -1;
     uint32_t vao_ = 0;
     uint32_t atlas_tex_ = 0;
+    uint32_t atlas_fbo_ = 0;
     uint32_t ring_vbo_ = 0;
     HudQuad* ring_ptr_ = nullptr;
     std::vector<HudQuad> staging_;

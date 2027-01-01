@@ -334,6 +334,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
 
     const int eff_biome_blend = (cfg.quality == "pvp" || cfg.quality == "low") ? 0 : cfg.biome_blend;
     ss::TexturedMeshOptions mesh_opts{eff_biome_blend, cfg.better_snow, cfg.connected_textures, (cfg.quality != "low" && cfg.quality != "pvp"), cfg.smooth_terrain, (cfg.quality == "low" || cfg.quality == "pvp"), (cfg.opaque_ice || cfg.quality == "low" || cfg.quality == "pvp")};
+    mesh_opts.skull_blocks = true;
     ss::ChunkWorld world;
     const uint64_t t_mesh0 = ss::now_ns();
     ss::build_scenic_showcase_world(world);
@@ -1246,6 +1247,25 @@ int main(int argc, char** argv) {
     float menu_blur = 0.0f;
     uint64_t signs_built_version = ~0ull, signs_built_ns = 0, skulls_built_version = ~0ull, skulls_built_ns = 0;
     ss::Vec3 signs_built_at{};
+    // Skin, armor and held item of our own player
+    auto dress_self = [&](ss::Entity& e) {
+        if (const ss::PlayerTextures* t = session.hud_state.player_textures(std::string_view(cfg.username))) e.textures = *t;
+        const ss::ItemStack& held = session.inv.held_item();
+        e.equipment_id[0] = held.id;
+        e.equipment_damage[0] = held.damage;
+        e.equipment_rgba[0] = held.leather_color;
+        e.equipment_enchant_mask = held.enchanted ? 1u : 0u;
+        for (int s = 0; s < 4; ++s) {
+            const ss::ItemStack& ar = session.inv.player_slots[static_cast<size_t>(5 + s)];
+            const int at = 4 - s;
+            e.equipment_id[at] = ar.empty() ? int16_t{-1} : ar.id;
+            e.equipment_damage[at] = ar.damage;
+            e.equipment_rgba[at] = ar.leather_color;
+            if (!ar.empty() && ar.enchanted) e.equipment_enchant_mask |= static_cast<uint8_t>(1u << at);
+        }
+        e.skull_skin = session.inv.player_slots[5].skull_skin;
+    };
+    bool have_portrait = false;
     const ss::Entity* own_tag = nullptr;  // our model, when its name should show
     float bob_amount = 0.0f;
     bool show_f3 = cfg.show_f3;
@@ -2513,24 +2533,7 @@ int main(int argc, char** argv) {
                     self_ent.prev_limb_swing_amount = self_ent.limb_swing_amount;
                     self_ent.limb_swing += self_ent.limb_swing_amount * sdt * 20.0f;
                     self_ent.age_ticks = static_cast<int>(session.ticks_sent);
-                    if (const ss::PlayerTextures* t = session.hud_state.player_textures(std::string_view(cfg.username))) self_ent.textures = *t;
-                    self_ent.equipment_id[0] = session.inv.held_item().id;
-                    self_ent.equipment_damage[0] = session.inv.held_item().damage;
-                    self_ent.equipment_rgba[0] = session.inv.held_item().leather_color;
-                    self_ent.equipment_enchant_mask = session.inv.held_item().enchanted ? 1u : 0u;
-                    for (int s = 0; s < 4; ++s) {
-                        const ss::ItemStack& ar = session.inv.player_slots[static_cast<size_t>(5 + s)];
-                        const int eq_i = 4 - s;
-                        if (!ar.empty()) {
-                            self_ent.equipment_id[eq_i] = ar.id;
-                            self_ent.equipment_damage[eq_i] = ar.damage;
-                            self_ent.equipment_rgba[eq_i] = ar.leather_color;
-                            if (ar.enchanted) self_ent.equipment_enchant_mask |= static_cast<uint8_t>(1u << eq_i);
-                        } else {
-                            self_ent.equipment_id[eq_i] = -1;
-                        }
-                    }
-                    self_ent.skull_skin = session.inv.player_slots[5].skull_skin;
+                    dress_self(self_ent);
                     self_ent.cached_nametag = session.hud_state.formatted_name(cfg.username);
                     self_override = &self_ent;
                     if (camera_mode != 0 && cfg.own_nametag) own_tag = &self_ent;
@@ -2764,6 +2767,47 @@ int main(int argc, char** argv) {
                 pe.menu_blur = menu_blur;
                 pe.dt = static_cast<float>(dt_s);
                 post_effects.run(window.target_fbo(), window.width(), window.height(), pe);
+            }
+            have_portrait = false;
+            if (online_mode && !menus.open() && container.texture == "inventory" && !container.slots.empty()) {
+                // GuiInventory.drawEntityOnScreen. It is drawn where it will be seen and then copied, so tooltips can cover it.
+                const float k = static_cast<float>(container.scale), w = static_cast<float>(window.width()), h = static_cast<float>(window.height());
+                const float cx = container.panel.x + 51.0f * k, feet = container.panel.y + 75.0f * k, px = 30.0f * k;
+                const float dx = (cx - window.cursor_x()) / k, dy = (feet - 50.0f * k - window.cursor_y()) / k;
+                ss::Mat4 m{};
+                m.m[0] = px * 2.0f / w;
+                m.m[5] = px * 2.0f / h;
+                m.m[10] = 0.15f;
+                m.m[12] = cx * 2.0f / w - 1.0f;
+                m.m[13] = 1.0f - feet * 2.0f / h;
+                m.m[14] = 0.5f;
+                m.m[15] = 1.0f;
+                const int rx = static_cast<int>(container.panel.x + 26.0f * k), ry = static_cast<int>(container.panel.y + 8.0f * k);
+                const ss::GuiAssets::Rect to = ss::GuiAssets::portrait_rect(container.scale);
+                const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f}, far_depth = 0.0f;
+                ss::gl::glBindFramebuffer(GL_FRAMEBUFFER, window.target_fbo());
+                ss::gl::glEnable(GL_SCISSOR_TEST);
+                ss::gl::glScissor(rx, static_cast<GLint>(window.height()) - ry - to.h, to.w, to.h);
+                ss::gl::glDepthMask(GL_TRUE);
+                ss::gl::glClearBufferfv(GL_COLOR, 0, black);
+                ss::gl::glClearBufferfv(GL_DEPTH, 0, &far_depth);
+                static ss::Entity me;
+                me.id = session.entity_id;
+                me.kind = ss::Entity::Kind::PLAYER;
+                dress_self(me);
+                me.pitch = -std::atan(dy / 40.0f) * 20.0f;
+                ss::EntityLightParams pl;
+                pl.sun_dir = ss::normalize(ss::Vec3{0.35f, 0.75f, 0.60f});
+                pl.sun_col = {1.5f, 1.5f, 1.5f};
+                pl.sky_zen = pl.sky_hor = {0.55f, 0.55f, 0.55f};
+                pl.ground_col = {0.35f, 0.35f, 0.35f};
+                pl.fog_inv = pl.fog_bias = 0.0f;
+                pl.direct_exp = tworld.last_exposure();
+                const float turn = std::atan(dx / 40.0f);
+                entity_renderer.draw_portrait(m, me, turn * 20.0f * kDegToRad, turn * 40.0f * kDegToRad, online_slot, pl, &palette, t_anim_sec);
+                ss::gl::glDisable(GL_SCISSOR_TEST);
+                hud.copy_to_atlas(window.target_fbo(), window.height(), rx, ry, to);
+                have_portrait = true;
             }
             rm.draw_calls = trs.draw_calls;
             rm.visible_sections = trs.visible_sections;
@@ -3139,6 +3183,7 @@ int main(int argc, char** argv) {
                     view.drag_one_each = spread_button == BTN_RIGHT;
                     view.advanced_tooltips = cfg.advanced_tooltips;
                     view.durability = cfg.show_damage_bars;
+                    view.portrait = have_portrait;
                     view.panel_bg = hud_th.panel_bg;
                     view.panel_border = hud_th.panel_border;
                     view.header = hud_th.header_txt;

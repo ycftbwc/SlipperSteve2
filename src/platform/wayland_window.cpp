@@ -610,7 +610,16 @@ void WaylandWindow::emit_key_repeats() {
 }
 
 std::string WaylandWindow::key_symbol(uint32_t evdev_code) const {
-    if (!xkb_keymap_) return {};
+    if (!xkb_keymap_) {
+        constexpr const char* kRows[3] = {"QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"};
+        constexpr uint32_t kFirst[3] = {KEY_Q, KEY_A, KEY_Z};
+        for (int r = 0; r < 3; ++r) {
+            const uint32_t n = static_cast<uint32_t>(std::strlen(kRows[r]));
+            if (evdev_code >= kFirst[r] && evdev_code < kFirst[r] + n) return std::string(1, kRows[r][evdev_code - kFirst[r]]);
+        }
+        if (evdev_code >= KEY_1 && evdev_code <= KEY_9) return std::string(1, static_cast<char>('1' + (evdev_code - KEY_1)));
+        return evdev_code == KEY_SLASH ? "/" : std::string{};
+    }
     xkb_state* clean = xkb_state_new(xkb_keymap_);  // without the modifiers held right now
     if (!clean) return {};
     if (xkb_state_) {

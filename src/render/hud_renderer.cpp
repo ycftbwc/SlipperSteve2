@@ -270,6 +270,10 @@ void HudRenderer::destroy() {
     cached_count_ = 0;
     cached_hash_ = 0;
     last_quad_count_ = 0;
+    if (atlas_fbo_) {
+        gl::glDeleteFramebuffers(1, &atlas_fbo_);
+        atlas_fbo_ = 0;
+    }
     if (atlas_tex_) {
         gl::glDeleteTextures(1, &atlas_tex_);
         atlas_tex_ = 0;
@@ -462,6 +466,15 @@ void HudRenderer::push_gradient(float x, float y, float w, float h, uint32_t top
         if (y1 > y0) push_rect(x, y0, w, y1 - y0, c);
         y0 = y1;
     }
+}
+
+void HudRenderer::copy_to_atlas(uint32_t fbo, uint32_t fb_h, int x, int y, const GuiAssets::Rect& to) {
+    if (!atlas_fbo_) {
+        gl::glCreateFramebuffers(1, &atlas_fbo_);
+        gl::glNamedFramebufferTexture(atlas_fbo_, GL_COLOR_ATTACHMENT0, atlas_tex_, 0);
+    }
+    const GLint top = static_cast<GLint>(fb_h) - y, ty = static_cast<GLint>(kGuiY + to.y);
+    gl::glBlitNamedFramebuffer(fbo, atlas_fbo_, x, top, x + to.w, top - to.h, to.x, ty, to.x + to.w, ty + to.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 }
 
 void HudRenderer::push_crosshair(uint32_t win_w, uint32_t win_h, uint32_t rgba) {

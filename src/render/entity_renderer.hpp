@@ -135,6 +135,10 @@ public:
     /// Draws every item prepare_entities() queued.
     void draw_items(const Mat4& view_proj, const Vec3& eye, const EntityLightParams& light, float anim_time_sec);
 
+    /// One player on its own at the origin, feet down: the model in the inventory. Call it after the world is done.
+    void draw_portrait(const Mat4& view_proj, const Entity& e, float body_yaw, float head_yaw, uint32_t frame_slot,
+                       const EntityLightParams& light, const BlockPalette* pal, float anim_time_sec);
+
     void render(
         const Mat4& view_proj, const Frustum& frustum, const Vec3& eye,
         EntityManager& entities, double alpha, bool blobbies,
@@ -221,6 +225,7 @@ private:
     std::vector<const Entity*> visible_nametags_;
     std::vector<std::pair<float, const Entity*>> tag_candidates_;  // squared distance
     uint32_t last_box_count_ = 0;
+    uint32_t draw_offset_ = 0;
     uint32_t last_opaque_box_count_ = 0;
     uint32_t last_shadow_box_count_ = 0;
 };

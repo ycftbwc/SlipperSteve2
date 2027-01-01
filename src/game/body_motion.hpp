@@ -35,7 +35,7 @@ struct BodyMotion {
         lean += (std::clamp(left / 0.25f, -1.0f, 1.0f) - lean) * ease(0.28f);
 
         // LayerCape works out the same three numbers from a point that trails behind the player
-        const float drag = std::clamp(forward, 0.0f, 0.6f) * 3.4f, lift = std::clamp(-up * 0.9f, -0.12f, 1.1f);
+        const float drag = std::clamp(forward, 0.0f, 0.6f) * 2.7f, lift = std::clamp(-up * 0.9f, -0.12f, 1.1f);
         const float want = std::clamp(0.10f + drag + lift, 0.05f, 2.1f);
         const float want_side = std::clamp(-left * 1.6f - turn * 0.011f, -0.55f, 0.55f);
         if (!ready) {

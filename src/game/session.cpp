@@ -716,17 +716,10 @@ RaycastResult GameSession::perform_right_click(
             net_.send_packet(p47::build_use_entity_interact(hit.entity_id));
         }
         right_click_delay_ticks = 4;
-        if (!ent || ent->kind != Entity::Kind::PLAYER) {
-            return hit;
-        }
-        const ItemStack& held_npc = inv.held_item();
-        const ItemUseKind uk_npc = held_npc.empty() ? ItemUseKind::NONE : item_use_kind(held_npc.id, held_npc.damage);
-        if (uk_npc != ItemUseKind::SWORD_BLOCK &&
-            uk_npc != ItemUseKind::BOW &&
-            uk_npc != ItemUseKind::FOOD &&
-            uk_npc != ItemUseKind::GOLDEN_APPLE &&
-            uk_npc != ItemUseKind::DRINK &&
-            uk_npc != ItemUseKind::THROWABLE) {
+        // Minecraft.rightClickMouse: only entities that react to the click swallow it (villagers, horses, minecarts, boats,
+        // frames). With anybody else in front the held item is used, so a compass opens its menu in a crowd.
+        if (!ent || (ent->kind == Entity::Kind::MOB && (ent->mob_type == 120 || ent->mob_type == 100)) ||
+            ent->kind == Entity::Kind::ARMOR_STAND || ent->kind == Entity::Kind::OTHER) {
             return hit;
         }
     }
@@ -813,6 +806,21 @@ RaycastResult GameSession::perform_right_click(
                     else slot_ref.count = static_cast<int8_t>(slot_ref.count - 1);
                 }
             }
+            return hit;
+        }
+        if (held.id == 385 || held.id == 383) {
+            // Fire charges and spawn eggs end the click at the block. Using the item as well would throw a second fireball.
+            p47::SmallBytes hw;
+            held.encode_wire_into(hw);
+            net_.send_packet_pair(
+                p47::build_block_placement(
+                    hit.bx, hit.by, hit.bz, hit.face, hw.data(), hw.size(),
+                    static_cast<int8_t>(std::clamp(static_cast<int>(hit.hit_cx * 16.0f), 0, 16)),
+                    static_cast<int8_t>(std::clamp(static_cast<int>(hit.hit_cy * 16.0f), 0, 16)),
+                    static_cast<int8_t>(std::clamp(static_cast<int>(hit.hit_cz * 16.0f), 0, 16))),
+                p47::build_animation());
+            ++swings_sent;
+            right_click_delay_ticks = 4;
             return hit;
         }
         // Vanilla reports every right-clicked block, then goes on to use the held item. Signs, NPC skulls and
@@ -1071,6 +1079,22 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
                 return;
             }
             if (!r.skip(static_cast<size_t>(cnt) * 3u)) return;
+            // Explosion.doExplosionB: the client makes the noise and the smoke itself
+            WorldParticles boom;
+            boom.id = rad >= 2.0f ? 2 : 1;
+            boom.far = true;
+            boom.x = ex;
+            boom.y = ey;
+            boom.z = ez;
+            if (pending_particles.size() < 256u) {
+                pending_particles.push_back(boom);
+                boom.id = 0;
+                boom.count = std::min(60, 10 + cnt);
+                boom.ox = boom.oy = boom.oz = std::min(rad, 6.0f) * 0.35f;
+                boom.speed = 0.06f;
+                pending_particles.push_back(boom);
+            }
+            if (pending_server_sounds_.size() < 12u) pending_server_sounds_.push_back({SoundCue::Explode, 1.0f, 0.7f, true, ex, ey, ez});
             float mx = 0, my = 0, mz = 0;
             if (r.read_f32(mx) && r.read_f32(my) && r.read_f32(mz)) {
                 physics.apply_explosion_motion(mx, my, mz);

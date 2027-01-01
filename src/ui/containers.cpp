@@ -194,6 +194,7 @@ int draw_container(Ui& ui, const ItemTextureAtlas& atlas, FaceStore& faces, cons
         } else {
             hud.push_part(p.x, p.y, p.w, p.h, g.container_part(0, 0, tw, lay.tex_h));
         }
+        if (view.portrait) hud.push_part(p.x + 26.0f * k, p.y + 8.0f * k, 49.0f * k, 70.0f * k, GuiAssets::portrait_rect(lay.scale));
         if (lay.show_title) {
             const std::string_view t = inv.container_window_id != 0 ? std::string_view(title) : std::string_view("Crafting");
             const float tx = lay.title_centered ? std::floor((static_cast<float>(lay.tex_w) - hud.text_width(t)) * 0.5f) : lay.title_x;

@@ -1372,9 +1372,11 @@ void main() {
         vec3 R = reflect(-V, vN);
         vec3 envSky = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 0.8 + 0.2, 0.0, 1.0));
         // The texture decides what is see-through: frames and frost stay solid, clear panes show only the sky's reflection
-        float refl = (0.03 + 0.40 * (f2 * f2 * f1)) * sunVis;
+        float refl = (0.02 + 0.32 * (f2 * f2 * f1)) * sunVis;
+        // Colors this pale wash out under the sun, so they get a little more color and a little less light
+        alb.rgb = max(mix(vec3(dot(alb.rgb, vec3(0.2126, 0.7152, 0.0722))), alb.rgb, 1.45), vec3(0.0));
         float a = clamp(alb.a * 1.08, 0.0, 1.0);
-        vec3 body = alb.rgb * (vAmb + uSunColor * (sunVis * (ndl * 0.75 + 0.10)) + blockCol);
+        vec3 body = alb.rgb * (vAmb + uSunColor * (sunVis * (ndl * 0.42 + 0.10)) + blockCol);
         outAlpha = 1.0 - (1.0 - a) * (1.0 - refl);
         lit = (body * (a * (1.0 - refl)) + envSky * 0.9 * refl) / max(outAlpha, 1e-3);
     }
@@ -4052,6 +4054,7 @@ void build_textured_section_mesh_padded(
                         break;
                     }
                     case SHAPE_SKULL: {
+                        if (!opts.skull_blocks) break;  // EntityRenderer draws them with their skins
                         const uint16_t top_l = pal.layer_for_face(st, FACE_POS_Y);
                         const uint16_t front_l = pal.layer_for_face(st, FACE_POS_Z);
                         const uint16_t side_l = pal.layer_for_face(st, FACE_POS_X);

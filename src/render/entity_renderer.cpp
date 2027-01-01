@@ -1274,7 +1274,7 @@ void EntityRenderer::draw_prepared(
     }
     gl::glBindVertexArray(vao_);
 
-    const uint32_t base_inst = slot * kMaxBoxes;
+    const uint32_t base_inst = slot * kMaxBoxes + draw_offset_;
     // Armor and outer skin layers first: they cover most of a body, which then fails the depth test before shading
     const uint32_t cu_count = last_box_count_ - last_opaque_box_count_;
     if (cu_count > 0u) {
@@ -1314,6 +1314,47 @@ void EntityRenderer::render(
                      world, pal, entity_culling, render_distance, anim_time_sec, light ? light->capes_enabled : true);
     draw_prepared(view_proj, eye, frame_slot, light);
     draw_items(view_proj, eye, light ? *light : EntityLightParams{}, anim_time_sec);
+}
+
+void EntityRenderer::draw_portrait(const Mat4& view_proj, const Entity& e, float body_yaw, float head_yaw, uint32_t frame_slot,
+                                   const EntityLightParams& light, const BlockPalette* pal, float anim_time_sec) {
+    if (!ring_ptr_ || !skin_tex_) return;
+    EntityModelInput in;
+    in.e = &e;
+    in.body_yaw = body_yaw;
+    in.head_yaw = head_yaw;
+    in.age = anim_time_sec * 20.0f;
+    in.motion = e.motion;
+    in.fresh_moves = false;
+    in.skin_layer = texture_layer(e.textures.skin, false);
+    in.slim = in.skin_layer != 0u && e.textures.slim;
+    if (in.skin_layer == 0u) in.skin_layer = LAYER_STEVE;
+    in.cape_layer = texture_layer(e.textures.cape, true);
+    if (e.equipment_id[4] == 397 && e.equipment_damage[4] == 3 && !e.skull_skin.empty()) {
+        if (const uint32_t l = texture_layer(e.skull_skin, false)) in.skull_layer = l;
+    }
+    std::vector<EntityPartGPU> parts, detail;
+    if (looks_.skin_layers_3d) {
+        in.relief = relief_for(in.skin_layer, in.slim);
+        in.detail = &detail;
+    }
+    push_entity_model(in, parts, &items_, pal);
+    parts.insert(parts.end(), detail.begin(), detail.end());
+    std::stable_partition(parts.begin(), parts.end(), [](const EntityPartGPU& p) { return ((p.color_flags >> 28u) & kFlagCutout) == 0u; });
+    const uint32_t count = static_cast<uint32_t>(parts.size());
+    if (last_box_count_ + count <= kMaxBoxes) {
+        const uint32_t opaque = static_cast<uint32_t>(std::count_if(parts.begin(), parts.end(), [](const EntityPartGPU& p) { return ((p.color_flags >> 28u) & kFlagCutout) == 0u; }));
+        draw_offset_ = last_box_count_;
+        std::memcpy(ring_ptr_ + static_cast<size_t>(frame_slot % kInFlight) * kMaxBoxes + draw_offset_, parts.data(), count * sizeof(EntityPartGPU));
+        const uint32_t keep_all = last_box_count_, keep_opaque = last_opaque_box_count_;
+        last_box_count_ = count;
+        last_opaque_box_count_ = opaque;
+        draw_prepared(view_proj, {0.0f, 1.0f, 8.0f}, frame_slot, &light);
+        last_box_count_ = keep_all;
+        last_opaque_box_count_ = keep_opaque;
+        draw_offset_ = 0u;
+    }
+    items_.flush(view_proj, {0.0f, 1.0f, 8.0f}, light, true, anim_time_sec);
 }
 
 void EntityRenderer::draw_items(const Mat4& view_proj, const Vec3& eye, const EntityLightParams& light, float anim_time_sec) {

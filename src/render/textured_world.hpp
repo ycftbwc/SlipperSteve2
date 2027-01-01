@@ -71,6 +71,7 @@ struct TexturedMeshOptions {
     bool smooth_terrain = false;
     bool simple_block_entities = false;
     bool opaque_ice = false;
+    bool skull_blocks = false;  // plain cubes for heads, for worlds without tile entities
 };
 
 struct TexturedSectionMesh {

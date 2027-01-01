@@ -280,9 +280,15 @@ void Menus::settings(MenuContext& c, MenuActions& out) {
     }
     ui.field(sf, search_, true, c.now_ns, "Type to search");
 
-    const float tab_w = std::floor((x1 + bw - x0) / static_cast<float>(pages));
+    // Long names get wider tabs
+    float names = 0.0f;
+    for (int i = 0; i < pages; ++i) names += ui.hud.text_width(kOptPageNames[i], k);
+    const float pad = std::max(4.0f * k, (x1 + bw - x0 - names) / static_cast<float>(pages));
+    float tab_x = x0;
     for (int i = 0; i < pages; ++i) {
-        const UiRect t{x0 + tab_w * static_cast<float>(i), 24.0f * k, tab_w - k, 16.0f * k};
+        const float tab_w = std::floor(ui.hud.text_width(kOptPageNames[i], k) + pad);
+        const UiRect t{std::floor(tab_x), 24.0f * k, tab_w - k, 16.0f * k};
+        tab_x += tab_w;
         const bool on = search_.text.empty() && static_cast<int>(page_) == i;
         const bool hover = t.has(ui.mx, ui.my);
         ui.hud.push_rect(t.x, t.y, t.w, t.h, on ? 0xC0806040u : hover ? 0x80606060u : 0x80202020u);

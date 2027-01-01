@@ -207,6 +207,28 @@ def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False
         set_w(-2, 64, -16, 171, 14)
         set_w(-1, 64, -16, 70, 0)
         set_w(0, 65, -16, 77, 4)
+    if GALLERY:
+        # Everything new to look at: signs, maps, heads, paintings, ice, glass, water
+        for wz in range(-30, -8):
+            for wx in range(-10, 11):
+                set_w(wx, 62, wz, 1)
+                set_w(wx, 63, wz, 2)
+        for wx in range(-9, 10):
+            for wy in range(64, 69):
+                set_w(wx, wy, -12, 5, 1)
+        for i, wx in enumerate((-8, -6, -4)):
+            set_w(wx, 65, -13, 68, 2)
+        set_w(-7, 64, -16, 63, 8)
+        set_w(-5, 64, -16, 63, 6)
+        for i in range(5):
+            set_w(-2 + i, 64, -15, 144, 1)
+        set_w(4, 65, -13, 144, 2)
+        for wx in range(5, 9):
+            for wz in range(-19, -15):
+                set_w(wx, 63, wz, 79)
+        for i in range(4):
+            set_w(5 + i, 64, -14, (20, 95, 95, 79)[i], (0, 14, 3, 0)[i])
+            set_w(5 + i, 65, -14, (20, 95, 95, 79)[i], (0, 14, 3, 0)[i])
     if lobby_stress:
         # Realistic bustling 1.8.9 server lobby plaza (non-full blocks, fire, chests, fountain, trees)
         for wz in range(-28, 18):
@@ -697,6 +719,10 @@ def build_map_chunk_bulk_payload(radius: int, demo_blocks: bool = False, lobby_s
 REAL_SKINS: list[str] = []
 
 
+GALLERY = False
+CAPES: list = []
+
+
 def skin_uuid(n: int) -> bytes:
     return b"\x00" * 12 + struct.pack(">I", n)
 
@@ -755,6 +781,102 @@ class ClientSession:
     def send_chat(self, text: str):
         js = json.dumps({"text": text})
         self.send_packet(0x02, pack_str(js) + b"\x00")
+
+    def spawn_gallery(self):
+        import base64
+        import math
+        import random
+        F = lambda v: int(round(v * 32))
+        js = lambda s: pack_str(json.dumps({"text": s}))
+        for (x, y, z), lines in {(-8, 65, -13): ("§lBed Wars", "[Join]", "§28/16", "Solo"), (-6, 65, -13): ("Welcome", "§4to the", "§1gallery", "abcdefghijklmno"),
+                                 (-4, 65, -13): ("", "§6§lGOLD", "", "shop"), (-7, 64, -16): ("standing", "sign", "two", "three"), (-5, 64, -16): ("turned", "a bit", "", "x")}.items():
+            self.send_packet(0x33, pack_pos(x, y, z) + b"".join(js(l) for l in lines))
+        # Map pictures, two frames side by side
+        for m in range(2):
+            px = bytes((((x // 16 + y // 16 + m) % 34 + 1) * 4 + 2) if (x - 64) ** 2 + (y - 64) ** 2 > 1600 else 30 * 4 + (x // 8) % 3 for y in range(128) for x in range(128))
+            self.send_packet(0x34, pack_varint(m) + b"\x00" + pack_varint(0) + bytes([128, 128, 0, 0]) + pack_varint(len(px)) + px)
+            eid = 820 + m
+            self.send_packet(0x0E, pack_varint(eid) + struct.pack(">biiibb", 71, F(-2 + m), F(66), F(-13), 0, -128) + struct.pack(">ihhh", 2, 0, 0, 0))
+            self.send_packet(0x1C, pack_varint(eid) + bytes([(5 << 5) | 8]) + pack_slot(358, 1, m) + b"\x7f")
+        self.send_packet(0x10, pack_varint(830) + pack_str("Pigscene") + pack_pos(7, 66, -13) + b"\x02")
+        self.send_packet(0x10, pack_varint(831) + pack_str("Kebab") + pack_pos(1, 66, -13) + b"\x02")
+        self.send_packet(0x10, pack_varint(832) + pack_str("Wanderer") + pack_pos(3, 66, -13) + b"\x02")
+        for i in range(5):
+            nbt = b"\x0a\x00\x00" + b"\x08" + _nbt_str("id") + _nbt_str("Skull") + b"\x01" + _nbt_str("SkullType") + bytes([i]) + b"\x01" + _nbt_str("Rot") + bytes([0]) + b"\x00"
+            self.send_packet(0x35, pack_pos(-2 + i, 64, -15) + b"\x04" + nbt)
+        for i, iid in enumerate([276, 264, 322, 35, 5, 368, 261, 46, 310, 266, 345, 397]):
+            eid = 700 + i
+            self.send_packet(0x0E, pack_varint(eid) + struct.pack(">biiibb", 2, F(-5.5 + i), F(64.6), F(-18.5), 0, 0) + struct.pack(">i", 0))
+            self.send_packet(0x1C, pack_varint(eid) + bytes([(5 << 5) | 10]) + pack_slot(iid, 20 if iid in (35, 5, 264) else 1, 0) + b"\x7f")
+        for i in range(6):
+            self.send_packet(0x11, pack_varint(760 + i) + struct.pack(">iiih", F(-3 + i * 0.6), F(64.1), F(-20.5), (1, 5, 20, 80, 400, 2500)[i]))
+        self.send_packet(0x0F, pack_varint(840) + struct.pack(">Biiibbbhhh", 100, F(-8.5), F(64), F(-19.5), 64, 0, 64, 0, 0, 0) + bytes([19, 0, (2 << 5) | 20]) + struct.pack(">i", 3) + b"\x7f")
+        self.send_packet(0x0F, pack_varint(841) + struct.pack(">Biiibbbhhh", 100, F(9.0), F(64), F(-21.0), 64, 0, 64, 0, 0, 0) + bytes([19, 4, (2 << 5) | 20]) + struct.pack(">i", 0) + b"\x7f")
+        # Players that run, jump, strafe and stand, with capes if asked for
+        n = 6
+        pl = bytearray(pack_varint(0) + pack_varint(n))
+        for i in range(n):
+            tex = {}
+            if REAL_SKINS:
+                tex["SKIN"] = {"url": "http://textures.minecraft.net/texture/" + REAL_SKINS[i % len(REAL_SKINS)]}
+            if CAPES:
+                tex["CAPE"] = {"url": "http://textures.minecraft.net/texture/" + CAPES[i % len(CAPES)]}
+            val = base64.b64encode(json.dumps({"textures": tex}).encode()).decode()
+            pl += skin_uuid(200 + i) + pack_str(f"Runner{i}") + pack_varint(1) + pack_str("textures") + pack_str(val) + b"\x00" + pack_varint(0) + pack_varint(20) + b"\x00"
+        self.send_packet(0x38, bytes(pl))
+        for i in range(n):
+            self.send_packet(0x0C, pack_varint(500 + i) + skin_uuid(200 + i) + struct.pack(">iiibb", F(0), F(64), F(-21), 0, 0) + struct.pack(">h", (276, 0, 261, 276, 0, 322)[i]) + b"\x7f")
+        self.send_packet(0x05, pack_pos(200, 64, -24))
+
+        def animate():
+            t = 0
+            while self.alive:
+                time.sleep(0.05)
+                t += 1
+                try:
+                    for i in range(n):
+                        flags = 0
+                        if i < 3:  # sprinting back and forth in front of the camera, the second one jumping
+                            span, speed = 12.0, 0.28
+                            d = (t * speed + i * 6.0) % (2 * span)
+                            fwd = d < span
+                            x = -6.0 + (d if fwd else 2 * span - d)
+                            z = -17.6 - i * 1.0
+                            yaw = -90 if fwd else 90
+                            jump = (t + i * 5) % 12
+                            y = 64 + (max(0.0, 0.42 * jump - 0.04 * jump * jump) if i == 1 else 0.0)
+                            flags = 8
+                        elif i == 3:  # walking circles
+                            a = t * 0.05
+                            x, z, y, yaw = 5 + math.cos(a) * 1.5, -19.5 + math.sin(a) * 1.5, 64, math.degrees(a)
+                        elif i == 4:
+                            x, z, y, yaw, flags = 3.4, -20.6, 64, 200, 2
+                        else:
+                            x, z, y, yaw = -2.6, -21.0, 64, 20 + 15 * math.sin(t * 0.05)
+                        yb = int(yaw % 360 * 256 / 360) & 255
+                        yb -= 256 if yb > 127 else 0
+                        self.send_packet(0x18, pack_varint(500 + i) + struct.pack(">iiibb?", F(x), F(y), F(z), yb, 0, y == 64))
+                        self.send_packet(0x19, pack_varint(500 + i) + struct.pack(">b", yb))
+                        if t == 5:
+                            self.send_packet(0x1C, pack_varint(500 + i) + bytes([0, flags, 0x7f]))
+                        if t % 30 == i * 4:
+                            self.send_packet(0x0B, pack_varint(500 + i) + b"\x00")
+                    if t % 20 == 0:
+                        self.send_packet(0x2A, struct.pack(">i?fffffffi", 34, False, -1.6, 66, -22, 0.4, 0.3, 0.4, 0.0, 4))
+                        self.send_packet(0x2A, struct.pack(">i?fffffffi", 26, False, 6.5, 65, -20, 0.3, 0.3, 0.3, 0.02, 12))
+                        self.send_packet(0x2A, struct.pack(">i?fffffffi", 9, False, 0, 65, -22, 0.3, 0.3, 0.3, 0.3, 12))
+                        self.send_packet(0x2A, struct.pack(">i?fffffffi", 37, False, -3, 64.5, -21, 0.2, 0.2, 0.2, 0.1, 20) + pack_varint(35 + (14 << 12)))
+                    if t % 60 == 10:
+                        self.send_packet(0x2C, pack_varint(900 + t) + b"\x01" + struct.pack(">iii", F(-14), F(64), F(4)))
+                        self.send_packet(0x25, pack_varint(500) + pack_pos(3, 63, -17) + bytes([6]))
+                    if t % 40 == 30:  # hit from the left, then from the right
+                        side = 1 if t % 80 == 30 else -1
+                        self.send_packet(0x1A, struct.pack(">ib", 1, 2))
+                        self.send_packet(0x12, pack_varint(1) + struct.pack(">hhh", 2400 * side, 1500, 0))
+                except OSError:
+                    return
+
+        threading.Thread(target=animate, daemon=True).start()
 
     def spawn_crowd(self):
         """Lobby players that never stop walking in circles around the hub, 20 updates per second."""
@@ -971,6 +1093,8 @@ class ClientSession:
                     self.send_packet(0x0E, pack_varint(eid) + struct.pack(">biiibb", 2, ix, iy, iz, 0, 0) + struct.pack(">i", 0))
                     meta_item = bytes([(5 << 5) | 10]) + pack_slot(iid, 1 if iid >= 260 else 16, 0) + b"\x7F"
                     self.send_packet(0x1C, pack_varint(eid) + meta_item)
+            if GALLERY:
+                self.spawn_gallery()
             self.send_chat("Welcome to Mock189! Type /register or /login or /switch.")
 
             def keepalive_loop():
@@ -1099,7 +1223,12 @@ def main():
     ap.add_argument("--lobby", type=int, default=-1, metavar="PLAYERS",
                     help="serve a dense decorated hub with this many walking players")
     ap.add_argument("--skins", default="", metavar="HASH,HASH", help="texture hashes to hand out to the crowd")
+    ap.add_argument("--gallery", action="store_true", help="signs, maps, heads, paintings, particles, running players")
+    ap.add_argument("--capes", default="", metavar="HASH,HASH", help="cape texture hashes for the gallery's players")
     args = ap.parse_args()
+    global GALLERY
+    GALLERY = args.gallery
+    CAPES.extend(h for h in args.capes.split(",") if h)
     REAL_SKINS.extend(h for h in args.skins.split(",") if h)
     lobby = build_lobby_payloads(args.chunks) if args.lobby >= 0 else None
 

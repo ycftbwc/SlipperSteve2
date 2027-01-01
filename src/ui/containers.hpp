@@ -51,6 +51,7 @@ struct ContainerView {
     bool drag_one_each = false;
     bool advanced_tooltips = false;
     bool durability = true;
+    bool portrait = false;  // the own player is in the atlas
     uint32_t panel_bg = 0xEE101620u, panel_border = 0xFF88CCFFu, header = 0xFFFFFFFFu;
 };
 /// Draws the open window with its items. Returns the enchantment button that was clicked, or -1.
