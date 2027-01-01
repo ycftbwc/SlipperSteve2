@@ -146,6 +146,7 @@ struct Config {
     bool auto_combat_test = false;
     bool test_use = false;  // headless only: hold right / left click, to look at the poses
     bool test_dig = false;
+    std::string test_input;   // headless only: "0.5 key 17 1; 1.0 move 300 200; 1.2 look 90 0", seconds after joining
     std::string test_screen;  // headless only: open this screen, to look at it
     double bench_seconds = 5.0;
     double bench_warmup_seconds = 0.5;
@@ -935,6 +936,10 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
             if (!need_val(key.c_str())) return CliParseStatus::Error;  // read before parse_cli()
         } else if (key == "--no-settings") {
             if (reject_eq()) return CliParseStatus::Error;
+        } else if (key == "--test-input") {
+            const char* v = need_val(key.c_str());
+            if (!v) return CliParseStatus::Error;
+            cfg.test_input = v;
         } else if (key == "--test-screen") {
             const char* v = need_val(key.c_str());
             if (!v) return CliParseStatus::Error;

@@ -66,14 +66,14 @@ private:
         const float cycle = a_.limb_swing * 0.6662f / (2.0f * kPi), c = std::cos(cycle * 2.0f * kPi);
 
         // ---- On the ground: standing, walking, running, sneaking
-        const float stance = mix(0.56f, 0.40f, run);
-        Foot fr = stride(cycle + stance, stance, mix(6.0f, 8.4f, run) * speed * (1.0f - 0.25f * sneak), mix(2.4f, 6.5f, run) * moving);
-        Foot fl = stride(cycle + stance + 0.5f, stance, mix(6.0f, 8.4f, run) * speed * (1.0f - 0.25f * sneak), mix(2.4f, 6.5f, run) * moving);
+        const float stance = mix(0.56f, 0.46f, run);
+        Foot fr = stride(cycle + stance, stance, mix(5.6f, 7.2f, run) * speed * (1.0f - 0.25f * sneak), mix(2.4f, 6.5f, run) * moving);
+        Foot fl = stride(cycle + stance + 0.5f, stance, mix(5.6f, 7.2f, run) * speed * (1.0f - 0.25f * sneak), mix(2.4f, 6.5f, run) * moving);
         const float still = 1.0f - moving;
         fr.z += still * (0.9f + 1.4f * sneak);
         fl.z -= still * (0.9f + 1.4f * sneak);
         fr.x = fl.x = 0.35f * still;
-        float hip_y = 12.15f + 0.35f * moving + 0.9f * run * speed + 3.1f * sneak - std::fabs(std::sin(cycle * 2.0f * kPi)) * mix(0.55f, 1.5f, run) * speed + 0.12f * (breath + 1.0f) * still;
+        float hip_y = 12.15f + 0.8f * moving + 1.2f * run * speed + 3.1f * sneak - std::fabs(std::sin(cycle * 2.0f * kPi)) * mix(0.5f, 1.0f, run) * speed + 0.12f * (breath + 1.0f) * still;
         float hip_z = 0.0f;
         float trx = 0.02f + 0.07f * walk * speed + 0.34f * run * speed + 0.52f * sneak + 0.018f * breath * still;
         float try_ = -c * mix(0.13f, 0.20f, run) * speed;

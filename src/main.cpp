@@ -1377,6 +1377,24 @@ int main(int argc, char** argv) {
     bool prev_in_water = false;
     float breath_timer = 0.0f;
 
+    struct TestStep {
+        double at = 0.0, a = 0.0, b = 0.0;
+        char what = 0;
+    };
+    std::vector<TestStep> test_steps;
+    size_t test_next = 0;
+    uint64_t test_since_ns = 0;
+    for (size_t from = 0; from < cfg.test_input.size();) {
+        const size_t end = std::min(cfg.test_input.find(';', from), cfg.test_input.size());
+        char what[16]{};
+        TestStep st;
+        if (std::sscanf(cfg.test_input.substr(from, end - from).c_str(), "%lf %15s %lf %lf", &st.at, what, &st.a, &st.b) == 4) {
+            st.what = what[0];
+            test_steps.push_back(st);
+        }
+        from = end + 1;
+    }
+
     while (!window.should_close() && !g_stop_requested) {
         const uint64_t t_frame_start = ss::now_ns();
         const double dt_s = static_cast<double>(t_frame_start - t_prev) * 1e-9;
@@ -1407,6 +1425,17 @@ int main(int argc, char** argv) {
         // Acquires the back buffer, so any wait for one happens before input is sampled
         renderer.set_backbuffer_age(window.backbuffer_age());
         window.poll_events();
+        if (window.is_headless() && !test_steps.empty() && (session.has_spawned || (!online_mode && menus.open()))) {
+            if (test_since_ns == 0) test_since_ns = t_frame_start;
+            window.inject_lock(!prev_suppress_world_input);
+            const double at = static_cast<double>(t_frame_start - test_since_ns) * 1e-9;
+            while (test_next < test_steps.size() && test_steps[test_next].at <= at) {
+                const TestStep& st = test_steps[test_next++];
+                if (st.what == 'k') window.inject_key(static_cast<uint32_t>(st.a), st.b != 0.0);
+                else if (st.what == 'm') window.inject_motion(st.a, st.b);
+                else if (st.what == 'l') window.inject_look(st.a, st.b);
+            }
+        }
         const uint64_t t_input_now = ss::now_ns();
         if (use_textured_world) {
             tworld.resize(window.width(), window.height());
@@ -1442,13 +1471,13 @@ int main(int argc, char** argv) {
             break;
         }
 
-        if (cfg.has_camera || offline_bench || cfg.orbit) {
+        if ((cfg.has_camera && !online_mode) || offline_bench || cfg.orbit) {
             window.consume_key_events(key_events);
             for (const ss::KeyEvent& ev : key_events) {
                 if (ev.pressed && ev.evdev_code == KEY_ESC) window.request_close();
             }
         }
-        if (cfg.has_camera) {
+        if (cfg.has_camera && !online_mode) {
             eye = {cfg.cam_x, cfg.cam_y, cfg.cam_z};
             yaw_deg = cfg.cam_yaw;
             pitch_deg = cfg.cam_pitch;
@@ -2390,8 +2419,13 @@ int main(int argc, char** argv) {
                              static_cast<float>(std::max(1u, window.height()));
         ss::Vec3 cam_eye = eye;
         float cam_yaw = yaw_deg, cam_pitch = pitch_deg;
-        const int view_mode = freelook ? 1 : camera_mode;
-        if (online_mode && view_mode != 0) {
+        const bool test_camera = window.is_headless() && cfg.has_camera && online_mode;
+        const int view_mode = freelook || test_camera ? 1 : camera_mode;
+        if (test_camera) {
+            cam_eye = {cfg.cam_x, cfg.cam_y, cfg.cam_z};
+            cam_yaw = cfg.cam_yaw;
+            cam_pitch = cfg.cam_pitch;
+        } else if (online_mode && view_mode != 0) {
             if (freelook) {
                 cam_yaw = free_yaw;
                 cam_pitch = free_pitch;
