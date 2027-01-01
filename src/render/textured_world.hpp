@@ -10,6 +10,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -282,6 +283,9 @@ public:
     float last_exposure() const { return direct_exposure_; }
     uint32_t last_target_fbo() const { return last_target_fbo_; }
     void set_target_fbo(uint32_t fbo) { last_target_fbo_ = fbo; }
+    /// Runs inside begin_hdr_pass, after the clear and before the blocks. What is drawn there hides the ground behind it,
+    /// so a crowd of players saves more pixels than it costs. last_lighting() and direct_exposure() are already right.
+    void set_first_draws(std::function<void()> f) { first_draws_ = std::move(f); }
 
     uint64_t total_quads() const { return total_quads_; }
     uint32_t total_sections() const { return live_section_count_; }
@@ -437,6 +441,7 @@ private:
     int32_t anim_remap_[32]{};
     int n_anim_ = 0;
     float vibrance_ = 0.0f;
+    std::function<void()> first_draws_;
 
     uint32_t albedo_arr_ = 0;
     float albedo_aniso_ = 2.0f;

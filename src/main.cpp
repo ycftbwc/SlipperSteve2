@@ -2834,19 +2834,30 @@ int main(int argc, char** argv) {
                     if (!shape.empty()) others.emplace_back(shape, c.stage);
                 }
             }
-            ss::TexturedRenderStats trs = tworld.begin_hdr_pass(fp);
-            const auto& wl = tworld.last_lighting();
-            ss::EntityLightParams elp{wl.sun_dir, wl.sun_col, wl.sky_zen, wl.sky_hor, wl.ground_col, wl.fog_inv, wl.fog_bias};
-            elp.shadows_active = wl.shadows_active;
-            elp.shadow_tex = tworld.shadow_tex();
-            elp.light_vp = wl.light_vp;
-            for (int i = 0; i < fp.dyn_light_count; ++i) elp.dyn_lights[i] = edl[i];
-            elp.dyn_light_count = fp.dyn_light_count;
-            elp.capes_enabled = cfg.capes;
-            elp.day_factor = wl.day_factor;
-            elp.direct_exp = tworld.direct_exposure();
+            auto entity_light = [&]() {
+                const auto& l = tworld.last_lighting();
+                ss::EntityLightParams out{l.sun_dir, l.sun_col, l.sky_zen, l.sky_hor, l.ground_col, l.fog_inv, l.fog_bias};
+                out.shadows_active = l.shadows_active;
+                out.shadow_tex = tworld.shadow_tex();
+                out.light_vp = l.light_vp;
+                for (int i = 0; i < fp.dyn_light_count; ++i) out.dyn_lights[i] = edl[i];
+                out.dyn_light_count = fp.dyn_light_count;
+                out.capes_enabled = cfg.capes;
+                out.day_factor = l.day_factor;
+                out.direct_exp = tworld.direct_exposure();
+                return out;
+            };
             if (online_mode) {
-                entity_renderer.draw_prepared(vp, cam_eye, online_slot, &elp);
+                tworld.set_first_draws([&]() {
+                    const ss::EntityLightParams l = entity_light();
+                    entity_renderer.draw_prepared(vp, cam_eye, online_slot, &l);
+                });
+            }
+            ss::TexturedRenderStats trs = tworld.begin_hdr_pass(fp);
+            tworld.set_first_draws({});
+            const auto& wl = tworld.last_lighting();
+            const ss::EntityLightParams elp = entity_light();
+            if (online_mode) {
                 entity_renderer.draw_items(vp, cam_eye, elp, t_anim_sec);
             }
             if (online_mode) {

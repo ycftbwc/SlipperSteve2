@@ -5943,6 +5943,11 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
     gl::glCullFace(GL_BACK);
     gl::glFrontFace(GL_CCW);
 
+    if (first_draws_) {
+        first_draws_();
+        gl::glDepthFunc(GL_GEQUAL);
+        gl::glDepthMask(GL_TRUE);
+    }
     gl::glBindTextureUnit(0, albedo_arr_);
     gl::glBindTextureUnit(1, normal_arr_);
     gl::glBindTextureUnit(2, spec_arr_);
