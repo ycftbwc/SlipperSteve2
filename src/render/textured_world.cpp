@@ -2341,7 +2341,7 @@ void main() {
 }
 
 // The resolve for full resolution without sharpening, which is what nearly everybody runs. The tone curve runs once per
-// pixel, three times with smooth edges, instead of five times.
+// pixel, twice with smooth edges, instead of five times.
 const char* kResolveLiteVS = R"GLSL(#version 460 core
 layout(binding = 1) uniform sampler2D uDepth;
 layout(location = 7) uniform vec4 uSun;
@@ -2362,6 +2362,7 @@ std::string build_resolve_lite_fs(bool fxaa) {
     s += R"GLSL(
 layout(binding = 0) uniform sampler2D uHDR;
 layout(binding = 2) uniform sampler2D uBloomTex;
+layout(binding = 5) uniform sampler2D uHistory;
 layout(location = 0) uniform vec2 uInvRes;
 layout(location = 1) uniform float uExposure;
 layout(location = 2) uniform int uMood;
@@ -2371,6 +2372,7 @@ layout(location = 5) uniform float uWetness;
 layout(location = 6) uniform float uTime;
 layout(location = 7) uniform vec4 uSun;
 layout(location = 8) uniform float uSaturation;
+layout(location = 9) uniform float uKeep;    // motion blur: share of the last picture
 layout(location = 0) in vec2 vUV;
 layout(location = 1) flat in float vFlare;
 layout(location = 0) out vec4 outColor;
@@ -2410,18 +2412,22 @@ vec3 droplets() {
     return vec3(0.22, 0.28, 0.36) * (smoothstep(0.22, 0.04, r) * smoothstep(0.35, 0.85, uWetness) * edge * 0.45);
 }
 void main() {
-    vec3 s = tone(textureLod(uHDR, vUV, 0.0).rgb);
 #ifdef WITH_FXAA
-    // Each sample is the average of four pixels, this one included. Together they show an edge and are the smooth version of it
-    vec3 a = tone(textureLod(uHDR, vUV + uInvRes * 0.5, 0.0).rgb), b = tone(textureLod(uHDR, vUV - uInvRes * 0.5, 0.0).rgb);
-    float hi = max(s.g, max(a.g, b.g)), range = 2.0 * (hi - min(s.g, min(a.g, b.g)));
-    s = mix(s, (a + b) * 0.5, range >= max(0.04, hi * 0.12) ? clamp((range - 0.04) * 2.0, 0.0, 0.45) : 0.0);
+    // a and b are averages of four pixels each, this one included. Together they show an edge and are the smooth version of it
+    vec3 m = textureLod(uHDR, vUV, 0.0).rgb, a = textureLod(uHDR, vUV + uInvRes * 0.5, 0.0).rgb, b = textureLod(uHDR, vUV - uInvRes * 0.5, 0.0).rgb;
+    vec3 g = tone(vec3(m.g, a.g, b.g));
+    float hi = max(g.x, max(g.y, g.z)), range = 2.0 * (hi - min(g.x, min(g.y, g.z)));
+    vec3 s = tone(mix(m, (a + b) * 0.5, range >= max(0.04, hi * 0.12) ? clamp((range - 0.04) * 2.0, 0.0, 0.45) : 0.0));
+#else
+    vec3 s = tone(textureLod(uHDR, vUV, 0.0).rgb);
 #endif
     if (uBloom > 0.0) s += min(textureLod(uBloomTex, vUV, 0.0).rgb * uExposure, vec3(2.5)) * uBloom;
     if (vFlare > 0.0) s += flare() * vFlare;
     if (uWetness > 0.35 && uVig.z < 0.5) s += droplets();
     if (uMood > 1 || uVig.x + uVig.y + uVig.z > 0.01) s = gradeLifted(s, uMood, vUV, uVig.x, uVig.z, vec2(0.0, uVig.y));
-    outColor = vec4(saturate3(s, uSaturation), 1.0);
+    s = saturate3(s, uSaturation);
+    if (uKeep > 0.0) s = mix(s, textureLod(uHistory, vUV, 0.0).rgb, uKeep);
+    outColor = vec4(s, 1.0);
 }
 )GLSL";
     return s;
@@ -4820,7 +4826,7 @@ bool TexturedWorldRenderer::create_shaders() {
 
     for (const bool fxaa : {false, true}) {
         const std::string fs = build_resolve_lite_fs(fxaa);
-        resolve_lite_prog_[fxaa] = gl::build_or_load_cached_program(fxaa ? "tworld_resolve_lite_fxaa_v1" : "tworld_resolve_lite_v1", kResolveLiteVS, fs.c_str());
+        resolve_lite_prog_[fxaa] = gl::build_or_load_cached_program(fxaa ? "tworld_resolve_lite_fxaa_v2" : "tworld_resolve_lite_v2", kResolveLiteVS, fs.c_str());
         if (!resolve_lite_prog_[fxaa]) return false;
     }
 
@@ -6819,6 +6825,7 @@ void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
                                         TexturedRenderStats& stats,
                                         uint32_t target_fbo) {
     const uint64_t t0 = now_ns();
+    trail_applied_ = false;
     if (direct_pvp_active_) {
         gl::glBindFramebuffer(GL_FRAMEBUFFER, target_fbo);
         gl::glViewport(0, 0, static_cast<GLsizei>(win_w_), static_cast<GLsizei>(win_h_));
@@ -6901,6 +6908,9 @@ void TexturedWorldRenderer::resolve_hdr(const TexturedFrameParams& p,
         gl::glUniform1f(6, p.time_sec);
         gl::glUniform4f(7, sun_sx, sun_sy, sun_fade, sun_moon);
         gl::glUniform1f(8, p.saturation * (p.mood_id == 1 ? 1.24f : 1.0f));
+        gl::glUniform1f(9, p.trail_tex ? p.trail_keep : 0.0f);
+        if (p.trail_tex) gl::glBindTextureUnit(5, p.trail_tex);
+        trail_applied_ = p.trail_tex != 0u;
     } else if (p.fxaa) {
         if (need_mood) {
             gl::glUseProgram(resolve_fxaa_mood_prog_);

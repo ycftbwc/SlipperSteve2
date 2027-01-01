@@ -2992,6 +2992,11 @@ int main(int argc, char** argv) {
                                         fp.wind_x, fp.wind_z, fp.underwater, tworld.direct_exposure());
             tworld.draw_translucent_pass(fp, trs);
             // Resolve HDR FIRST so hdr_depth_tex_ stays intact for lens-flare occlusion AND hand draws at native res!
+            const float motion_blur = (menus.open() || session.inv.any_window_open()) ? 0.0f : static_cast<float>(cfg.motion_blur) * 0.01f;
+            if (motion_blur > 0.005f) {
+                fp.trail_tex = post_effects.trail(window.width(), window.height());
+                fp.trail_keep = ss::PostEffects::trail_keep(motion_blur, static_cast<float>(dt_s));
+            }
             tworld.resolve_hdr(fp, trs, window.target_fbo());
             if (online_mode && view_mode == 0 && !(menus.open() && menus.screen() != ss::Screen::HudEditor) && !session.inv.any_window_open() && !hide_hud && !session.is_dead() && clean.hand() > 0.02f) {
                 const ss::ItemStack& held = session.is_using_item() ? session.inv.held_item() : hand_item;
@@ -3061,7 +3066,8 @@ int main(int argc, char** argv) {
                 menu_blur += ((dim ? 1.0f : 0.0f) - menu_blur) * (1.0f - std::exp(-static_cast<float>(std::clamp(dt_s, 0.0, 0.1)) * 14.0f));
                 if (menu_blur < 0.02f && !dim) menu_blur = 0.0f;
                 ss::PostEffects::Params pe;
-                pe.motion_blur = (menus.open() || session.inv.any_window_open()) ? 0.0f : static_cast<float>(cfg.motion_blur) * 0.01f;
+                pe.motion_blur = motion_blur;
+                pe.trail_done = tworld.trail_applied();
                 pe.menu_blur = menu_blur;
                 pe.dt = static_cast<float>(dt_s);
                 post_effects.run(window.target_fbo(), window.width(), window.height(), pe);
@@ -3372,7 +3378,7 @@ int main(int argc, char** argv) {
                             below += static_cast<float>((n + 9) / 10) * 8.0f + 2.0f;
                         }
                         // The server's own line would say the same again
-                        if (!ent.below_name.empty() && !ent.sneaking && !(has_health && ent.score_health > 0.0f && session.hud_state.below_is_health())) {
+                        if (!ent.below_name.empty() && !ent.sneaking && !(has_health && session.hud_state.below_is_health())) {
                             const float bw = hud.text_width(ent.below_name, tag_s);
                             const float bx = std::floor(center_x - bw * 0.5f);
                             if (cfg.nametag_background) hud.push_rect(bx - 3.0f, below, bw + 6.0f, th - 2.0f, bg_col);

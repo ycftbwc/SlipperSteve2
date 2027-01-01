@@ -82,6 +82,10 @@ bool PostEffects::resize(uint32_t w, uint32_t h) {
     return true;
 }
 
+float PostEffects::trail_keep(float motion_blur, float dt) {
+    return std::pow(std::min(motion_blur, 0.95f), std::clamp(dt, 0.001f, 0.1f) * 60.0f);
+}
+
 void PostEffects::run(uint32_t fbo, uint32_t w, uint32_t h, const Params& p) {
     const bool blur = p.motion_blur > 0.005f, menu = p.menu_blur > 0.01f, sat = std::fabs(p.saturation - 1.0f) > 0.005f;
     if (!blur) history_valid_ = false;
@@ -107,14 +111,14 @@ void PostEffects::run(uint32_t fbo, uint32_t w, uint32_t h, const Params& p) {
     if (!menu && !sat) {
         // Motion blur alone: the last picture is blended over this one, which needs one copy less than mixing them in a shader
         gl::glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-        if (history_valid_) {
+        if (history_valid_ && !p.trail_done) {
             gl::glViewport(0, 0, iw, ih);
             gl::glDisable(GL_DEPTH_TEST);
             gl::glDisable(GL_CULL_FACE);
             gl::glEnable(GL_BLEND);
             gl::glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
             gl::glUseProgram(trail_prog_);
-            gl::glUniform1f(0, std::pow(std::min(p.motion_blur, 0.95f), std::clamp(p.dt, 0.001f, 0.1f) * 60.0f));
+            gl::glUniform1f(0, trail_keep(p.motion_blur, p.dt));
             gl::glBindTextureUnit(1, history_);
             gl::glBindVertexArray(vao_);
             gl::glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -129,8 +133,7 @@ void PostEffects::run(uint32_t fbo, uint32_t w, uint32_t h, const Params& p) {
     gl::glBlitNamedFramebuffer(fbo, scene_fbo_, 0, 0, iw, ih, 0, 0, iw, ih, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     if (menu) gl::glGenerateTextureMipmap(scene_);
 
-    // The same trail in seconds at any frame rate
-    const float keep = blur && history_valid_ ? std::pow(std::min(p.motion_blur, 0.95f), std::clamp(p.dt, 0.001f, 0.1f) * 60.0f) : 0.0f;
+    const float keep = blur && history_valid_ && !p.trail_done ? trail_keep(p.motion_blur, p.dt) : 0.0f;
     gl::glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     gl::glViewport(0, 0, iw, ih);
     gl::glDisable(GL_DEPTH_TEST);

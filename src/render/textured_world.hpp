@@ -242,6 +242,8 @@ struct TexturedFrameParams {
     float rcas_strength = 0.25f;
     bool bloom_enabled = false;
     float saturation = 1.0f;
+    uint32_t trail_tex = 0;    // motion blur: the last picture and how much of it stays
+    float trail_keep = 0.0f;
     float wind_x = 1.0f;
     float wind_z = 0.45f;
     Vec3 player_pos{0.0f, -1000.0f, 0.0f};
@@ -279,6 +281,8 @@ public:
     void mark_shadow_dirty() { shadow_world_dirty_ = true; }
     void wait_slot(uint32_t slot);
     void mark_frame_complete(uint32_t slot);
+    /// The last resolve mixed in the trail already.
+    bool trail_applied() const { return trail_applied_; }
     bool is_direct_pvp_active() const { return direct_pvp_active_; }
     float direct_exposure() const { return direct_pvp_active_ ? direct_exposure_ : 0.0f; }
     float last_exposure() const { return direct_exposure_; }
@@ -438,6 +442,7 @@ private:
     std::vector<uint32_t> op_fade_secs_;
     std::vector<uint32_t> vis_sort_tmp_;
     bool direct_pvp_active_ = false;
+    bool trail_applied_ = false;
     float direct_exposure_ = 0.72f;
     uint32_t last_target_fbo_ = 0;
     int32_t anim_remap_[32]{};

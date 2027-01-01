@@ -18,7 +18,12 @@ public:
         float saturation = 1.0f;   // 1 when the world already has it
         float menu_blur = 0.0f;    // 0..1
         float dt = 0.016f;
+        bool trail_done = false;   // the world's last pass mixed the previous picture in
     };
+    /// The previous picture, 0 without one.
+    uint32_t trail(uint32_t w, uint32_t h) const { return history_valid_ && w == w_ && h == h_ ? history_ : 0u; }
+    /// The same trail in seconds at any frame rate.
+    static float trail_keep(float motion_blur, float dt);
     void run(uint32_t fbo, uint32_t w, uint32_t h, const Params& p);
     void destroy();
 
