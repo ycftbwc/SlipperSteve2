@@ -64,6 +64,6 @@ A Minecraft 1.8.9 client made for PvP on a weak laptop (Intel N5000).
 ## 9. Finish
 - ✅ Tests for the new code
 - ✅ README, help text, notes
-- ⬜ Merge to `main`, new program in `bin/`
+- ✅ Merged to `main`, new program in `bin/`
 
 Last update: 1 January 2027

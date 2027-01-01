@@ -813,8 +813,8 @@ class ClientSession:
             self.send_packet(0x1C, pack_varint(eid) + bytes([(5 << 5) | 10]) + pack_slot(iid, 20 if iid in (35, 5, 264) else 1, 0) + b"\x7f")
         for i in range(6):
             self.send_packet(0x11, pack_varint(760 + i) + struct.pack(">iiih", F(-3 + i * 0.6), F(64.1), F(-20.5), (1, 5, 20, 80, 400, 2500)[i]))
-        self.send_packet(0x0F, pack_varint(840) + struct.pack(">Biiibbbhhh", 100, F(-8.5), F(64), F(-19.5), 64, 0, 64, 0, 0, 0) + bytes([19, 0, (2 << 5) | 20]) + struct.pack(">i", 3) + b"\x7f")
-        self.send_packet(0x0F, pack_varint(841) + struct.pack(">Biiibbbhhh", 100, F(9.0), F(64), F(-21.0), 64, 0, 64, 0, 0, 0) + bytes([19, 4, (2 << 5) | 20]) + struct.pack(">i", 0) + b"\x7f")
+        self.send_packet(0x0F, pack_varint(840) + struct.pack(">Biiibbbhhh", 100, F(-3.6), F(64), F(-19.0), 30, 0, 64, 0, 0, 0) + bytes([19, 0, (2 << 5) | 20]) + struct.pack(">i", 3) + b"\x7f")
+        self.send_packet(0x0F, pack_varint(841) + struct.pack(">Biiibbbhhh", 100, F(4.2), F(64), F(-18.6), 100, 0, 64, 0, 0, 0) + bytes([19, 4, (2 << 5) | 20]) + struct.pack(">i", 0) + b"\x7f")
         # Players that run, jump, strafe and stand, with capes if asked for
         n = 6
         pl = bytearray(pack_varint(0) + pack_varint(n))
