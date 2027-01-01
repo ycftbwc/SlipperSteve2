@@ -77,6 +77,16 @@ struct Entity {
 
     int hurt_ticks = 0;
     int swing_ticks = 0;
+    int combo = 0;              // swings in a row, each looks different
+    int last_swing_age = -1000;
+    bool sleeping = false;
+    /// A swing restarts only after half of the last one, like EntityLivingBase.swingItem.
+    void start_swing() {
+        if (swing_ticks > 3) return;
+        combo = age_ticks - last_swing_age < 25 ? combo + 1 : 0;
+        last_swing_age = age_ticks;
+        swing_ticks = 6;
+    }
     float prev_limb_swing_amount = 0.0f;
     float limb_swing_amount = 0.0f;
     float prev_limb_swing = 0.0f;

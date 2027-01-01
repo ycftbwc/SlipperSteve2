@@ -27,7 +27,68 @@ inline GLuint compile_shader_stage(GLenum type, const char* src) {
     return sh;
 }
 
+/// Saturation and vibrance of the picture. They sit at the end of every shader that writes final colors, so they cost no extra pass.
+struct ColorGrade {
+    float saturation = 1.0f, vibrance = 0.0f;
+    std::vector<GLuint> programs;
+};
+inline ColorGrade& color_grade() {
+    static ColorGrade g;
+    return g;
+}
+constexpr GLint kGradeLocation = 41;
+inline void set_color_grade(float saturation, float vibrance) {
+    ColorGrade& g = color_grade();
+    if (g.saturation == saturation && g.vibrance == vibrance) return;
+    g.saturation = saturation;
+    g.vibrance = vibrance;
+    for (const GLuint p : g.programs) {
+        glUseProgram(p);
+        glUniform2f(kGradeLocation, saturation, vibrance);
+    }
+}
+/// Adds the grade behind each tone curve. Sources without one stay as they are.
+inline std::string add_color_grade(const char* src) {
+    std::string s = src;
+    bool any = false;
+    for (const char* mark : {"clamp(0.974046 +", "vec4(gradeMood(", "vec4(clamp(mix(s, sqrt(s)"}) {
+        for (size_t at = s.find(mark); at != std::string::npos; at = s.find(mark, at + 1)) {
+            const size_t line = s.rfind('\n', at) + 1, end = s.find(';', at), eq = s.find(" = ", line);
+            if (end == std::string::npos || eq == std::string::npos || eq > at) continue;
+            size_t from = line;
+            while (s[from] == ' ') ++from;
+            std::string var = s.substr(from, eq - from);
+            if (var.find(' ') != std::string::npos) continue;
+            if (var == "outColor") var += ".rgb";
+            s.insert(end + 1, " " + var + " = ssGrade(" + var + ");");
+            any = true;
+        }
+    }
+    if (!any) return s;
+    const size_t nl = s.find('\n');
+    s.insert(nl + 1, "layout(location = 41) uniform vec2 ssGradeK;\n"
+                     "vec3 ssGrade(vec3 c) {\n"
+                     "    float hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));\n"
+                     "    return clamp(mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, ssGradeK.x + ssGradeK.y * (1.0 - hi + lo)), 0.0, 1.0);\n"
+                     "}\n");
+    return s;
+}
+
+GLuint build_or_load_plain_program(const char* name, const char* vs_src, const char* fs_src);
+
 inline GLuint build_or_load_cached_program(const char* name, const char* vs_src, const char* fs_src) {
+    const std::string graded = add_color_grade(fs_src);
+    const GLuint prog = build_or_load_plain_program(name, vs_src, graded.c_str());
+    if (prog && graded.find("ssGradeK") != std::string::npos) {
+        ColorGrade& g = color_grade();
+        g.programs.push_back(prog);
+        glUseProgram(prog);
+        glUniform2f(kGradeLocation, g.saturation, g.vibrance);
+    }
+    return prog;
+}
+
+inline GLuint build_or_load_plain_program(const char* name, const char* vs_src, const char* fs_src) {
     struct ShaderBinHeader {
         uint32_t magic;
         uint32_t format;

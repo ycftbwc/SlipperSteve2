@@ -3,6 +3,7 @@
 #include "core/types.hpp"
 #include "game/entities.hpp"
 #include "render/fresh_moves.hpp"
+#include "render/mobends_pose.hpp"
 #include "render/item_mesh.hpp"
 #include "render/skin_relief.hpp"
 
@@ -61,6 +62,8 @@ struct EntityModelInput {
     uint32_t cape_layer = 0;                  // 0 = no cape
     bool slim = false;
     bool fresh_moves = true;
+    bool mobends = false;                     // the livelier set of moves, needs fresh_moves
+    float dying = 0.0f;                       // 0..1, for the livelier death
     bool joints = false;                      // knees and elbows
     const std::vector<SkinRelief>* relief = nullptr;  // raised outer skin layer, drawn into `detail`
     std::vector<EntityPartGPU>* detail = nullptr;

@@ -214,7 +214,7 @@ def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False
                 set_w(wx, 62, wz, 1)
                 set_w(wx, 63, wz, 2)
         for wx in range(-9, 10):
-            for wy in range(64, 69):
+            for wy in range(64, 72):
                 set_w(wx, wy, -12, 5, 1)
         for i, wx in enumerate((-8, -6, -4)):
             set_w(wx, 65, -13, 68, 2)
@@ -226,6 +226,13 @@ def build_pvp_chunk_section(cx: int, cz: int, sy: int, demo_blocks: bool = False
         for wx in range(5, 9):
             for wz in range(-19, -15):
                 set_w(wx, 63, wz, 79)
+        for wz in range(-19, -15):  # water right next to the ice, and under it
+            set_w(9, 63, wz, 9)
+            set_w(8, 62, wz, 9)
+        for wy in range(64, 69):  # a thin and a thick trunk
+            set_w(-9, wy, -18, 17, 0)
+            for dx, dz in ((0, 0), (1, 0), (0, 1), (1, 1)):
+                set_w(-10 + dx, wy, -15 + dz, 162, 1)
         for i in range(4):
             set_w(5 + i, 64, -14, (20, 95, 95, 79)[i], (0, 14, 3, 0)[i])
             set_w(5 + i, 65, -14, (20, 95, 95, 79)[i], (0, 14, 3, 0)[i])
@@ -802,6 +809,18 @@ class ClientSession:
             eid = 820 + m
             self.send_packet(0x0E, pack_varint(eid) + struct.pack(">biiibb", 71, F(-2 + m), F(66), F(-13), 0, -128) + struct.pack(">ihhh", 2, 0, 0, 0))
             self.send_packet(0x1C, pack_varint(eid) + bytes([(5 << 5) | 8]) + pack_slot(358, 1, m) + b"\x7f")
+        # A wall of 6x3 frames that makes one picture: rings with a diagonal line through them
+        for m in range(18):
+            col, row = m % 6, m // 6
+            px = bytearray()
+            for y in range(128):
+                for x in range(128):
+                    gx, gy = col * 128 + x - 384, row * 128 + y - 192
+                    r = int(math.hypot(gx, gy))
+                    px.append(18 * 4 + 2 if abs(gx - gy) < 5 else ((r // 24) % 12 + 13) * 4 + (r // 8) % 3)
+            self.send_packet(0x34, pack_varint(100 + m) + b"\x00" + pack_varint(0) + bytes([128, 128, 0, 0]) + pack_varint(len(px)) + bytes(px))
+            self.send_packet(0x0E, pack_varint(850 + m) + struct.pack(">biiibb", 71, F(5 - col), F(70 - row), F(-13), 0, -128) + struct.pack(">ihhh", 2, 0, 0, 0))
+            self.send_packet(0x1C, pack_varint(850 + m) + bytes([(5 << 5) | 8]) + pack_slot(358, 1, 100 + m) + b"\x7f")
         self.send_packet(0x10, pack_varint(830) + pack_str("Pigscene") + pack_pos(7, 66, -13) + b"\x02")
         self.send_packet(0x10, pack_varint(831) + pack_str("Kebab") + pack_pos(1, 66, -13) + b"\x02")
         self.send_packet(0x10, pack_varint(832) + pack_str("Wanderer") + pack_pos(3, 66, -13) + b"\x02")

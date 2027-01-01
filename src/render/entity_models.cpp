@@ -365,6 +365,13 @@ HumanoidAnim humanoid_anim(const EntityModelInput& in) {
     a.riding = e.vehicle >= 0;
     const int16_t held = e.equipment_id[0];
     a.holding = held > 0;
+    a.combo = e.combo;
+    a.grip = is_sword(held) ? HumanoidAnim::BLADE : is_handheld(held) ? HumanoidAnim::TOOL : HumanoidAnim::OTHER;
+    a.use_ticks = static_cast<float>(e.use_ticks);
+    a.death = in.dying;
+    a.height_y = in.pos.y;
+    a.sleeping = e.sleeping;
+    a.drinking = held == 373 || held == 335;
     if (e.using_item) {
         a.blocking = is_sword(held);
         a.aiming_bow = (held == 261);
@@ -374,8 +381,20 @@ HumanoidAnim humanoid_anim(const EntityModelInput& in) {
 }
 
 void push_player(const EntityModelInput& in, std::vector<EntityPartGPU>& out, ItemMeshRenderer* items, const BlockPalette* pal) {
-    Sink s(out, in, kPlayerScale);
-    const HumanoidPose p = humanoid_pose(humanoid_anim(in), in.fresh_moves);
+    EntityModelInput up = in;
+    const bool lively = in.mobends && in.fresh_moves;
+    if (lively) up.death = 0.0f;  // the pose falls over on its own
+    Sink s(out, up, kPlayerScale);
+    const HumanoidAnim anim = humanoid_anim(in);
+    HumanoidPose p = player_pose(anim, in.fresh_moves, in.mobends);
+    if (lively && !anim.joints) {
+        // Stiff limbs point to where the bent ones end
+        p.right_leg.rx += p.right_knee * 0.5f;
+        p.left_leg.rx += p.left_knee * 0.5f;
+        p.right_arm.rx += p.right_elbow * 0.5f;
+        p.left_arm.rx += p.left_elbow * 0.5f;
+        p.right_knee = p.left_knee = p.right_elbow = p.left_elbow = 0.0f;
+    }
     s.tilt(p.tilt);
     const Entity& e = *in.e;
     const uint8_t aw = in.slim ? 3 : 4;
@@ -427,7 +446,7 @@ void push_player(const EntityModelInput& in, std::vector<EntityPartGPU>& out, It
                 {&p.right_leg, p.right_knee, over(right_leg, 0, 32), legs_bare},
                 {&p.left_leg, p.left_knee, over(left_leg, 0, 48), legs_bare},
             };
-            Sink fine(*in.detail, in, kPlayerScale);
+            Sink fine(*in.detail, up, kPlayerScale);
             fine.tilt(p.tilt);
             // Sides are worked out once, for the whole part and for the half below a bent joint
             Sink::ReliefSide sides[6][2][6];

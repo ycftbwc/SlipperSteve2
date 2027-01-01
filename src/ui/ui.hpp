@@ -11,6 +11,7 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace ss {
@@ -47,7 +48,27 @@ public:
     std::string tip;       // tooltip of whatever the mouse is over
     bool clicked_something = false;  // for the click sound
 
+    float dt = 0.016f;     // seconds since the last frame
+    bool smooth = true;    // hover effects glide
+
     float k() const { return static_cast<float>(s); }
+
+    /// 0..1, how long the mouse has been on something. Remembered between frames by its place on the screen.
+    float heat(const UiRect& r, bool hot) const {
+        if (!smooth) return hot ? 1.0f : 0.0f;
+        const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(r.x * 2.0f)) << 32) ^ (static_cast<uint64_t>(static_cast<uint32_t>(r.y * 2.0f)) << 12) ^ static_cast<uint64_t>(r.w);
+        static std::unordered_map<uint64_t, float> store;
+        auto it = store.find(key);
+        if (it == store.end()) {
+            if (!hot) return 0.0f;
+            if (store.size() > 512u) store.clear();
+            it = store.emplace(key, 0.0f).first;
+        }
+        it->second += ((hot ? 1.0f : 0.0f) - it->second) * (1.0f - std::exp(-dt * 20.0f));
+        const float v = it->second;
+        if (!hot && v < 0.01f) store.erase(it);
+        return v;
+    }
 
     bool take_click(const UiRect& r, uint32_t button = BTN_LEFT) {
         for (MouseEvent& e : clicks) {
@@ -85,7 +106,7 @@ public:
     /// GuiButton from the resource pack: the left and right halves of the 200 px wide texture, so any width works.
     void button_face(const UiRect& r, GuiAssets::Sprite look, uint32_t tint = 0xFFFFFFFFu) {
         if (!hud.gui().has_sprites || s > GuiAssets::kMaxGuiScale) {
-            const uint32_t c = look == GuiAssets::BUTTON_HOVER ? 0xEE8A6A4Au : look == GuiAssets::BUTTON ? 0xEE505050u : 0xEE2C2C2Cu;
+            const uint32_t c = with_alpha(look == GuiAssets::BUTTON_HOVER ? 0xEE8A6A4Au : look == GuiAssets::BUTTON ? 0xEE505050u : 0xEE2C2C2Cu, static_cast<float>(tint >> 24) / 255.0f);
             hud.push_rect(r.x, r.y, r.w, r.h, c);
             hud.push_border(r.x, r.y, r.w, r.h, std::max(1.0f, k() * 0.5f), 0xFF101010u);
             return;
@@ -115,7 +136,9 @@ public:
 
     bool button(const UiRect& r, std::string_view label, bool enabled = true, std::string_view help = {}) {
         const bool hover = r.has(mx, my);
-        button_face(r, !enabled ? GuiAssets::BUTTON_OFF : hover ? GuiAssets::BUTTON_HOVER : GuiAssets::BUTTON);
+        button_face(r, enabled ? GuiAssets::BUTTON : GuiAssets::BUTTON_OFF);
+        const float warm = enabled ? heat(r, hover) : 0.0f;
+        if (warm > 0.01f) button_face(r, GuiAssets::BUTTON_HOVER, with_alpha(0xFFFFFFFFu, warm));
         const uint32_t col = !enabled ? 0xFFA0A0A0u : hover ? 0xFFA0FFFFu : 0xFFE0E0E0u;
         centered(r.x + r.w * 0.5f, r.y + std::floor((r.h - 8.0f * k()) * 0.5f), fitted(label, r.w - 8.0f * k()), col);
         if (hover && !help.empty()) tip = help;

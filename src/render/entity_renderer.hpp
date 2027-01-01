@@ -84,7 +84,7 @@ struct FirstPersonHandState {
 
 /// What the player can change about how entities look.
 struct EntityLooks {
-    bool item_physics = false, skin_layers_3d = false, joints = false;
+    bool item_physics = false, skin_layers_3d = false, joints = false, mobends = false;
     Vec3 hit_color{1.0f, 0.12f, 0.10f};
     float hit_strength = 0.68f;
     Vec3 glint{0.50f, 0.25f, 0.80f};

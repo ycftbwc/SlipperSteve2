@@ -8,14 +8,19 @@
 #include "core/disk_cache.hpp"
 #include "core/settings.hpp"
 #include "core/types.hpp"
+#include "game/logins.hpp"
 #include "game/server_list.hpp"
 #include "game/session.hpp"
+#include "game/trajectory.hpp"
 #include "platform/wayland_window.hpp"
 #include "render/capture.hpp"
+#include "render/debris.hpp"
 #include "render/entity_renderer.hpp"
 #include "render/frustum.hpp"
 #include "render/gl_loader.hpp"
 #include "render/hud_renderer.hpp"
+#include "render/panorama.hpp"
+#include "render/shader_cache.hpp"
 #include "net/chat_json.hpp"
 #include "ui/chat_ui.hpp"
 #include "ui/containers.hpp"
@@ -844,6 +849,13 @@ int main(int argc, char** argv) {
     if (cli_st == ss::CliParseStatus::Error) {
         return 1;
     }
+    // Started without anything special: the main menu
+    if (!cfg.start_menu && !cfg.no_menu && cfg.connect_host.empty() && !cfg.benchmark && !cfg.showcase && !cfg.headless && !cfg.orbit && !cfg.has_camera &&
+        cfg.auto_quit_seconds <= 0.0 && cfg.screenshot_path.empty() && cfg.record_path.empty() && !cfg.auto_menu_test && !cfg.auto_combat_test) {
+        cfg.start_menu = true;
+    }
+    // Options given on the first start stay, so the next one needs none
+    if (!cfg.settings_path.empty() && !cfg.settings_loaded && !cfg.headless) ss::save_settings(cfg.settings_path, cfg);
     if (cfg.output_mode.list_only) {
         return ss::WaylandWindow::list_output_modes() ? 0 : 1;
     }
@@ -858,7 +870,11 @@ int main(int argc, char** argv) {
         ss::GameSession& s;
         ~SessionStopGuard() { s.stop(); }
     } session_guard{session};
+    ss::LoginBook logins;
+    if (const size_t slash = cfg.settings_path.rfind('/'); slash != std::string::npos) logins.load(cfg.settings_path.substr(0, slash) + "/logins.txt");
+    if (!cfg.settings_path.empty()) session.set_login_book(&logins);
     if (online_mode) {
+        cfg.last_server = cfg.connect_host + ":" + std::to_string(cfg.connect_port);
         session.start(cfg);
     }
     ss::ArenaBuildResult arena;
@@ -1058,7 +1074,7 @@ int main(int argc, char** argv) {
     ss::FaceStore faces;
     ss::ContainerLayout container;
     UiInput ui_in;
-    if (cfg.start_menu) menus.show(ss::Screen::Servers);
+    if (cfg.start_menu) menus.show(ss::Screen::Title);
     bool prev_spawned = false;
     uint64_t prev_join_count = 0;
     uint64_t prev_respawn_count = 0;
@@ -1102,6 +1118,7 @@ int main(int argc, char** argv) {
         }
         world.clear();
     };
+    bool remember_settings = false;
     auto connect_to_server = [&](const std::string& host, uint16_t port) {
         cfg.connect_host = host;
         cfg.connect_port = port;
@@ -1109,6 +1126,10 @@ int main(int argc, char** argv) {
         menus.close();
         menus.connecting(host, port);
         prev_spawned = false;
+        if (const std::string at = (host.find(':') != std::string::npos ? "[" + host + "]" : host) + ":" + std::to_string(port); at != cfg.last_server) {
+            cfg.last_server = at;
+            remember_settings = true;
+        }
         window.set_ui_open(false);
         window.set_chat_open(false);
         window.request_auto_lock();
@@ -1273,6 +1294,17 @@ int main(int argc, char** argv) {
         e.skull_skin = session.inv.player_slots[5].skull_skin;
     };
     bool have_portrait = false;
+    ss::Panorama panorama;
+    ss::DebrisRenderer debris;
+    ss::ItemFlights flights;
+    std::vector<ss::DamageNumber> damage_numbers;
+    uint64_t hit_ns = 0, kill_ns = 0;           // for the marks around the crosshair
+    bool hit_was_crit = false;
+    int32_t watched_entity = -1;                // whose health we compare after a hit
+    float watched_health = 0.0f;
+    float tab_shown = 0.0f, hud_shown = 0.0f, window_shown = 0.0f;
+    int16_t hand_id = -1, hand_damage = 0;      // what the hand still shows while it goes down
+    ss::ItemStack hand_item;
     std::unordered_map<ss::SectionKey, uint32_t, ss::SectionKeyHash> applied_seq;
     const ss::Entity* own_model = nullptr;  // our own entity when it is drawn
     const ss::Entity* own_tag = nullptr;  // our model, when its name should show
@@ -1291,9 +1323,17 @@ int main(int argc, char** argv) {
     double prev_step_x = 0.0, prev_step_z = 0.0;
     bool has_prev_step = false;
     float swing_anim = 0.0f;
+    int swing_combo = 0;
+    uint64_t last_swing_ns = 0;
+    auto start_swing = [&]() {
+        if (swing_anim != 0.0f && swing_anim < 0.5f) return;
+        const uint64_t now = ss::now_ns();
+        swing_combo = now - last_swing_ns < 1250000000ULL ? swing_combo + 1 : 0;
+        last_swing_ns = now;
+        swing_anim = 0.01f;
+    };
     float equip_progress = 0.0f;
     int prev_held_slot = -1;
-    int16_t prev_held_id = -1;
     float sway_yaw = 0.0f, sway_pitch = 0.0f;
     int camera_mode = (cfg.debug_hand_pose == "f5") ? 1 : 0;  // 0=1st, 1=3rd-back, 2=3rd-front
     float cam_dist = 0.0f;  // of the third person camera, eased
@@ -1382,6 +1422,8 @@ int main(int argc, char** argv) {
                 menus.show(ss::Screen::Settings);
                 if (t.size() > 8) menus.select_page(static_cast<size_t>(std::atoi(t.c_str() + 8)));
             } else if (t == "controls") menus.show(ss::Screen::Controls);
+            else if (t == "title") menus.show(ss::Screen::Title);
+            else if (t == "account") menus.show(ss::Screen::Account);
             else if (t == "servers") menus.show(ss::Screen::Servers);
             else if (t == "direct") menus.show(ss::Screen::DirectConnect);
             else if (t == "hud") menus.show(ss::Screen::HudEditor);
@@ -1502,7 +1544,8 @@ int main(int argc, char** argv) {
                         case A::Attack:
                             if (window.is_pointer_locked()) {
                                 session.queue_left_click(t_input_now);
-                                swing_anim = 0.01f;
+                                // EntityLivingBase.swingItem: a new swing waits for half of the old one, or fast clicking freezes the arm
+                                start_swing();
                             }
                             break;
                         case A::Use:
@@ -1571,7 +1614,7 @@ int main(int argc, char** argv) {
                 }
 
                 if (ev.evdev_code == KEY_ESC) {
-                    if (streaming_mode) menus.show(online_mode ? ss::Screen::Pause : ss::Screen::Servers);
+                    if (streaming_mode) menus.show(online_mode ? ss::Screen::Pause : ss::Screen::Title);
                     else window.request_close();
                     continue;
                 }
@@ -1776,6 +1819,16 @@ int main(int argc, char** argv) {
                 if (online_mode && cfg.auto_walk_seconds <= 0.0) {
                     live_input = ss::PlayerInput{};
                     live_input.sneak = toggle_sneak;
+                    if (cfg.move_in_gui && !menus.open() && !chat_is_open && session.inv.any_window_open()) {
+                        auto held = [&](ss::Action a) { return window.is_input_down(cfg.keys[a]); };
+                        live_input.forward = held(ss::Action::Forward);
+                        live_input.back = held(ss::Action::Back);
+                        live_input.left = held(ss::Action::Left);
+                        live_input.right = held(ss::Action::Right);
+                        live_input.jump = held(ss::Action::Jump);
+                        live_input.sprint_hold = held(ss::Action::Sprint);
+                        live_input.toggle_sprint = toggle_sprint;
+                    }
                 }
                 double dummy_dx = 0.0, dummy_dy = 0.0;
                 window.consume_mouse_delta(dummy_dx, dummy_dy);
@@ -1810,6 +1863,7 @@ int main(int argc, char** argv) {
                 live_input.lmb_held = cfg.test_dig;
                 if (cfg.test_dig) session.physics.pitch = pitch_deg = 65.0f;
             }
+            live_input.auto_jump = cfg.auto_jump;
             session.update(t_input_now, cfg, live_input, &world);
             if (session.net_state() == ss::NetState::Failed) {
                 const ss::NetStats nst = session.net_stats();
@@ -1969,26 +2023,34 @@ int main(int argc, char** argv) {
                 has_prev_step = true;
             }
             if (swing_anim > 0.0f) {
-                swing_anim += static_cast<float>(dt_s) * 4.2f;
+                // EntityLivingBase.getArmSwingAnimationEnd: six ticks, less with haste, more with mining fatigue
+                const float ticks = session.haste_amp >= 0 ? static_cast<float>(6 - std::min(1 + session.haste_amp, 5)) : session.mining_fatigue_amp >= 0 ? static_cast<float>(6 + (1 + session.mining_fatigue_amp) * 2) : 6.0f;
+                swing_anim += static_cast<float>(dt_s) * 20.0f / ticks;
                 if (swing_anim >= 1.0f) swing_anim = 0.0f;
             }
-            if (cfg.anim_17 && online_mode && live_input.lmb_held &&
-                (session.is_using_item() || session.is_digging) && swing_anim == 0.0f) {
-                swing_anim = 0.01f;  // Purely client-side 1.7 visual swing (GrimAC safe!)
+            if (online_mode && live_input.lmb_held && (session.is_digging || (cfg.anim_17 && session.is_using_item())) && swing_anim == 0.0f) {
+                start_swing();  // Purely client-side 1.7 visual swing (GrimAC safe!)
             }
             const float sway_damp = std::exp(-static_cast<float>(dt_s) * 14.0f);
             sway_yaw *= sway_damp;
             sway_pitch *= sway_damp;
             if (online_mode) {
+                // ItemRenderer.updateEquippedItem: the old item goes down before the new one comes up. A new damage value is the same item.
                 const int cur_slot = static_cast<int>(session.inv.selected_hotbar);
-                const int16_t cur_id = session.inv.held_item().id;
-                if (prev_held_slot >= 0 && (cur_slot != prev_held_slot || cur_id != prev_held_id)) {
-                    equip_progress = 1.0f;
+                const ss::ItemStack& held = session.inv.held_item();
+                const int16_t cur_id = held.empty() ? int16_t{-1} : held.id;
+                const bool changed = cur_id != hand_id || cur_slot != prev_held_slot || (ss::item_max_damage(cur_id) <= 0 && held.damage != hand_damage);
+                const float step = static_cast<float>(dt_s) * 8.5f;
+                if (changed && prev_held_slot >= 0 && equip_progress < 1.0f) {
+                    equip_progress = std::min(1.0f, equip_progress + step * 1.3f);
+                } else {
+                    if (changed || equip_progress <= 0.0f || hand_item.count != held.count || hand_item.damage != held.damage) hand_item = held;
+                    prev_held_slot = cur_slot;
+                    hand_id = cur_id;
+                    hand_damage = held.damage;
+                    equip_progress = std::max(0.0f, equip_progress - step * (0.45f + equip_progress));
                 }
-                prev_held_slot = cur_slot;
-                prev_held_id = cur_id;
             }
-            equip_progress = std::max(0.0f, equip_progress - static_cast<float>(dt_s) * 5.5f);
 
             if (session.has_spawned) {
                 const double alpha = session.tick_alpha();
@@ -2112,14 +2174,32 @@ int main(int argc, char** argv) {
                 if (sharp) particles.spawn_hit_stars(feet, w, t->height, true, 24 * cfg.particle_multiplier);
                 if (!crit && !sharp) particles.spawn_hit_stars(feet, w, t->height, false, 6 * cfg.particle_multiplier);
             };
+            // How much our last target lost, where the server tells
+            if (const ss::Entity* t = session.entities.find(session.last_hit_entity); t && session.last_hit_ns != 0 && t_frame_start - session.last_hit_ns < 1500000000ULL) {
+                if (watched_entity != t->id) {
+                    watched_entity = t->id;
+                    watched_health = t->health;
+                }
+                if (t->health < watched_health - 0.01f || (t->dead && kill_ns < session.last_hit_ns)) {
+                    if (watched_health < 1000.0f && watched_health > t->health) damage_numbers.push_back({watched_health - std::max(0.0f, t->health), 0.0f, t->dead});
+                    if (t->dead) hit_ns = kill_ns = t_frame_start;
+                }
+                watched_health = t->health;
+            }
+            for (ss::DamageNumber& d : damage_numbers) d.age += static_cast<float>(dt_s);
+            std::erase_if(damage_numbers, [](const ss::DamageNumber& d) { return d.age > 1.0f; });
             if (session.consume_crit_cue()) {
                 play_now(ss::SoundCue::Crit, ss::SoundCue::Hurt);
                 hit_flash_until_ns = t_frame_start + 100000000ULL;
                 hit_stars(true);
+                hit_ns = t_frame_start;
+                hit_was_crit = true;
             } else if (session.consume_hit_cue()) {
                 play_now(ss::SoundCue::Hit, ss::SoundCue::Hurt);
                 hit_flash_until_ns = t_frame_start + 100000000ULL;
                 hit_stars(false);
+                hit_ns = t_frame_start;
+                hit_was_crit = false;
             }
             {
                 // Pieces of the block's own texture. Grass and leaves are grey in the pack and need their color back
@@ -2136,7 +2216,16 @@ int main(int argc, char** argv) {
                 auto block_chips = [&](uint16_t state, const ss::Vec3& at, int count) {
                     ss::Vec3 tint;
                     const int layer = chip_look(state, tint);
-                    particles.spawn_block_break_debris(at, tint, count, layer);
+                    particles.spawn_block_break_debris(at, tint, cfg.block_debris ? count / 3 : count, layer);
+                    if (!cfg.block_debris || layer < 0 || !use_textured_world) return;
+                    const int bx = static_cast<int>(std::floor(at.x)), by = static_cast<int>(std::floor(at.y)), bz = static_cast<int>(std::floor(at.z));
+                    const ss::Vec3 d = at - eye;
+                    if (ss::dot(d, d) > 32.0f * 32.0f) return;
+                    const int shape = palette.shape_for_state(state);
+                    if (shape != ss::SHAPE_CUBE) return;  // flowers and torches have nothing to fall apart
+                    const float lv = static_cast<float>(std::max(world.get_sky_light(bx, by, bz), world.get_block_light(bx, by, bz))) / 15.0f;
+                    const ss::Vec3 away = ss::normalize(ss::Vec3{d.x, 0.0f, d.z + 1e-4f});
+                    debris.shatter(bx, by, bz, layer, tint, 0.25f + 0.75f * lv * lv, away * 0.6f);
                 };
                 if (use_textured_world) {
                     for (const auto& p : session.pending_particles) {
@@ -2206,6 +2295,7 @@ int main(int argc, char** argv) {
                 uint16_t cue_bid = 0;
                 if (session.consume_block_cue_id(cue_bid)) {
                     play_now(ss::dig_cue_for_block(cue_bid), ss::dig_cue_for_block(cue_bid));
+                    if (!session.cue_is_break) start_swing();  // placing a block moves the arm too
                     if (use_textured_world && session.cue_is_break && cue_bid != 0) {
                         block_chips(static_cast<uint16_t>(cue_bid << 4), {static_cast<float>(session.cue_x) + 0.5f, static_cast<float>(session.cue_y) + 0.5f, static_cast<float>(session.cue_z) + 0.5f}, 48);
                     }
@@ -2419,6 +2509,7 @@ int main(int argc, char** argv) {
                            std::max(outline.max_x, b.max_x), std::max(outline.max_y, b.max_y), std::max(outline.max_z, b.max_z)};
             }
         }
+        ss::gl::set_color_grade(static_cast<float>(cfg.saturation) * 0.01f, static_cast<float>(cfg.vibrance) * 0.005f);
         if (use_textured_world) {
             ss::TexturedFrameParams fp{};
             fp.eye = cam_eye;
@@ -2578,6 +2669,13 @@ int main(int argc, char** argv) {
                     self_ent.prev_anim_sneak = self_ent.anim_sneak += ((live_input.sneak ? 1.0f : 0.0f) - self_ent.anim_sneak) * k_sn;
                     self_ent.prev_anim_sprint = self_ent.anim_sprint += ((sprinting_now ? 1.0f : 0.0f) - self_ent.anim_sprint) * k_sp;
                     self_ent.prev_on_ground = session.physics.on_ground;
+                    self_ent.combo = swing_combo;
+                    self_ent.dead = session.is_dead();
+                    self_ent.motion.in_water = session.physics.in_water && world.get_block_state(static_cast<int>(std::floor(self_ent.pos_x)), static_cast<int>(std::floor(self_ent.pos_y + 0.9)), static_cast<int>(std::floor(self_ent.pos_z))) != 0;
+                    {
+                        const int at = world.get_block_state(static_cast<int>(std::floor(self_ent.pos_x)), static_cast<int>(std::floor(self_ent.pos_y)), static_cast<int>(std::floor(self_ent.pos_z))) >> 4;
+                        self_ent.motion.on_ladder = at == 65 || at == 106;
+                    }
                     {
                         const float yr = self_ent.body_yaw * (3.14159265f / 180.0f), sy = std::sin(yr), cy = std::cos(yr);
                         const float fx = static_cast<float>(step_x), fz = static_cast<float>(step_z);
@@ -2615,6 +2713,7 @@ int main(int argc, char** argv) {
                     looks.item_physics = cfg.item_physics;
                     looks.skin_layers_3d = cfg.skin_layers_3d;
                     looks.joints = cfg.limb_joints;
+                    looks.mobends = cfg.anim_style == "mobends";
                     looks.hit_color = rgb(cfg.hit_color);
                     looks.hit_strength = static_cast<float>(cfg.hit_color_strength) * 0.01f;
                     looks.glint = rgb(cfg.glint_color) * 0.84f;
@@ -2787,6 +2886,39 @@ int main(int argc, char** argv) {
             const ss::Vec3 cfwd = ss::normalize(ss::mc_look_vector(cam_yaw, cam_pitch));
             const ss::Vec3 cright = mc_look_right(cam_yaw);
             const ss::Vec3 cup = ss::normalize(ss::cross(cright, cfwd));
+            if (online_mode) {
+                debris.step(static_cast<float>(dt_s), world);
+                if (cfg.trajectory && session.has_spawned && !session.is_dead() && !any_ui && !freelook_banned(cfg.connect_host)) {
+                    const ss::ItemStack& in_hand = session.inv.held_item();
+                    const bool bow = session.is_using_item() && session.active_use_kind == ss::ItemUseKind::BOW;
+                    const ss::Throwable thr = in_hand.empty() ? ss::Throwable{} : ss::throwable_for(in_hand.id, in_hand.damage, bow ? std::max(1, session.item_use_ticks) : 0);
+                    if (thr.valid) {
+                        double px = 0.0, py = 0.0, pz = 0.0;
+                        session.interpolated_eye_d(frame_alpha, px, py, pz);
+                        const ss::Trajectory tr = ss::estimate_trajectory(thr, px, py, pz, session.physics.yaw, session.physics.pitch, world, session.entities, session.entity_id);
+                        const ss::Vec3 col = tr.target >= 0 ? ss::Vec3{1.0f, 0.10f, 0.08f} : ss::Vec3{0.95f, 0.95f, 0.95f};
+                        // Evenly spaced dots that start a step away from the face
+                        float next = 1.4f, done = 0.0f;
+                        for (size_t i = 1; i < tr.points.size(); ++i) {
+                            const ss::Vec3 a = tr.points[i - 1], d = tr.points[i] - a;
+                            const float len = std::sqrt(ss::dot(d, d));
+                            while (len > 1e-4f && next <= done + len) {
+                                const ss::Vec3 at = a + d * ((next - done) / len), to = at - cam_eye;
+                                const float size = 0.010f + 0.0022f * std::sqrt(ss::dot(to, to));
+                                debris.dot(at, {size, size, size}, col);
+                                next += 0.55f + done * 0.012f;
+                            }
+                            done += len;
+                        }
+                        if (tr.lands) {
+                            const ss::Vec3 n = tr.normal, at = tr.points.back() + n * 0.02f;
+                            auto side = [](float c, float big) { return std::fabs(c) > 0.5f ? 0.015f : big; };
+                            for (const float s : {0.22f, 0.08f}) debris.dot(at + n * (s < 0.1f ? 0.02f : 0.0f), {side(n.x, s), side(n.y, s), side(n.z, s)}, s < 0.1f ? ss::Vec3{0.05f, 0.05f, 0.05f} : col);
+                        }
+                    }
+                }
+                debris.draw(vp, cam_eye, tworld.albedo_arr(), wl.sun_col * 0.95f, (wl.sky_zen + wl.sky_hor) * 0.42f + ss::Vec3{0.03f, 0.03f, 0.04f}, tworld.direct_exposure());
+            }
             particles.update_and_render(vp, cam_eye, cright, cup, &world, active_weather,
                                         wl.day_factor, cfg.clean_screen ? std::min(cfg.effective_particle_level(), 1) : cfg.effective_particle_level(),
                                         static_cast<float>(dt_s), t_anim_sec, online_slot,
@@ -2795,9 +2927,9 @@ int main(int argc, char** argv) {
             // Resolve HDR FIRST so hdr_depth_tex_ stays intact for lens-flare occlusion AND hand draws at native res!
             tworld.resolve_hdr(fp, trs, window.target_fbo());
             if (online_mode && view_mode == 0 && !(menus.open() && menus.screen() != ss::Screen::HudEditor) && !session.inv.any_window_open() && !hide_hud && !session.is_dead() && clean.hand() > 0.02f) {
-                const ss::ItemStack& held = session.inv.held_item();
+                const ss::ItemStack& held = session.is_using_item() ? session.inv.held_item() : hand_item;
                 ss::FirstPersonHandState hst{};
-                hst.item_id = held.id;
+                hst.item_id = held.empty() ? int16_t{-1} : held.id;
                 hst.damage = held.damage;
                 hst.dye_rgba = held.leather_color;
                 hst.enchanted = held.enchanted;
@@ -2862,7 +2994,6 @@ int main(int argc, char** argv) {
                 if (menu_blur < 0.02f && !dim) menu_blur = 0.0f;
                 ss::PostEffects::Params pe;
                 pe.motion_blur = (menus.open() || session.inv.any_window_open()) ? 0.0f : static_cast<float>(cfg.motion_blur) * 0.01f;
-                pe.saturation = static_cast<float>(cfg.saturation) * 0.01f;
                 pe.menu_blur = menu_blur;
                 pe.dt = static_cast<float>(dt_s);
                 post_effects.run(window.target_fbo(), window.width(), window.height(), pe);
@@ -2936,6 +3067,8 @@ int main(int argc, char** argv) {
             live_gpu_ms = static_cast<double>(rm.gpu_elapsed_ns) * 1e-6;
         }
 
+        // The main menu has a landscape of its own instead of an empty world
+        const bool scenery = !online_mode && streaming_mode && menus.open() && panorama.draw(cfg.jar_path, window.target_fbo(), window.width(), window.height(), t_anim_live);
         ss::MenuActions menu_act;
         if (draw_hud) {
             const uint32_t hud_slot = use_textured_world ? online_slot : renderer.current_slot();
@@ -2943,6 +3076,9 @@ int main(int argc, char** argv) {
             hud.set_tick(t_frame_start / 50000000ULL);
             faces.pump(hud);
             ss::Ui ui = make_ui(hud, window, cfg, ui_in);
+            ui.dt = static_cast<float>(std::clamp(dt_s, 0.0, 0.1));
+            ui.smooth = cfg.smooth_ui;
+            const float glide = 1.0f - std::exp(-ui.dt * 16.0f);
             if (const ss::Entity* me_f = online_mode && !cfg.hide_fire && !cfg.clean_screen ? session.entities.find(session.entity_id) : nullptr;
                 me_f && me_f->on_fire && view_mode == 0) {
                 // ItemRenderer.renderFireInFirstPerson: two flames that lean toward the middle. Low fire only shows their tips.
@@ -2974,6 +3110,15 @@ int main(int argc, char** argv) {
             hf.swing = swing_anim;
             hf.hit_flash = online_mode && t_frame_start < hit_flash_until_ns;
             hf.enemy_in_sight = hover_hit.kind == ss::RaycastResult::Kind::ENTITY;
+            auto age_of = [&](uint64_t since) { return since == 0 ? 9.0f : static_cast<float>(std::min<uint64_t>(t_frame_start - std::min(since, t_frame_start), 9000000000ULL)) * 1e-9f; };
+            hf.hit_age = age_of(hit_ns);
+            hf.hit_kill = hit_ns != 0 && hit_ns == kill_ns;
+            hf.hit_crit = hit_was_crit;
+            hf.hurt_age = age_of(hurt_shake_ns);
+            hf.hurt_known = hurt_shake_ns != 0 && session.knock_ns + 250000000ULL > hurt_shake_ns && session.knock_ns < hurt_shake_ns + 250000000ULL;
+            // The push points away from whoever hit us. Turning afterwards moves the arc along.
+            hf.hurt_angle = std::atan2(session.knock_x, -session.knock_z) - (view_mode == 0 ? yaw_deg : cam_yaw) * kDegToRad;
+            hf.numbers = &damage_numbers;
             const bool editing_hud = menus.screen() == ss::Screen::HudEditor;
             hud_revealed = hf.tab_held || editing_hud;
             const bool clean_now = cfg.clean_screen && !hud_revealed;
@@ -3259,7 +3404,11 @@ int main(int argc, char** argv) {
                 chat_ui.set_brief(clean_now);
                 if (!menus.open() && !hide_hud) chat_ui.draw(ui, session, window, faces, cfg, std::max(120.0f, hb_x - 16.0f), t_frame_start);
 
-                // Bottom-center 9-slot Hotbar + Health/Armor/Food bars
+                // Bottom-center 9-slot Hotbar + Health/Armor/Food bars. They rise into place when the HUD comes back.
+                const size_t hotbar_from = hud.mark();
+                const bool hud_wanted = game_hud && session.has_spawned;
+                hud_shown = cfg.smooth_ui && hud_wanted ? hud_shown + (1.0f - hud_shown) * glide * 0.7f : hud_wanted ? 1.0f : 0.0f;
+                if (hud_shown > 0.99f) hud_shown = 1.0f;
                 if (game_hud && vanilla_hud && session.gamemode != 3) widgets.draw_hotbar(ui, cfg, session, item_atlas, faces, hf);
                 if (!vanilla_hud && game_hud && session.gamemode != 1 && session.gamemode != 3) {
                     const float bar_y = hb_y - 18.0f;
@@ -3310,17 +3459,27 @@ int main(int argc, char** argv) {
                     ss::draw_item_icon(hud, item_atlas, faces, sx + 3.0f, hb_y + 3.0f, kHbSlot - 6.0f, session.inv.player_slots[static_cast<size_t>(36 + i)], {cfg.show_damage_bars, true, 1.0f});
                 }
                 hud.set_fade(1.0f);
+                if (hud_shown < 1.0f) hud.animate(hotbar_from, 1.0f, 0.0f, 0.0f, 0.0f, 30.0f * ui.k() * (1.0f - hud_shown), hud_shown);
                 if (game_hud) {
                     widgets.draw_held_name(ui, cfg, session, hf, vanilla_hud ? ui.h - 59.0f * ui.k() : hb_y - 40.0f);
-                    if (hf.tab_held) widgets.draw_tab_list(ui, cfg, session, faces, hf);
+                    tab_shown = cfg.smooth_ui ? tab_shown + ((hf.tab_held ? 1.0f : 0.0f) - tab_shown) * glide * 1.15f : hf.tab_held ? 1.0f : 0.0f;
+                    tab_shown = tab_shown > 0.99f && hf.tab_held ? 1.0f : std::clamp(tab_shown, 0.0f, 1.0f);
+                    hf.tab_shown = tab_shown;
+                    if (hf.tab_held || tab_shown > 0.03f) widgets.draw_tab_list(ui, cfg, session, faces, hf);
                 }
 
                 if (session.inv.any_window_open() && !menus.open()) {
                     if (container.slots.empty()) {
                         ss::layout_container(session.inv, window.width(), window.height(), gui_s, cfg.vanilla_gui && hud.gui().has_sprites, container);
                     }
-                    hud.push_gradient(0.0f, 0.0f, ui.w, ui.h, 0xA0101010u, 0xB0101010u);
+                    window_shown = cfg.smooth_ui ? window_shown + (1.0f - window_shown) * glide * 1.2f : 1.0f;
+                    if (window_shown > 0.99f) window_shown = 1.0f;
+                    hud.push_gradient(0.0f, 0.0f, ui.w, ui.h, ss::with_alpha(0xA0101010u, window_shown), ss::with_alpha(0xB0101010u, window_shown));
+                    flights.update(session.inv, container, ui.mx, ui.my, t_frame_start);
                     ss::ContainerView view;
+                    view.flights = cfg.smooth_ui ? &flights : nullptr;
+                    view.opened = window_shown;
+                    view.food_info = cfg.food_info;
                     view.now_ns = t_frame_start;
                     view.dragged = &spread_slots;
                     view.drag_one_each = spread_button == BTN_RIGHT;
@@ -3332,6 +3491,9 @@ int main(int argc, char** argv) {
                     view.header = hud_th.header_txt;
                     const int enchant = ss::draw_container(ui, item_atlas, faces, session.inv, container, view);
                     if (enchant >= 0) session.send_enchant(static_cast<uint8_t>(enchant));
+                } else if (!session.inv.any_window_open()) {
+                    window_shown = 0.0f;
+                    flights.clear();
                 }
                 if (session.is_chat_open() && !menus.open()) chat_ui.update(ui, session, window);
             }
@@ -3349,7 +3511,7 @@ int main(int argc, char** argv) {
                 hud.push_text(13.0f, 11.0f, 1.0f, 0xFF88FFAAu, fb);
             }
             if (menus.open()) {
-                ss::MenuContext mc{ui, cfg, window, session, online_mode, t_frame_start};
+                ss::MenuContext mc{ui, cfg, window, session, online_mode, t_frame_start, scenery, &logins};
                 menus.frame(mc, widgets, menu_act);
                 settings_dirty |= menu_act.config_changed;
             }
@@ -3384,9 +3546,11 @@ int main(int argc, char** argv) {
             session.stop();
             online_mode = false;
             drop_world();
-            menus.show(ss::Screen::Servers);
+            menus.show(ss::Screen::Title);
         }
         if (menu_act.connect) connect_to_server(menu_act.host, menu_act.port);
+        settings_dirty |= remember_settings;
+        remember_settings = false;
         if (settings_dirty && !ui_in.drag.w) {
             settings_dirty = false;
             if (cfg.volume != applied.volume) audio.set_master_volume(static_cast<float>(cfg.volume) * 0.01f);
@@ -3469,7 +3633,9 @@ int main(int argc, char** argv) {
 
         // Dynamic FPS unfocused throttling, optional --fps-limit, and Reflex-style JIT VSync pacer
         const bool is_unfocused_throttle = (allow_dynamic_fps && !window.is_focused());
-        const int target_fps = is_unfocused_throttle ? cfg.unfocused_fps : cfg.fps_limit;
+        // Nobody needs hundreds of frames in the main menu, and a cool laptop starts the match faster
+        const int menu_fps = !online_mode && menus.open() && !capture_mode && !cfg.vsync ? (cfg.fps_limit > 0 ? std::min(cfg.fps_limit, 75) : 75) : cfg.fps_limit;
+        const int target_fps = is_unfocused_throttle ? cfg.unfocused_fps : menu_fps;
         if (target_fps > 0) {
             const uint64_t target_end = t_frame_start + (1000000000ULL / static_cast<uint64_t>(target_fps));
             for (;;) {

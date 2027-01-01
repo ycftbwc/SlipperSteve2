@@ -178,6 +178,7 @@ constexpr int32_t kS_UpdateHealth = 0x06;
 constexpr int32_t kS_Respawn = 0x07;
 constexpr int32_t kS_PlayerPosLook = 0x08;
 constexpr int32_t kS_HeldItemSlot = 0x09;
+constexpr int32_t kS_UseBed = 0x0A;
 constexpr int32_t kS_Animation = 0x0B;
 constexpr int32_t kS_SpawnPlayer = 0x0C;
 constexpr int32_t kS_CollectItem = 0x0D;

@@ -48,7 +48,8 @@ bool ChatUi::update(Ui& ui, GameSession& session, WaylandWindow& window) {
     if (ui.take_key(KEY_ENTER) || ui.take_key(KEY_KPENTER)) {
         if (edit_.text.find_first_not_of(' ') != std::string::npos) {
             session.send_chat(edit_.text);
-            if (history_.empty() || history_.back() != edit_.text) history_.push_back(edit_.text);
+            // Passwords stay out of the history
+            if (password_in_command(edit_.text).empty() && (history_.empty() || history_.back() != edit_.text)) history_.push_back(edit_.text);
             if (history_.size() > 100u) history_.erase(history_.begin());
         }
         close(session);

@@ -45,8 +45,42 @@ struct ItemTileStyle {
 void draw_item_icon(HudRenderer& hud, const ItemTextureAtlas& atlas, FaceStore& faces, float x, float y, float size,
                     const ItemStack& st, const ItemTileStyle& style);
 
+/// Items on their way from one slot to another. Compares the window with what it held a frame ago, so it works for every
+/// kind of move: clicks, shift-clicks, number keys and what the server does.
+class ItemFlights {
+public:
+    struct Flight {
+        int16_t to = -1;           // slot, or -1 for the mouse
+        float x = 0.0f, y = 0.0f;  // where it started
+        uint64_t t0 = 0;
+        ItemStack item;
+        bool was_empty = false;    // the target shows nothing until it lands
+    };
+    void update(const InventoryState& inv, const ContainerLayout& lay, float mx, float my, uint64_t now_ns);
+    void clear() { seen_.clear(); flying_.clear(); }
+    const std::vector<Flight>& flying() const { return flying_; }
+    /// Nothing is drawn in this slot yet.
+    bool hides(int16_t slot) const;
+    /// 0..1, with a soft landing.
+    static float progress(const Flight& f, uint64_t now_ns);
+
+private:
+    struct Seen {
+        int16_t slot = 0;
+        ItemStack item;
+    };
+    std::vector<Seen> seen_;
+    ItemStack cursor_;
+    std::vector<Flight> flying_;
+    uint8_t window_ = 0;
+    std::string texture_;
+};
+
 struct ContainerView {
     uint64_t now_ns = 0;
+    ItemFlights* flights = nullptr;  // null = items jump
+    float opened = 1.0f;             // 0..1 while the window opens
+    bool food_info = false;
     const std::vector<int16_t>* dragged = nullptr;  // slots of a running drag-split
     bool drag_one_each = false;
     bool advanced_tooltips = false;

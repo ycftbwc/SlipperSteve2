@@ -14,7 +14,7 @@
 namespace ss {
 
 enum class Screen : uint8_t {
-    None, Pause, Settings, Controls, Servers, EditServer, DirectConnect, Connecting, Disconnected, Death, HudEditor, SignEditor
+    None, Title, Account, Pause, Settings, Controls, Servers, EditServer, DirectConnect, Connecting, Disconnected, Death, HudEditor, SignEditor
 };
 
 /// What the player decided in a menu; the main loop carries it out.
@@ -30,6 +30,8 @@ struct MenuActions {
     bool config_changed = false;
 };
 
+class LoginBook;
+
 struct MenuContext {
     Ui& ui;
     Config& cfg;
@@ -37,6 +39,8 @@ struct MenuContext {
     GameSession& session;
     bool online = false;
     uint64_t now_ns = 0;
+    bool scenery = false;          // something worth seeing is behind the menu
+    LoginBook* logins = nullptr;
 };
 
 /// All screens that take over the mouse. Drawing and input happen in the same call.
@@ -61,6 +65,9 @@ public:
     void frame(MenuContext& c, HudWidgets& widgets, MenuActions& out);
 
 private:
+    void title(MenuContext& c, MenuActions& out);
+    void account(MenuContext& c, MenuActions& out);
+    void player_name(MenuContext& c, const UiRect& r, MenuActions& out);
     void pause(MenuContext& c, MenuActions& out);
     void settings(MenuContext& c, MenuActions& out);
     void controls(MenuContext& c, MenuActions& out);
@@ -80,6 +87,10 @@ private:
 
     Screen screen_ = Screen::None, parent_ = Screen::None;
     uint64_t opened_ns_ = 0;
+    bool from_menu_ = false;         // the screen before this one was a menu too, so the background is already there
+    size_t content_from_ = 0;
+    int revealed_ = -1;              // login whose password is shown
+    size_t splash_ = 0;
 
     OptPage page_ = OptPage::Video;
     TextEdit search_;

@@ -58,6 +58,18 @@ public:
     GuiAssets& gui_mut() { return gui_; }
     /// Opacity of everything pushed from now on, until the next frame or the next call.
     void set_fade(float a) { fade_ = a < 0.02f ? 0.0f : a > 1.0f ? 1.0f : a; }
+    /// Everything pushed since `mark` can be moved, scaled around a point and faded together.
+    size_t mark() const { return staging_.size(); }
+    void animate(size_t from, float scale, float cx, float cy, float dx, float dy, float alpha) {
+        for (size_t i = from; i < staging_.size(); ++i) {
+            HudQuad& q = staging_[i];
+            q.x = cx + (q.x - cx) * scale + dx;
+            q.y = cy + (q.y - cy) * scale + dy;
+            q.w *= scale;
+            q.h *= scale;
+            q.a = static_cast<uint8_t>(static_cast<float>(q.a) * (alpha < 0.0f ? 0.0f : alpha > 1.0f ? 1.0f : alpha));
+        }
+    }
     /// Copies a piece of a framebuffer (top left origin) into the atlas.
     void copy_to_atlas(uint32_t fbo, uint32_t fb_h, int x, int y, const GuiAssets::Rect& to);
     void push_sprite(GuiAssets::Sprite s, float x, float y, uint32_t gui_scale, float fraction = 1.0f, uint32_t rgba = 0xFFFFFFFFu);

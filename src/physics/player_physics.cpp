@@ -497,6 +497,32 @@ void PlayerPhysics::move_entity_with_heading(float strafe, float forward, const 
     motion_z *= static_cast<double>(slipperiness);
 }
 
+/// EntityPlayerSP.updateAutoJump from later versions, reduced to what matters: a step too high to walk up, but low enough to
+/// jump onto, right in the walking direction, with room above.
+bool PlayerPhysics::wants_auto_jump(float strafe, float forward, const ChunkWorld& world) {
+    if (!on_ground || is_sneaking || is_flying || in_water || in_lava || forward <= 0.0f || is_on_ladder(world)) return false;
+    const double yaw_rad = static_cast<double>(yaw) * 0.017453292519943295, len = std::hypot(static_cast<double>(strafe), static_cast<double>(forward));
+    const double s = static_cast<double>(strafe) / len, f = static_cast<double>(forward) / len;
+    const double dx = s * std::cos(yaw_rad) - f * std::sin(yaw_rad), dz = f * std::cos(yaw_rad) + s * std::sin(yaw_rad);
+    const double ahead = is_sprinting ? 0.55 : 0.35;
+    const AABB box = bounding_box();
+    auto blocked = [&](double up) {
+        box_scratch_.clear();
+        AABB b = box.offset(dx * ahead, up, dz * ahead).contract(0.02, 0.0, 0.02);
+        b.min_y += 0.01;
+        collect_colliding_boxes(world, b, box_scratch_);
+        return !box_scratch_.empty();
+    };
+    if (!blocked(kStepHeight) || blocked(1.0)) return false;
+    // Room to rise
+    box_scratch_.clear();
+    AABB head = box.contract(0.02, 0.0, 0.02);
+    head.max_y += 1.0;
+    head.min_y += 1.0;
+    collect_colliding_boxes(world, head, box_scratch_);
+    return box_scratch_.empty();
+}
+
 void PlayerPhysics::tick(const PlayerInput& in, const ChunkWorld& world) {
     prev_pos_x = pos_x;
     prev_pos_y = pos_y;
@@ -533,6 +559,7 @@ void PlayerPhysics::tick(const PlayerInput& in, const ChunkWorld& world) {
     is_sprinting = want_sprint && can_sprint;
 
     if (jump_ticks > 0) --jump_ticks;
+    const bool jump = in.jump || (in.auto_jump && wants_auto_jump(strafe, forward, world));
 
     if (std::abs(motion_x) < 0.005) motion_x = 0.0;
     if (std::abs(motion_y) < 0.005) motion_y = 0.0;
@@ -543,7 +570,7 @@ void PlayerPhysics::tick(const PlayerInput& in, const ChunkWorld& world) {
         if (in.sneak) { --fly_vert; motion_y -= static_cast<double>(fly_speed * 3.0f); }
         if (in.jump)  { ++fly_vert; motion_y += static_cast<double>(fly_speed * 3.0f); }
         (void)fly_vert;
-    } else if (in.jump) {
+    } else if (jump) {
         if (in_water || in_lava) {
             motion_y += 0.03999999910593033;
         } else if (on_ground && jump_ticks == 0) {

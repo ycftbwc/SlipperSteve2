@@ -16,6 +16,8 @@ struct BodyMotion {
     float rise = 0.0f;   // smoothed vertical speed, blocks per tick
     float land = 0.0f;   // 1 right after a hard landing, then fading
     float lean = 0.0f;   // -1..1, strafing to the right .. left
+    float swim = 0.0f, climb = 0.0f;  // 0..1, in the water and on a ladder
+    bool in_water = false, on_ladder = false;
     float fell = 0.0f;
     bool ready = false;
 
@@ -30,6 +32,8 @@ struct BodyMotion {
             fell = 0.0f;
         }
         land *= std::exp(-0.26f * dt);
+        swim += ((in_water ? 1.0f : 0.0f) - swim) * ease(0.25f);
+        climb += ((on_ladder && !ground ? 1.0f : 0.0f) - climb) * ease(0.35f);
         air += ((ground ? 0.0f : 1.0f) - air) * ease(ground ? 0.9f : 0.45f);
         rise += (up - rise) * ease(0.7f);
         lean += (std::clamp(left / 0.25f, -1.0f, 1.0f) - lean) * ease(0.28f);
@@ -65,6 +69,8 @@ struct BodyMotion {
         o.air = m(a.air, b.air);
         o.rise = m(a.rise, b.rise);
         o.land = m(a.land, b.land);
+        o.swim = m(a.swim, b.swim);
+        o.climb = m(a.climb, b.climb);
         o.lean = m(a.lean, b.lean);
         return o;
     }

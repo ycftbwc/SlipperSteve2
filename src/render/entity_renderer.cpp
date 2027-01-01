@@ -983,7 +983,9 @@ void EntityRenderer::prepare_entities(
         // RendererLivingEntity.rotateCorpse
         if (e.dead) in.death = std::min(1.0f, std::sqrt(std::max(0.0f, (static_cast<float>(e.death_ticks) + partial - 1.0f) / 20.0f * 1.6f)));
         in.eye = eye;
-        in.fresh_moves = fresh_moves && !e.dead;
+        in.mobends = looks_.mobends;
+        in.fresh_moves = fresh_moves && (!e.dead || looks_.mobends);
+        if (e.dead) in.dying = std::min(1.0f, (static_cast<float>(e.death_ticks) + partial) / 17.0f);
         in.joints = looks_.joints;
         in.motion = BodyMotion::mix(e.prev_motion, e.motion, partial);
         if (e.equipment_id[4] == 397 && e.equipment_damage[4] == 3 && !e.skull_skin.empty()) {
@@ -1363,7 +1365,8 @@ void EntityRenderer::draw_portrait(const Mat4& view_proj, const Entity& e, float
     in.head_yaw = head_yaw;
     in.age = anim_time_sec * 20.0f;
     in.motion = e.motion;
-    in.fresh_moves = false;
+    in.fresh_moves = in.mobends = looks_.mobends;
+    in.joints = looks_.joints;
     in.skin_layer = texture_layer(e.textures.skin, false);
     in.slim = in.skin_layer != 0u && e.textures.slim;
     if (in.skin_layer == 0u) in.skin_layer = LAYER_STEVE;

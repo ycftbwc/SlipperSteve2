@@ -12,6 +12,12 @@
 
 namespace ss {
 
+/// Health somebody lost to one of our hits.
+struct DamageNumber {
+    float amount = 0.0f, age = 0.0f;  // seconds
+    bool kill = false;
+};
+
 /// What the HUD shows besides the session itself.
 struct HudFrame {
     uint64_t now_ns = 0;
@@ -28,6 +34,13 @@ struct HudFrame {
     bool hit_flash = false;
     bool enemy_in_sight = false;
     bool small_titles = false;
+    // Crosshair feedback, ages in seconds
+    float hit_age = 9.0f, hurt_age = 9.0f;
+    bool hit_crit = false, hit_kill = false;
+    float hurt_angle = 0.0f;   // radians, 0 = in front, clockwise
+    bool hurt_known = false;   // the side is known
+    const std::vector<DamageNumber>* numbers = nullptr;
+    float tab_shown = 1.0f;    // 0..1 while the player list opens and closes
     // Opacity of the vanilla HUD's pieces, for the clean screen
     float hotbar = 1.0f, health = 1.0f, food = 1.0f, xp = 1.0f;
 };
@@ -61,6 +74,11 @@ private:
     std::vector<SidebarLine> sb_lines_;
     uint64_t sb_ver_ = 0;
     float slot_anim_ = -1.0f;
+    float xp_anim_ = -1.0f, boss_anim_ = -1.0f, sb_shown_ = 0.0f;
+    std::array<int, 9> slot_id_{}, slot_count_{};
+    std::array<uint64_t, 9> slot_pop_ns_{};
+    std::array<uint64_t, 32> effect_seen_ns_{};   // since when an effect is on, to slide it in
+    std::array<uint64_t, 32> effect_last_ns_{};
     float last_health_ = 20.0f;
     uint64_t hurt_blink_until_ns_ = 0;
     int16_t name_id_ = -1;

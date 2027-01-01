@@ -12,6 +12,8 @@
 #include "game/entities.hpp"
 #include "game/hud_state.hpp"
 #include "game/inventory.hpp"
+#include "game/logins.hpp"
+#include "game/trajectory.hpp"
 #include "game/server_list.hpp"
 #include "net/byte_buf.hpp"
 #include "net/chat_format.hpp"
@@ -28,6 +30,7 @@
 #include "render/frustum.hpp"
 #include "render/greedy_mesher.hpp"
 #include "render/item_atlas.hpp"
+#include "render/mobends_pose.hpp"
 #include "render/quad_pool.hpp"
 #include "render/skin_relief.hpp"
 #include "render/textured_world.hpp"
@@ -45,6 +48,8 @@
 #include <cstring>
 #include <initializer_list>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 #include <zlib.h>
 
@@ -3421,7 +3426,116 @@ void test_inventory_drag_and_skins() {
 
 }  // namespace
 
+void test_logins() {
+    using K = ss::LoginPrompt;
+    auto is = [](const char* line, K::Kind kind, int n) {
+        const ss::LoginPrompt p = ss::find_login_prompt(line);
+        return p.kind == kind && (kind == K::NONE || p.passwords == n);
+    };
+    SS_CHECK(is("Please login with the command: /login <password>", K::LOGIN, 1));
+    SS_CHECK(is("Please, register with the command: /register <password> <ConfirmPassword>", K::REGISTER, 2));
+    SS_CHECK(is("Use \"/register <password>\"", K::REGISTER, 1));
+    SS_CHECK(is("Lutfen /giris <sifre> yazin", K::LOGIN, 1));
+    SS_CHECK(is("/kayit <sifre> <sifre>", K::REGISTER, 2));
+    SS_CHECK(is("/register password password", K::REGISTER, 2));
+    SS_CHECK(is("/register <password> <password> <email>", K::NONE, 0));
+    SS_CHECK(is("Welcome to Mock189! Type /register or /login or /switch.", K::NONE, 0));
+    SS_CHECK(is("Visit example.net/login now", K::NONE, 0));
+    SS_CHECK(ss::password_in_command("/login abc") == "abc" && ss::password_in_command("/register abc abc") == "abc");
+    SS_CHECK(ss::password_in_command("/register abc abd").empty() && ss::password_in_command("/msg Steve hello").empty() && ss::password_in_command("hello there").empty());
+    SS_CHECK(ss::is_wrong_password_line("Wrong password!") && !ss::is_wrong_password_line("Successful login!"));
+    const std::string a = ss::LoginBook::make_password(), b = ss::LoginBook::make_password();
+    SS_CHECK(a.size() == 14u && a != b);
+    const std::string path = "/tmp/ss2_test_logins_" + std::to_string(getpid()) + ".txt";
+    {
+        ss::LoginBook book;
+        book.load(path);
+        book.remember("a.example", "Steve", "one");
+        book.remember("b.example", "Steve", "two");
+        book.remember("a.example", "Steve", "three");
+    }
+    ss::LoginBook book;
+    book.load(path);
+    SS_CHECK(book.entries().size() == 2u && *book.find("a.example", "Steve") == "three" && !book.find("a.example", "Alex"));
+    struct stat st{};
+    SS_CHECK(stat(path.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600);
+    book.forget(0);
+    SS_CHECK(book.entries().size() == 1u);
+    unlink(path.c_str());
+    std::printf("[PASS] test_logins\n");
+}
+
+void test_mobends() {
+    std::srand(7);
+    auto r01 = [] { return static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX); };
+    for (int n = 0; n < 4000; ++n) {
+        ss::HumanoidAnim a;
+        a.entity_id = n;
+        a.age = r01() * 5000.0f;
+        a.limb_swing = r01() * 300.0f - 100.0f;
+        a.limb_speed = r01();
+        a.head_yaw = r01() * 2.0f - 1.0f;
+        a.head_pitch = r01() * 3.0f - 1.5f;
+        a.swing = r01() < 0.5f ? r01() : 0.0f;
+        a.combo = n % 7;
+        a.sneak = r01() < 0.3f ? r01() : 0.0f;
+        a.sprint = r01();
+        a.hurt_time = r01() < 0.2f ? r01() * 10.0f : 0.0f;
+        a.joints = a.holding = n & 1;
+        a.grip = static_cast<ss::HumanoidAnim::Grip>(n % 3);
+        a.blocking = n % 11 == 0;
+        a.aiming_bow = n % 13 == 0;
+        a.eating = n % 17 == 0;
+        a.riding = n % 19 == 0;
+        a.sleeping = n % 23 == 0;
+        a.death = n % 29 == 0 ? r01() : 0.0f;
+        a.motion.air = r01() < 0.3f ? r01() : 0.0f;
+        a.motion.rise = r01() * 3.0f - 2.0f;
+        a.motion.land = r01() < 0.2f ? r01() : 0.0f;
+        a.motion.swim = n % 7 == 0 ? r01() : 0.0f;
+        a.motion.climb = n % 9 == 0 ? r01() : 0.0f;
+        const ss::HumanoidPose p = ss::player_pose(a, true, true);
+        for (const ss::ModelPart* m : {&p.head, &p.body, &p.right_arm, &p.left_arm, &p.right_leg, &p.left_leg}) {
+            for (const float v : {m->tx, m->ty, m->tz, m->rx, m->ry, m->rz}) SS_CHECK(std::isfinite(v) && std::fabs(v) < 60.0f);
+        }
+        SS_CHECK(p.right_knee >= 0.0f && p.left_knee >= 0.0f && p.right_elbow <= 0.0f && p.left_elbow <= 0.0f);
+    }
+    // Whoever walks, runs or sneaks has one foot on the ground and none in it
+    for (int mode = 0; mode < 4; ++mode) {
+        for (int i = 0; i < 200; ++i) {
+            ss::HumanoidAnim a;
+            a.limb_swing = static_cast<float>(i) * 0.1f;
+            a.limb_speed = mode == 0 ? 0.0f : 1.0f;
+            a.sprint = mode == 2 ? 1.0f : 0.0f;
+            a.sneak = mode == 3 ? 1.0f : 0.0f;
+            const ss::HumanoidPose p = ss::player_pose(a, true, true);
+            auto foot = [](const ss::ModelPart& leg, float knee) { return leg.ty + 6.0f * std::cos(leg.rx) + 6.0f * std::cos(leg.rx + knee); };
+            const float r = foot(p.right_leg, p.right_knee), l = foot(p.left_leg, p.left_knee);
+            SS_CHECK(r < 24.6f && l < 24.6f && std::max(r, l) > 22.3f);
+        }
+    }
+    std::printf("[PASS] test_mobends\n");
+}
+
+void test_trajectory_and_food() {
+    // A pearl thrown straight ahead falls a little every tick, and a full bow is much faster
+    const ss::ChunkWorld empty;
+    const ss::EntityManager nobody;
+    const ss::Throwable pearl = ss::throwable_for(368, 0, 0), bow = ss::throwable_for(261, 0, 20);
+    SS_CHECK(pearl.valid && bow.valid && std::fabs(bow.speed - 3.0) < 1e-6 && !ss::throwable_for(261, 0, 0).valid && !ss::throwable_for(276, 0, 0).valid && !ss::throwable_for(373, 0, 0).valid);
+    const ss::Trajectory t = ss::estimate_trajectory(pearl, 0.0, 100.0, 0.0, 0.0f, 0.0f, empty, nobody, 1);
+    SS_CHECK(t.points.size() > 20u && !t.lands && std::fabs(t.points[1].z - 1.5f) < 1e-3f && std::fabs(t.points[2].y - (99.9f - 0.03f)) < 1e-3f);
+    for (size_t i = 2; i < t.points.size(); ++i) SS_CHECK(t.points[i].y < t.points[i - 1].y && t.points[i].z > t.points[i - 1].z);
+    int hunger = 0;
+    float sat = 0.0f;
+    SS_CHECK(ss::food_value(364, 0, hunger, sat) && hunger == 8 && std::fabs(sat - 12.8f) < 1e-4f && !ss::food_value(276, 0, hunger, sat));
+    std::printf("[PASS] test_trajectory_and_food\n");
+}
+
 int main() {
+    test_logins();
+    test_mobends();
+    test_trajectory_and_food();
     test_packed_quad();
     test_greedy_mesher();
     test_frustum();

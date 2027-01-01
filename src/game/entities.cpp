@@ -395,6 +395,12 @@ void EntityManager::tick(const ChunkWorld* world) {
             const float yr = e.body_yaw * (3.14159265f / 180.0f), sy = std::sin(yr), cy = std::cos(yr);
             const float fx = static_cast<float>(mvx), fz = static_cast<float>(mvz);
             e.prev_motion = e.motion;
+            if (world) {
+                const int bx = static_cast<int>(std::floor(e.pos_x)), bz = static_cast<int>(std::floor(e.pos_z));
+                const uint16_t mid = world->get_block_state(bx, static_cast<int>(std::floor(e.pos_y + 0.9)), bz) >> 4, feet = world->get_block_state(bx, static_cast<int>(std::floor(e.pos_y)), bz) >> 4;
+                e.motion.in_water = mid == 8 || mid == 9;
+                e.motion.on_ladder = feet == 65 || feet == 106;
+            }
             // Landing and standing both report no vertical speed, falling shows up before on_ground does
             e.motion.step(1.0f, fz * cy - fx * sy, fx * cy + fz * sy, static_cast<float>(dy), e.body_yaw - e.prev_body_yaw,
                           e.on_ground || e.vehicle >= 0 || std::fabs(dy) < 0.001);
@@ -714,14 +720,24 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
             }
             return true;
         }
+        case p47::kS_UseBed: {
+            int32_t eid = 0, x = 0, y = 0, z = 0;
+            if (r.read_varint(eid) && r.read_position(x, y, z)) {
+                if (auto it = entities.find(eid); it != entities.end()) {
+                    Entity& e = it->second;
+                    e.sleeping = true;
+                    init_entity_fixed_pos(e, x * 32 + 16, y * 32 + 18, z * 32 + 16);
+                }
+            }
+            return true;
+        }
         case p47::kS_Animation: {
             int32_t eid = 0;
             uint8_t anim = 0;
             if (r.read_varint(eid) && r.read_u8(anim)) {
-                if (anim == 0) {
-                    if (auto it = entities.find(eid); it != entities.end()) {
-                        it->second.swing_ticks = 6;
-                    }
+                if (auto it = entities.find(eid); it != entities.end()) {
+                    if (anim == 0) it->second.start_swing();
+                    else if (anim == 2) it->second.sleeping = false;
                 }
             }
             return true;
