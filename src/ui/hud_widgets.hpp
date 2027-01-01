@@ -27,6 +27,9 @@ struct HudFrame {
     float swing = 0.0f;
     bool hit_flash = false;
     bool enemy_in_sight = false;
+    bool small_titles = false;
+    // Opacity of the vanilla HUD's pieces, for the clean screen
+    float hotbar = 1.0f, health = 1.0f, food = 1.0f, xp = 1.0f;
 };
 
 /// Everything drawn over the game: crosshair, hotbar, bars, player list, scoreboard and the movable parts.
@@ -64,6 +67,21 @@ private:
     std::string name_text_;
     int name_slot_ = -1;
     uint64_t name_since_ns_ = 0;
+};
+
+/// "Maximum real screen estate": remembers when something last changed and shows only that.
+class CleanScreen {
+public:
+    /// `reveal` shows everything. Fills the opacities in `f`.
+    void update(GameSession& session, HudFrame& f, bool on, bool reveal);
+    /// 1 = the hand is up, 0 = out of sight.
+    float hand() const { return hand_; }
+
+private:
+    float hotbar_ = 1.0f, health_ = 1.0f, food_ = 1.0f, xp_ = 1.0f, hand_ = 1.0f;
+    uint64_t hotbar_until_ = 0, health_until_ = 0, food_until_ = 0, xp_until_ = 0, hand_until_ = 0;
+    int slot_ = -1, item_ = -1, count_ = -1, fed_ = -1, level_ = -1;
+    float hp_ = -1.0f;
 };
 
 /// Text color of movable HUD parts; runs through the rainbow when asked to.

@@ -1274,6 +1274,8 @@ int main(int argc, char** argv) {
     float bob_amount = 0.0f;
     bool show_f3 = cfg.show_f3;
     bool hide_hud = false;
+    ss::CleanScreen clean;
+    bool hud_revealed = false;  // the player list key shows everything for as long as it is held
     bool photo_mode = false;       // CAM-05: F4 freezes animation time + hides HUD
     float photo_t_sec = 0.0f, last_t_anim_sec = 0.0f;
     bool cinematic = cfg.cinematic_camera;
@@ -1433,6 +1435,10 @@ int main(int argc, char** argv) {
                     if (!cfg.keys.is(act, code)) continue;
                     switch (act) {
                         case A::HideHud: hide_hud = !hide_hud; break;
+                        case A::CleanScreen:
+                            cfg.clean_screen = !cfg.clean_screen;
+                            settings_dirty = true;
+                            break;
                         case A::Debug: show_f3 = !show_f3; break;
                         case A::PhotoMode:
                             photo_mode = !photo_mode;
@@ -2390,13 +2396,14 @@ int main(int argc, char** argv) {
             if (online_mode && cfg.server_weather && session.rain_strength > 0.1f && active_weather == "clear") active_weather = "rain";
             fp.wetness = (active_weather == "rain") ? (online_mode && session.rain_strength > 0.05f ? session.rain_strength : 0.85f) : 0.0f;
             fp.snow_amount = (active_weather == "snow") ? 0.85f : 0.0f;
-            fp.hurt_vignette = (online_mode && t_frame_start < hurt_flash_until_ns) ? 0.85f : 0.0f;
-            fp.low_hp_vignette = (online_mode && session.has_spawned && session.health < 6.0f)
+            fp.hurt_vignette = (online_mode && !cfg.clean_screen && t_frame_start < hurt_flash_until_ns) ? 0.85f : 0.0f;
+            fp.low_hp_vignette = (online_mode && !cfg.clean_screen && session.has_spawned && session.health < 6.0f)
                 ? std::clamp((6.0f - session.health) / 6.0f, 0.0f, 1.0f) * 0.75f
                 : 0.0f;
             const ss::Entity* self_ptr = online_mode ? session.entities.find(session.entity_id) : nullptr;
             const bool self_on_fire = self_ptr && self_ptr->on_fire;
-            fp.on_fire_vignette = self_on_fire ? 0.50f : 0.0f;
+            const bool fire_on_screen = self_on_fire && !cfg.hide_fire && !cfg.clean_screen;
+            fp.on_fire_vignette = fire_on_screen ? 0.50f : 0.0f;
             if (cfg.adaptive_fps && !cfg.render_scale_explicit) {
                 if (ewma_gpu_ms > 13.0) {
                     ++adapt_slow_frames;
@@ -2721,13 +2728,13 @@ int main(int argc, char** argv) {
             const ss::Vec3 cright = mc_look_right(cam_yaw);
             const ss::Vec3 cup = ss::normalize(ss::cross(cright, cfwd));
             particles.update_and_render(vp, cam_eye, cright, cup, &world, active_weather,
-                                        wl.day_factor, cfg.effective_particle_level(),
+                                        wl.day_factor, cfg.clean_screen ? std::min(cfg.effective_particle_level(), 1) : cfg.effective_particle_level(),
                                         static_cast<float>(dt_s), t_anim_sec, online_slot,
                                         fp.wind_x, fp.wind_z, fp.underwater, tworld.direct_exposure());
             tworld.draw_translucent_pass(fp, trs);
             // Resolve HDR FIRST so hdr_depth_tex_ stays intact for lens-flare occlusion AND hand draws at native res!
             tworld.resolve_hdr(fp, trs, window.target_fbo());
-            if (online_mode && camera_mode == 0 && !(menus.open() && menus.screen() != ss::Screen::HudEditor) && !session.inv.any_window_open() && !hide_hud && !session.is_dead()) {
+            if (online_mode && camera_mode == 0 && !(menus.open() && menus.screen() != ss::Screen::HudEditor) && !session.inv.any_window_open() && !hide_hud && !session.is_dead() && clean.hand() > 0.02f) {
                 const ss::ItemStack& held = session.inv.held_item();
                 ss::FirstPersonHandState hst{};
                 hst.item_id = held.id;
@@ -2744,10 +2751,12 @@ int main(int argc, char** argv) {
                 hst.sway_pitch = sway_pitch;
                 hst.anim_time_sec = t_anim_sec;
                 hst.anim_17 = cfg.anim_17;
-                hst.hand_scale = cfg.hand_scale;
-                hst.offset = {cfg.hand_x, cfg.hand_y, cfg.hand_z};
+                // With the clean screen on, the hand is smaller, lower, and only there while it does something
+                const bool low_hand = cfg.clean_screen && !hud_revealed;
+                hst.hand_scale = cfg.hand_scale * (low_hand ? 0.75f : 1.0f);
+                hst.offset = {cfg.hand_x, cfg.hand_y - (low_hand ? 0.10f : 0.0f) - (1.0f - clean.hand()) * 0.6f, cfg.hand_z};
                 hst.invisible = self_ptr && self_ptr->invisible;
-                hst.on_fire = self_on_fire;
+                hst.on_fire = fire_on_screen;
                 hst.low_fire = cfg.low_fire;
                 hst.hurt = (t_frame_start < hurt_flash_until_ns) ? 0.85f : 0.0f;
                 if (!cfg.debug_hand_pose.empty()) {
@@ -2874,7 +2883,8 @@ int main(int argc, char** argv) {
             hud.set_tick(t_frame_start / 50000000ULL);
             faces.pump(hud);
             ss::Ui ui = make_ui(hud, window, cfg, ui_in);
-            if (const ss::Entity* me_f = online_mode ? session.entities.find(session.entity_id) : nullptr; me_f && me_f->on_fire && camera_mode == 0) {
+            if (const ss::Entity* me_f = online_mode && !cfg.hide_fire && !cfg.clean_screen ? session.entities.find(session.entity_id) : nullptr;
+                me_f && me_f->on_fire && camera_mode == 0) {
                 // ItemRenderer.renderFireInFirstPerson: two flames that lean toward the middle. Low fire only shows their tips.
                 const float fw = static_cast<float>(window.width()), fh = static_cast<float>(window.height());
                 const float size = fh * 1.05f, top = cfg.low_fire ? fh * 0.80f : fh * 0.42f;
@@ -2882,7 +2892,7 @@ int main(int argc, char** argv) {
                 hud.push_part(fw * 0.5f - size * 0.98f, top, size, size, ss::GuiAssets::fire_frame(frame), 0xD8FFFFFFu);
                 hud.push_part(fw * 0.5f - size * 0.02f, top, size, size, ss::GuiAssets::fire_frame((frame + 7u) % ss::GuiAssets::kFireFrames), 0xD8FFFFFFu);
             }
-            if (online_mode && t_frame_start < hurt_flash_until_ns) {
+            if (online_mode && !cfg.clean_screen && t_frame_start < hurt_flash_until_ns) {
                 const float fw = static_cast<float>(window.width());
                 const float fh = static_cast<float>(window.height());
                 constexpr uint32_t kHurtEdge = 0x772222EEu;
@@ -2905,6 +2915,9 @@ int main(int argc, char** argv) {
             hf.hit_flash = online_mode && t_frame_start < hit_flash_until_ns;
             hf.enemy_in_sight = hover_hit.kind == ss::RaycastResult::Kind::ENTITY;
             const bool editing_hud = menus.screen() == ss::Screen::HudEditor;
+            hud_revealed = hf.tab_held || editing_hud;
+            const bool clean_now = cfg.clean_screen && !hud_revealed;
+            if (online_mode) clean.update(session, hf, cfg.clean_screen, hud_revealed);
             const bool game_hud = !hide_hud && (!menus.open() || editing_hud || menus.screen() == ss::Screen::Death);
             if (game_hud && !(online_mode && session.inv.any_window_open())) {
                 if (camera_mode == 0) widgets.draw_crosshair(ui, cfg, hf);
@@ -3149,8 +3162,8 @@ int main(int argc, char** argv) {
                 const float hb_y = static_cast<float>(window.height()) - (vanilla_hud ? 22.0f * static_cast<float>(gui_s) : 44.0f);
 
                 if (game_hud) {
-                    if (!show_f3) widgets.draw_parts(ui, cfg, session, item_atlas, faces, window, hf, editing_hud);
-                    if (cfg.show_boss_bar) widgets.draw_boss_bar(ui, session, hf);
+                    if (!show_f3 && !clean_now) widgets.draw_parts(ui, cfg, session, item_atlas, faces, window, hf, editing_hud);
+                    if (cfg.show_boss_bar && !clean_now) widgets.draw_boss_bar(ui, session, hf);
                     if (!session.inv.any_window_open()) widgets.draw_titles(ui, cfg, session, hf);
                 }
                 if (cfg.lag_warning && game_hud && session.last_rx_ns() != 0 && t_frame_start > session.last_rx_ns() + 1500000000ULL) {
@@ -3159,6 +3172,7 @@ int main(int argc, char** argv) {
                     ui.centered(ui.w * 0.5f, 30.0f * ui.k(), lag, 0xFF55FFFFu);
                 }
                 // Chat stays left of the first hotbar slot
+                chat_ui.set_brief(clean_now);
                 if (!menus.open() && !hide_hud) chat_ui.draw(ui, session, window, faces, cfg, std::max(120.0f, hb_x - 16.0f), t_frame_start);
 
                 // Bottom-center 9-slot Hotbar + Health/Armor/Food bars
@@ -3168,6 +3182,7 @@ int main(int argc, char** argv) {
                     const float bar_w = 148.0f;
                     const float hp_frac = std::clamp(session.health / 20.0f, 0.0f, 1.0f);
                     const float fd_frac = std::clamp(static_cast<float>(session.food) / 20.0f, 0.0f, 1.0f);
+                    hud.set_fade(hf.health);
                     hud.push_rect(hb_x, bar_y, bar_w, 10.0f, hud_th.hotbar_bg);
                     hud.push_rect(hb_x + 1.0f, bar_y + 1.0f, (bar_w - 2.0f) * hp_frac, 8.0f, 0xFF3333E5u);
                     if (session.health > 20.0f) {
@@ -3175,6 +3190,7 @@ int main(int argc, char** argv) {
                         hud.push_rect(hb_x + 1.0f, bar_y + 1.0f, (bar_w - 2.0f) * abs_frac, 3.0f, 0xFF33D6FFu);
                     }
                     // OF-27: sleek XP progress bar + level label between health & food
+                    hud.set_fade(hf.xp);
                     if (session.xp_level > 0 || session.xp_progress > 0.001f) {
                         const float xp_y = hb_y - 7.0f;
                         hud.push_rect(hb_x + 4.0f, xp_y, hb_w - 8.0f, 3.0f, 0xAA101010u);
@@ -3186,6 +3202,7 @@ int main(int argc, char** argv) {
                             hud.push_text(std::floor(hb_x + (hb_w - xw) * 0.5f), xp_y - 10.0f, 1.0f, 0xFF66FF66u, xpb);
                         }
                     }
+                    hud.set_fade(hf.health);
                     if (cfg.show_armor_hud) {
                         const int armor_pts = total_armor_points(session.inv);
                         if (armor_pts > 0) {
@@ -3194,10 +3211,12 @@ int main(int argc, char** argv) {
                             hud.push_rect(hb_x + 1.0f, ar_y + 1.0f, (bar_w - 2.0f) * (static_cast<float>(armor_pts) / 20.0f), 7.0f, 0xFFFFCC99u);
                         }
                     }
+                    hud.set_fade(hf.food);
                     const float fx = hb_x + hb_w - bar_w;
                     hud.push_rect(fx, bar_y, bar_w, 10.0f, 0xAA101010u);
                     hud.push_rect(fx + 1.0f + (bar_w - 2.0f) * (1.0f - fd_frac), bar_y + 1.0f, (bar_w - 2.0f) * fd_frac, 8.0f, 0xFF3894E0u);
                 }
+                hud.set_fade(hf.hotbar);
                 if (!vanilla_hud && game_hud) hud.push_rect(hb_x, hb_y - 4.0f, hb_w, kHbSlot + 8.0f, hud_th.hotbar_bg);
                 for (int i = 0; !vanilla_hud && game_hud && i < 9; ++i) {
                     const float sx = hb_x + 4.0f + static_cast<float>(i) * (kHbSlot + kHbGap);
@@ -3206,6 +3225,7 @@ int main(int argc, char** argv) {
                     hud.push_rect(sx, hb_y, kHbSlot, kHbSlot, sel ? 0xDD444444u : 0xCC262626u);
                     ss::draw_item_icon(hud, item_atlas, faces, sx + 3.0f, hb_y + 3.0f, kHbSlot - 6.0f, session.inv.player_slots[static_cast<size_t>(36 + i)], {cfg.show_damage_bars, true, 1.0f});
                 }
+                hud.set_fade(1.0f);
                 if (game_hud) {
                     widgets.draw_held_name(ui, cfg, session, hf, vanilla_hud ? ui.h - 59.0f * ui.k() : hb_y - 40.0f);
                     if (hf.tab_held) widgets.draw_tab_list(ui, cfg, session, faces, hf);

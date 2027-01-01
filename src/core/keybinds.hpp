@@ -14,7 +14,7 @@ enum class Action : uint8_t {
     Hotbar1, Hotbar2, Hotbar3, Hotbar4, Hotbar5, Hotbar6, Hotbar7, Hotbar8, Hotbar9,
     Inventory, Chat, Command, PlayerList,
     ToggleSprint, ToggleSneak, Zoom, Perspective, Settings, Servers, Scoreboard, HudEditor,
-    HideHud, Screenshot, Debug, PhotoMode, Cinematic, Fullscreen,
+    CleanScreen, HideHud, Screenshot, Debug, PhotoMode, Cinematic, Fullscreen,
     COUNT
 };
 constexpr size_t kActionCount = static_cast<size_t>(Action::COUNT);
@@ -59,6 +59,7 @@ constexpr std::array<ActionInfo, kActionCount> kActions = {{
     {"servers", "Server list", "Client", KEY_F6},
     {"scoreboard", "Show scoreboard", "Client", KEY_F7},
     {"hud_editor", "Move HUD parts", "Client", KEY_RIGHTSHIFT},
+    {"clean_screen", "Maximum screen estate", "Client", KEY_F10},
     {"hide_hud", "Hide HUD", "Client", KEY_F1},
     {"screenshot", "Screenshot", "Client", KEY_F2},
     {"debug", "Debug info", "Client", KEY_F3},

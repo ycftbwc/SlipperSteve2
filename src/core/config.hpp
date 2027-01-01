@@ -204,6 +204,8 @@ struct Config {
     bool bloom_explicit = false;
     bool first_person_body = false;
     bool bendy_limbs = true;
+    bool clean_screen = false;          // hides everything that is not needed at the moment
+    bool hide_fire = false;             // no flames in front of the camera at all
     bool nametag_health = true;         // health of other players next to their name
     bool limb_joints = true;            // knees and elbows, part of the player animations
     bool smooth_terrain = false;
@@ -498,6 +500,9 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
         {"--no-anim-17", &Config::anim_17, false},
         {"--low-fire", &Config::low_fire, true},
         {"--no-low-fire", &Config::low_fire, false},
+        {"--hide-fire", &Config::hide_fire, true},
+        {"--clean-screen", &Config::clean_screen, true},
+        {"--no-clean-screen", &Config::clean_screen, false},
         {"--first-person-body", &Config::first_person_body, true},
         {"--no-first-person-body", &Config::first_person_body, false},
         {"--bendy-limbs", &Config::bendy_limbs, true},

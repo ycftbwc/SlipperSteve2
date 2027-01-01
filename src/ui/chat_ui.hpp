@@ -19,9 +19,12 @@ public:
     /// Handles the keys of an open chat. Returns false once it has closed.
     bool update(Ui& ui, GameSession& session, WaylandWindow& window);
     /// Draws the lines left of the hotbar, at most `max_w` wide, and answers clicks while open.
+    /// Only lines that mention the player, for a few seconds and without a box.
+    void set_brief(bool on) { brief_ = on; }
     void draw(Ui& ui, GameSession& session, WaylandWindow& window, FaceStore& faces, const Config& cfg, float max_w, uint64_t now_ns);
 
 private:
+    bool brief_ = false;
     struct Row {
         std::string text;
         bool first = false;

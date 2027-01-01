@@ -110,7 +110,8 @@ constexpr Option kOptions[] = {
     opt_i(P::Look, "particle_multiplier", "Hit particles", &C::particle_multiplier, 0, 10, 1, "x", "How many crit and sharpness particles fly."),
     opt_b(P::Look, "always_sharpness", "Always sharpness particles", &C::always_sharpness),
     opt_c(P::Look, "glint_color", "Enchantment glint", &C::glint_color),
-    opt_b(P::Look, "low_fire", "Low fire", &C::low_fire),
+    opt_b(P::Look, "low_fire", "Low fire", &C::low_fire, "Only the tips of the flames are on your screen."),
+    opt_b(P::Look, "hide_fire", "Hide fire", &C::hide_fire, "No flames on your screen at all while you burn."),
     opt_i(P::Look, "hurt_shake", "Hurt camera shake", &C::hurt_shake, 0, 100, 5, "%", "Tilts away from the side you were hit on."),
     opt_b(P::Look, "view_bobbing", "View bobbing", &C::view_bobbing),
     opt_b(P::Look, "block_outline", "Block outline", &C::block_outline),
@@ -148,6 +149,7 @@ constexpr Option kOptions[] = {
     opt_b(P::Crosshair, "crosshair_dynamic", "Reacts to swings and targets", &C::crosshair_dynamic),
     opt_b(P::Crosshair, "hitmarker", "Hit marker", &C::hitmarker),
 
+    opt_b(P::Hud, "clean_screen", "Maximum real screen estate", &C::clean_screen, "Hides the HUD, chat and hand. Hearts, food and hotbar come back for a moment when they change. Hold Tab to see everything."),
     opt_s(P::Hud, "hud_theme", "Hotbar style", &C::hud_theme, kThemes),
     opt_b(P::Hud, "vanilla_gui", "Chests from the resource pack", &C::vanilla_gui),
     opt_i(P::Hud, "text_scale", "Text size", &C::text_scale, 1, 3, 1, "x"),

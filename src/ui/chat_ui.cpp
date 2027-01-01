@@ -143,7 +143,9 @@ void ChatUi::draw(Ui& ui, GameSession& session, WaylandWindow& window, FaceStore
     const float x0 = 8.0f, row_h = (cfg.text_scale == 1 ? 11.0f : 10.0f * sc);
     rewrap(hud, session, cfg, max_w - head, sc);
     const bool open = session.is_chat_open();
-    const int visible = open ? cfg.chat_lines * 2 : cfg.chat_lines;
+    const bool brief = brief_ && !open;
+    const int visible = open ? cfg.chat_lines * 2 : brief ? 2 : cfg.chat_lines;
+    const double lasts = brief ? 4.0 : 10.0;
     int total = 0;
     for (const Wrapped& w : wrapped_) total += static_cast<int>(w.rows.size());
     scroll_ = std::clamp(scroll_, 0, std::max(0, total - visible));
@@ -160,9 +162,10 @@ void ChatUi::draw(Ui& ui, GameSession& session, WaylandWindow& window, FaceStore
         const size_t li = static_cast<size_t>(w.serial - log.front().serial);
         if (li >= log.size()) continue;
         const GameSession::ChatLine& line = log[li];
+        if (brief && !line.mentions_me) continue;
         // GuiNewChat.drawChat: ten seconds, the last one fading
         const double age = static_cast<double>(now_ns - std::min(now_ns, line.time_ns)) * 1e-9;
-        float a = open ? 1.0f : std::clamp(static_cast<float>(1.0 - age / 10.0) * 10.0f, 0.0f, 1.0f);
+        float a = open ? 1.0f : std::clamp(static_cast<float>(1.0 - age / lasts) * 10.0f, 0.0f, 1.0f);
         a *= open ? 1.0f : a;
         if (a <= 0.02f) break;
         for (size_t r = w.rows.size(); r-- > 0;) {
@@ -174,7 +177,7 @@ void ChatUi::draw(Ui& ui, GameSession& session, WaylandWindow& window, FaceStore
             }
             const float y = bottom - static_cast<float>(at + 1) * row_h;
             const float x = x0 + head + (at == 0 && scroll_ == 0 ? slide : 0.0f);
-            if (cfg.chat_background) hud.push_rect(x0 - 2.0f, y - 1.0f, max_w + 4.0f, row_h, with_alpha(0x80000000u, a));
+            if (cfg.chat_background && !brief) hud.push_rect(x0 - 2.0f, y - 1.0f, max_w + 4.0f, row_h, with_alpha(0x80000000u, a));
             if (line.mentions_me && cfg.chat_highlight) hud.push_rect(x0 - 2.0f, y - 1.0f, max_w + 4.0f, row_h, with_alpha(0x4000AAFFu, a));
             if (head > 0.0f && w.rows[r].first) {
                 if (!line.head_known) {

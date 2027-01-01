@@ -42,6 +42,7 @@ python3 tools/ci_fetch.py
 | Right Shift | Move and resize HUD parts |
 | F6 | Server list with player count and ping |
 | F / C / F5 | Toggle sprint / zoom (scroll to change it) / camera view |
+| F10 | Maximum real screen estate: only the world, the crosshair and name tags. Hearts, food, hotbar and hand come back for a moment when something changes, hold Tab to see everything |
 | F1 / F2 / F3 / F4 / F7 / F8 / F11 | Hide HUD / screenshot / debug / photo mode / scoreboard / cinematic camera / fullscreen |
 
 Every key can be changed under Controls. `--set KEY=VALUE` changes one setting for a single run, for example `--set motion_blur=40`.

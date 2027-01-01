@@ -290,6 +290,7 @@ void HudRenderer::destroy() {
 
 void HudRenderer::begin_frame(uint32_t) {
     staging_.clear();
+    fade_ = 1.0f;
 }
 
 void HudRenderer::upload_item_atlas(const uint8_t* rgba) {
@@ -300,7 +301,8 @@ void HudRenderer::upload_item_atlas(const uint8_t* rgba) {
 }
 
 void HudRenderer::push_rect(float x, float y, float w, float h, uint32_t rgba) {
-    if (staging_.size() >= kMaxQuads) return;
+    if (staging_.size() >= kMaxQuads || fade_ <= 0.0f) return;
+    if (fade_ < 1.0f) rgba = faded(rgba);
     staging_.push_back({
         x, y, w, h, white_uv_, white_uv_,
         static_cast<uint8_t>(rgba & 0xFFu),
@@ -313,7 +315,8 @@ void HudRenderer::push_rect(float x, float y, float w, float h, uint32_t rgba) {
 void HudRenderer::push_textured_rect(
     float x, float y, float w, float h,
     float u0, float v0, float u1, float v1, uint32_t rgba) {
-    if (staging_.size() >= kMaxQuads) return;
+    if (staging_.size() >= kMaxQuads || fade_ <= 0.0f) return;
+    if (fade_ < 1.0f) rgba = faded(rgba);
     staging_.push_back({
         x, y, w, h,
         pack_unorm2x16(u0, v0 * kItemVScale),
@@ -326,7 +329,8 @@ void HudRenderer::push_textured_rect(
 }
 
 void HudRenderer::push_atlas_rect(float x, float y, float w, float h, const GuiAssets::Rect& r, uint32_t rgba) {
-    if (staging_.size() >= kMaxQuads) return;
+    if (staging_.size() >= kMaxQuads || fade_ <= 0.0f) return;
+    if (fade_ < 1.0f) rgba = faded(rgba);
     staging_.push_back({
         x, y, w, h, atlas_uv(r.x, r.y),
         atlas_uv(static_cast<float>(r.x + r.w), static_cast<float>(r.y + r.h)),

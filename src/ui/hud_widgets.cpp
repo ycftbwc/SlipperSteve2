@@ -395,10 +395,10 @@ void HudWidgets::draw_titles(Ui& ui, const Config& cfg, GameSession& session, co
     HudRenderer& hud = ui.hud;
     const HudState& hs = session.hud_state;
     const float u = ui.k();
-    const float cx = std::floor(ui.w * 0.5f), cy = std::floor(ui.h * 0.5f);
+    const float cx = std::floor(ui.w * 0.5f), cy = std::floor(ui.h * (f.small_titles ? 0.14f : 0.5f));
     if (const float a = hs.title_alpha(f.now_ns); a > 0.02f) {
         // Four and two GUI pixels per font pixel, smaller when that would not fit
-        float big = 4.0f * u, small = 2.0f * u;
+        float big = (f.small_titles ? 1.5f : 4.0f) * u, small = (f.small_titles ? 1.0f : 2.0f) * u;
         while (big > 1.0f && hud.text_width(hs.title_fmt, big) > ui.w - 16.0f) big -= 1.0f;
         while (small > 1.0f && hud.text_width(hs.subtitle_fmt, small) > ui.w - 16.0f) small -= 1.0f;
         const uint32_t col = with_alpha(0xFFFFFFFFu, a);
@@ -465,14 +465,19 @@ void HudWidgets::draw_hotbar(Ui& ui, const Config& cfg, GameSession& session, co
     if (slot_anim_ < 0.0f || !cfg.smooth_hotbar) slot_anim_ = want;
     slot_anim_ += (want - slot_anim_) * (1.0f - std::exp(-static_cast<float>(f.dt) * 28.0f));
     if (std::fabs(want - slot_anim_) < 0.02f) slot_anim_ = want;
+    hud.set_fade(f.hotbar);
     hud.push_sprite(G::HOTBAR, left, bottom - 22.0f * k, s);
     hud.push_sprite(G::HOTBAR_SEL, std::round(cx + (slot_anim_ * 20.0f - 92.0f) * k), bottom - 23.0f * k, s);
     for (int i = 0; i < 9; ++i) {
         draw_item_icon(hud, atlas, faces, cx + (static_cast<float>(i) * 20.0f - 88.0f) * k, bottom - 19.0f * k, 16.0f * k,
                        inv.player_slots[static_cast<size_t>(36 + i)], {cfg.show_damage_bars, true, k});
     }
-    if (session.gamemode == 1) return;
+    if (session.gamemode == 1) {
+        hud.set_fade(1.0f);
+        return;
+    }
 
+    hud.set_fade(f.xp);
     const Entity* mount = session.vehicle_entity >= 0 ? session.entities.find(session.vehicle_entity) : nullptr;
     hud.push_sprite(G::XP_BG, left, bottom - 29.0f * k, s);
     hud.push_sprite(G::XP_FILL, left, bottom - 29.0f * k, s, session.xp_progress);
@@ -504,6 +509,7 @@ void HudWidgets::draw_hotbar(Ui& ui, const Config& cfg, GameSession& session, co
     const int wave = regen ? static_cast<int>(tick % 25u) : -1;
     const G::Sprite full = poison ? G::HEART_POISON_FULL : wither ? G::HEART_WITHER_FULL : G::HEART_FULL;
     const G::Sprite half = poison ? G::HEART_POISON_HALF : wither ? G::HEART_WITHER_HALF : G::HEART_HALF;
+    hud.set_fade(f.health);
     for (int i = hearts - 1; i >= 0; --i) {
         const float x = left + static_cast<float>(i % 10) * 8.0f * k;
         float y = row - static_cast<float>(i / 10) * row_gap;
@@ -526,6 +532,7 @@ void HudWidgets::draw_hotbar(Ui& ui, const Config& cfg, GameSession& session, co
         hud.push_sprite(armor > i * 2 + 1 ? G::ARMOR_FULL : armor == i * 2 + 1 ? G::ARMOR_HALF : G::ARMOR_EMPTY, x, upper, s);
     }
 
+    hud.set_fade(f.food);
     if (mount && mount->health > 0.0f) {
         const int mh = half_units(mount->health);
         for (int i = 0; i < std::min(15, (std::max(mh, 20) + 1) / 2); ++i) {
@@ -542,6 +549,7 @@ void HudWidgets::draw_hotbar(Ui& ui, const Config& cfg, GameSession& session, co
             else if (session.food == i * 2 + 1) hud.push_sprite(hunger ? G::HUNGER_HALF : G::FOOD_HALF, x, row, s);
         }
     }
+    hud.set_fade(1.0f);
     // Air: 300 ticks under water
     if (session.air_ticks < 300) {
         const int air = std::max(0, session.air_ticks);
@@ -551,6 +559,39 @@ void HudWidgets::draw_hotbar(Ui& ui, const Config& cfg, GameSession& session, co
             hud.push_sprite(i < whole ? G::AIR_FULL : G::AIR_POP, right - static_cast<float>(i) * 8.0f * k - 9.0f * k, row - 10.0f * k, s);
         }
     }
+}
+
+void CleanScreen::update(GameSession& session, HudFrame& f, bool on, bool reveal) {
+    const ItemStack& held = session.inv.held_item();
+    auto show = [&](uint64_t& until, double seconds) { until = std::max(until, f.now_ns + static_cast<uint64_t>(seconds * 1e9)); };
+    auto changed = [](int& last, int now) {
+        const bool c = last != now && last != -1;
+        last = now;
+        return c;
+    };
+    const bool slot = changed(slot_, session.inv.selected_hotbar), item = changed(item_, held.id), count = changed(count_, held.count);
+    if (slot || item || count) show(hotbar_until_, 1.5);
+    if (slot || item || f.swing > 0.0f || session.is_using_item() || session.is_digging) show(hand_until_, 1.2);
+    if (hp_ >= 0.0f && hp_ != session.health) show(health_until_, 3.0);
+    hp_ = session.health;
+    bool hurting = session.health <= 8.0f;
+    for (const auto& e : session.effects) hurting |= e.id == 19 || e.id == 20;
+    if (changed(fed_, session.food)) show(food_until_, 2.0);
+    if (changed(level_, session.xp_level)) show(xp_until_, 2.0);
+
+    const float step = 1.0f - std::exp(-static_cast<float>(std::min(f.dt, 0.1)) * 12.0f);
+    auto ease = [&](float& v, bool visible) {
+        v += ((!on || reveal || visible ? 1.0f : 0.0f) - v) * step;
+        if (!on) v = 1.0f;
+        return v;
+    };
+    f.hotbar = ease(hotbar_, f.now_ns < hotbar_until_);
+    f.health = ease(health_, hurting || f.now_ns < health_until_);
+    f.food = ease(food_, session.food <= 6 || f.now_ns < food_until_);
+    f.xp = ease(xp_, f.now_ns < xp_until_);
+    f.small_titles = on && !reveal;
+    hand_ += ((!on || reveal || f.now_ns < hand_until_ ? 1.0f : 0.0f) - hand_) * step;
+    if (!on) hand_ = 1.0f;
 }
 
 }  // namespace ss

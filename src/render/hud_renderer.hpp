@@ -56,6 +56,8 @@ public:
     /// Vertical gradient in a few bands.
     void push_gradient(float x, float y, float w, float h, uint32_t top, uint32_t bottom);
     GuiAssets& gui_mut() { return gui_; }
+    /// Opacity of everything pushed from now on, until the next frame or the next call.
+    void set_fade(float a) { fade_ = a < 0.02f ? 0.0f : a > 1.0f ? 1.0f : a; }
     /// Copies a piece of a framebuffer (top left origin) into the atlas.
     void copy_to_atlas(uint32_t fbo, uint32_t fb_h, int x, int y, const GuiAssets::Rect& to);
     void push_sprite(GuiAssets::Sprite s, float x, float y, uint32_t gui_scale, float fraction = 1.0f, uint32_t rgba = 0xFFFFFFFFu);
@@ -81,6 +83,8 @@ private:
     uint32_t vao_ = 0;
     uint32_t atlas_tex_ = 0;
     uint32_t atlas_fbo_ = 0;
+    float fade_ = 1.0f;
+    uint32_t faded(uint32_t c) const { return (c & 0xFFFFFFu) | (static_cast<uint32_t>(static_cast<float>(c >> 24) * fade_) << 24); }
     uint32_t ring_vbo_ = 0;
     HudQuad* ring_ptr_ = nullptr;
     std::vector<HudQuad> staging_;
