@@ -2592,7 +2592,7 @@ int main(int argc, char** argv) {
             fp.on_fire_vignette = fire_on_screen ? 0.50f : 0.0f;
             if (cfg.adaptive_fps && !cfg.render_scale_explicit) {
                 // Just enough pixels to keep up with the monitor. The time covers the world, the rest of a frame takes about 1.5 ms
-                const double hz = window.refresh_mhz() > 0 ? window.refresh_mhz() * 0.001 : 60.0;
+                const double hz = window.refresh_mhz() > 30000 ? window.refresh_mhz() * 0.001 : 75.0;
                 const float share = ss::adapt_resolution(adaptive_scale, ewma_gpu_ms, 1000.0 / (hz * 1.06) - 1.5, tworld.is_direct_pvp_active());
                 if (++adapt_frames >= 8) {
                     adapt_frames = 0;
@@ -3769,10 +3769,11 @@ int main(int argc, char** argv) {
             if (!offline_bench) {
                 const double rss_mib = static_cast<double>(ss::read_rss_kib()) / 1024.0;
                 const uint64_t q = use_textured_world ? tworld.total_quads() : renderer.total_quads();
-                std::printf("[live] %.1f FPS | chunks=%zu quads=%llu drawn=%llu hidden=%llu vis=%u | gpu=%.3f ms | RSS=%.1f MiB\n",
+                std::printf("[live] %.1f FPS | chunks=%zu quads=%llu drawn=%llu hidden=%llu vis=%u | gpu=%.3f ms | res=%.0f%% of %.0f Hz | RSS=%.1f MiB\n",
                             live_fps, world.chunk_count(),
                             static_cast<unsigned long long>(q), static_cast<unsigned long long>(last_quads_drawn),
-                            static_cast<unsigned long long>(last_quads_hidden), rm.visible_sections, live_gpu_ms, rss_mib);
+                            static_cast<unsigned long long>(last_quads_hidden), rm.visible_sections, live_gpu_ms,
+                            static_cast<double>(tworld.hdr_scale()) * 100.0, static_cast<double>(window.refresh_mhz()) * 0.001, rss_mib);
             }
             std::fflush(stdout);
             t_last_report = t_frame_end;

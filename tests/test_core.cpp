@@ -3651,13 +3651,13 @@ void test_adapt_resolution() {
         for (int i = 0; i < 400; ++i) share = ss::adapt_resolution(share, 1.5 + full_ms * share * share, target, false);
         return share;
     };
-    for (const float from : {0.6f, 1.0f}) {
+    for (const float from : {0.7f, 1.0f}) {
         const float s = settle(16.0, 10.7, from);
         const double ms = 1.5 + 16.0 * s * s;
-        SS_CHECK(s > 0.65f && s < 0.9f && ms < 10.8 && ms > 8.0);
+        SS_CHECK(s > 0.7f && s < 0.9f && ms < 10.8 && ms > 8.0);
         SS_CHECK(ss::adapt_resolution(s, ms, 10.7, false) == s);
         SS_CHECK(settle(5.0, 10.7, from) == 1.0f);
-        SS_CHECK(settle(60.0, 10.7, from) == 0.6f);
+        SS_CHECK(settle(60.0, 10.7, from) == 0.7f);
     }
     SS_CHECK(ss::adapt_resolution(1.0f, 14.0, 10.7, true) == 1.0f);
     std::printf("[PASS] test_adapt_resolution\n");

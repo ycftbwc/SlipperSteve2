@@ -281,6 +281,7 @@ public:
     void mark_shadow_dirty() { shadow_world_dirty_ = true; }
     void wait_slot(uint32_t slot);
     void mark_frame_complete(uint32_t slot);
+    float hdr_scale() const { return hdr_scale_; }
     /// The last resolve mixed in the trail already.
     bool trail_applied() const { return trail_applied_; }
     bool is_direct_pvp_active() const { return direct_pvp_active_; }

@@ -393,7 +393,7 @@ inline void apply_vanilla_mouse_delta(double step_dx, double step_dy, float sens
         -90.0f, 90.0f);
 }
 
-/// The next share of the full resolution per axis, between 0.6 and 1. Pixels cost time, and there are share * share of them.
+/// The next share of the full resolution per axis, between 0.7 and 1. Pixels cost time, and there are share * share of them.
 /// It closes in on the target in small steps and leaves a band around it alone, so the picture stays calm.
 /// `direct`: the world goes straight into the window, which only works at full size and is worth a lot of missed frames.
 inline float adapt_resolution(float share, double gpu_ms, double target_ms, bool direct) {
@@ -403,7 +403,7 @@ inline float adapt_resolution(float share, double gpu_ms, double target_ms, bool
     if (load > 0.82 && load < 1.0) return share;
     const float want = share * static_cast<float>(std::sqrt(0.92 / load));
     const float next = share + std::clamp((want - share) * 0.25f, -0.05f, 0.02f);
-    return std::clamp(std::round(next * 128.0f) / 128.0f, 0.6f, 1.0f);
+    return std::clamp(std::round(next * 128.0f) / 128.0f, 0.7f, 1.0f);
 }
 
 inline bool is_valid_username(const std::string& name) {

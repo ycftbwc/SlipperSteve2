@@ -392,7 +392,7 @@ void push_player(const EntityModelInput& in, std::vector<EntityPartGPU>& out, It
     HumanoidPose p = player_pose(anim, in.fresh_moves, in.mobends);
     if (in.own_body) {
         // The eyes sit at the front of the head. Wherever the pose takes the neck, it stays behind and below them
-        const float back = 0.30f - p.body.tz * kPx * kPlayerScale, side = p.body.tx * kPx * kPlayerScale;
+        const float back = 0.32f + 0.10f * in.limb_speed - p.body.tz * kPx * kPlayerScale, side = p.body.tx * kPx * kPlayerScale;
         up.pos.x += std::sin(in.body_yaw) * back - std::cos(in.body_yaw) * side;
         up.pos.z -= std::cos(in.body_yaw) * back + std::sin(in.body_yaw) * side;
     }
