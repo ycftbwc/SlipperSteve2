@@ -4870,6 +4870,7 @@ bool TexturedWorldRenderer::upload_pack_textures(const std::string& tex_compress
 
     uint64_t hkey = fnv1a_str("SS2_GPUTEX_V2", 14695981039346656037ULL);
     hkey = fnv1a_str(tex_format_name_.c_str(), hkey);
+    if (const int v = static_cast<int>(std::lround(vibrance_ * 100.0f)); v > 0) hkey = fnv1a_str(("vibrance" + std::to_string(v)).c_str(), hkey);
     hkey = fingerprint_files(hkey, {pack_meta_.path});
     char cname[64];
     std::snprintf(cname, sizeof(cname), "/gpu_tex_%016llx.bin", static_cast<unsigned long long>(hkey));
@@ -4938,6 +4939,17 @@ bool TexturedWorldRenderer::upload_pack_textures(const std::string& tex_compress
     gl::glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     for (uint32_t l = 0; l < layers; ++l) {
         if (std::fread(buf_a.data(), 1, base_bytes, f) != base_bytes) break;
+        if (vibrance_ > 0.005f) {
+            // Strong colors stay, pale ones move away from grey. Done once here, so no frame pays for it.
+            for (size_t i = 0; i < base_bytes; i += 4u) {
+                uint8_t* px = &buf_a[i];
+                const float r = px[0], g = px[1], b = px[2], grey = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                const float sat = (std::max({r, g, b}) - std::min({r, g, b})) / 255.0f, k = 1.0f + 0.6f * vibrance_ * (1.0f - sat);
+                px[0] = static_cast<uint8_t>(std::clamp(grey + (r - grey) * k, 0.0f, 255.0f) + 0.5f);
+                px[1] = static_cast<uint8_t>(std::clamp(grey + (g - grey) * k, 0.0f, 255.0f) + 0.5f);
+                px[2] = static_cast<uint8_t>(std::clamp(grey + (b - grey) * k, 0.0f, 255.0f) + 0.5f);
+            }
+        }
         upload_layer_mips(albedo_arr_, l, true, false);
         if (std::fread(buf_a.data(), 1, base_bytes, f) != base_bytes) break;
         upload_layer_mips(normal_arr_, l, false, true);

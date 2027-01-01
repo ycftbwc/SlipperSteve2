@@ -138,7 +138,7 @@ constexpr Option kOptions[] = {
     opt_b(P::Look, "nametag_armor", "Armor under name tags", &C::nametag_armor),
     opt_b(P::Look, "own_nametag", "Own name tag in third person", &C::own_nametag),
     opt_i(P::Look, "saturation", "Saturation", &C::saturation, 0, 200, 5, "%"),
-    opt_i(P::Look, "vibrance", "Vibrance", &C::vibrance, 0, 100, 5, "%", "Makes pale colors stronger without touching the strong ones. Costs no FPS."),
+    opt_i(P::Look, "vibrance", "Vibrance", &C::vibrance, 0, 100, 5, "%", "Makes pale colors of blocks stronger and leaves strong ones alone. Costs no FPS. Applies after a restart."),
     opt_i(P::Look, "brightness", "Brightness", &C::brightness, 0, 100, 5, "%", "Lights up caves and nights. 100% is fullbright."),
     opt_s(P::Look, "mood", "Color mood", &C::mood, kMoods),
     opt_s(P::Look, "time_mode", "Time of day", &C::time_mode, kTimes, "real follows the clock of this computer."),

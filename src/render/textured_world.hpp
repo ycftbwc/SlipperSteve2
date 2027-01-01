@@ -260,6 +260,8 @@ public:
 
     bool init(uint32_t win_w, uint32_t win_h, const std::string& pack_path,
               const std::string& tex_compress, BlockPalette& pal, int shadow_res = 512);
+    /// 0..1, how much pale colors of the block textures are strengthened. Set before init, it costs nothing afterwards.
+    void set_vibrance(float v) { vibrance_ = v; }
     bool init_streaming(uint32_t win_w, uint32_t win_h, const std::string& pack_path,
                         const std::string& tex_compress, BlockPalette& pal, int shadow_res = 512);
     void destroy();
@@ -434,6 +436,7 @@ private:
     uint32_t last_target_fbo_ = 0;
     int32_t anim_remap_[32]{};
     int n_anim_ = 0;
+    float vibrance_ = 0.0f;
 
     uint32_t albedo_arr_ = 0;
     float albedo_aniso_ = 2.0f;

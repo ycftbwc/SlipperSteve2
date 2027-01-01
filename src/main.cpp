@@ -20,7 +20,6 @@
 #include "render/gl_loader.hpp"
 #include "render/hud_renderer.hpp"
 #include "render/panorama.hpp"
-#include "render/shader_cache.hpp"
 #include "net/chat_json.hpp"
 #include "ui/chat_ui.hpp"
 #include "ui/containers.hpp"
@@ -336,6 +335,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
     pal.init_defaults(false);
 
     ss::TexturedWorldRenderer tworld;
+    tworld.set_vibrance(static_cast<float>(cfg.vibrance) * 0.01f);
     if (!tworld.init(window.width(), window.height(), pack_path, cfg.tex_compress, pal, cfg.effective_shadow_res())) {
         std::fprintf(stderr, "[showcase] Failed to initialize TexturedWorldRenderer with %s\n", pack_path.c_str());
         return 1;
@@ -968,6 +968,7 @@ int main(int argc, char** argv) {
     ss::TexturedWorldRenderer tworld;
     ss::ParticleRenderer particles;
     if (use_textured_world) {
+        tworld.set_vibrance(static_cast<float>(cfg.vibrance) * 0.01f);
         if (!tworld.init_streaming(window.width(), window.height(), active_pack_path,
                                    cfg.tex_compress, palette, cfg.effective_shadow_res())) {
             std::fprintf(stderr, "[online] Failed to init TexturedWorldRenderer (%s), falling back to flat\n",
@@ -2545,7 +2546,6 @@ int main(int argc, char** argv) {
                            std::max(outline.max_x, b.max_x), std::max(outline.max_y, b.max_y), std::max(outline.max_z, b.max_z)};
             }
         }
-        ss::gl::set_color_grade(static_cast<float>(cfg.saturation) * 0.01f, static_cast<float>(cfg.vibrance) * 0.005f);
         if (use_textured_world) {
             ss::TexturedFrameParams fp{};
             fp.eye = cam_eye;
@@ -3032,6 +3032,7 @@ int main(int argc, char** argv) {
                 if (menu_blur < 0.02f && !dim) menu_blur = 0.0f;
                 ss::PostEffects::Params pe;
                 pe.motion_blur = (menus.open() || session.inv.any_window_open()) ? 0.0f : static_cast<float>(cfg.motion_blur) * 0.01f;
+                pe.saturation = static_cast<float>(cfg.saturation) * 0.01f;
                 pe.menu_blur = menu_blur;
                 pe.dt = static_cast<float>(dt_s);
                 post_effects.run(window.target_fbo(), window.width(), window.height(), pe);
@@ -3286,7 +3287,9 @@ int main(int argc, char** argv) {
                         char hp_text[16]{};
                         uint32_t hp_col = 0;
                         const bool has_health = cfg.nametag_health && ent.kind == ss::Entity::Kind::PLAYER && ent.health > 0.0f && ent.health < 1000.0f;
-                        const bool hearts = has_health && cfg.nametag_health_style != "number" && hud.gui().has_sprites;
+                        // A row of hearts on everybody in a big lobby hides the lobby, so the far ones get the number
+                        const ss::Vec3 tag_d{nx - cam_eye.x, ny - cam_eye.y, nz - cam_eye.z};
+                        const bool hearts = has_health && cfg.nametag_health_style != "number" && hud.gui().has_sprites && ss::dot(tag_d, tag_d) < 14.0f * 14.0f;
                         if (has_health && (!hearts || cfg.nametag_health_style == "both")) {
                             std::snprintf(hp_text, sizeof(hp_text), "%d", static_cast<int>(std::ceil(ent.health)));
                             const float f = std::clamp(ent.health / 20.0f, 0.0f, 1.0f);

@@ -1031,9 +1031,9 @@ void EntityRenderer::prepare_entities(
     }
 
     // A skin can be a hundred little boxes, so only the nearest few players get them
-    float relief_d2 = crowded ? 49.0f : 144.0f;
+    float relief_d2 = crowded ? 30.0f : 144.0f;
     if (looks_.skin_layers_3d) {
-        constexpr size_t kRaised = 8;
+        const size_t kRaised = crowded ? 5 : 8;
         near_.clear();
         for (const auto& [eid, e] : entities.entities) {
             if (e.kind != Entity::Kind::PLAYER || eid == self_eid) continue;
@@ -1041,7 +1041,7 @@ void EntityRenderer::prepare_entities(
             if (const float d2 = dx * dx + dy * dy + dz * dz; d2 < relief_d2) near_.push_back(d2);
         }
         if (near_.size() > kRaised) {
-            std::nth_element(near_.begin(), near_.begin() + kRaised, near_.end());
+            std::nth_element(near_.begin(), near_.begin() + static_cast<ptrdiff_t>(kRaised), near_.end());
             relief_d2 = near_[kRaised];
         }
     }
@@ -1088,6 +1088,8 @@ void EntityRenderer::prepare_entities(
 
         EntityModelInput in = model_input(e, p);
         in.lod = (d2 > lod2_d2) ? 2 : ((d2 > lod1_d2) ? 1 : 0);
+        // Knees and elbows double the boxes of a limb, and from further away nobody sees them
+        if (crowded && d2 > 81.0f) in.joints = false;
         if (e.kind == Entity::Kind::PROJECTILE || e.kind == Entity::Kind::OTHER) in.head_yaw = std::atan2(dx, -dz);
         if (is_player && looks_.skin_layers_3d && d2 < relief_d2 && detail_staging_.size() < kMaxDetail) {
             in.relief = relief_for(in.skin_layer, in.slim);
