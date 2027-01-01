@@ -3357,7 +3357,7 @@ void test_inventory_drag_and_skins() {
     inv.drag_split({12, 13}, true, wires);      // right button: one each
     SS_CHECK(inv.player_slots[12].count == 1 && inv.player_slots[13].count == 1 && inv.cursor_item.count == 3);
     ss::InventoryClickWire w;
-    SS_CHECK(inv.click_slot(9, 0, 6, w));       // double click collects everything of the same kind
+    SS_CHECK(inv.click_slot(20, 0, 6, w));      // double click: the first one emptied the slot, the second collects the rest
     SS_CHECK(inv.cursor_item.count == 14);
 
     ss::ItemStack sword = stack(276, 1);

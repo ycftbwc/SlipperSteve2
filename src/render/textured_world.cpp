@@ -1351,10 +1351,10 @@ void main() {
             float f1 = 1.0 - max(dot(N, V), 0.02);
             float f2 = f1 * f1;
             vec3 R = reflect(-V, N);
-            vec3 tintAbs = mix(vec3(0.012, 0.075, 0.17), vec3(0.055, 0.24, 0.39), absorb.g);
+            vec3 tintAbs = mix(vec3(0.008, 0.070, 0.17), vec3(0.030, 0.235, 0.36), absorb.g);
             vec3 deepWater = tintAbs * (vAmb * 1.65 + uSunColor * sunVis * 0.28 + blockCol * 0.22);
             vec3 baseWater = deepWater * (0.92 + 0.16 * w.r) + vTintLin * ((vAmb + uSunColor * (sunVis * ndl * 0.50)) * 0.14);
-            float wFres = clamp(0.08 + 0.68 * (f2 * f2), 0.08, 0.76);
+            float wFres = clamp(0.06 + 0.80 * (f2 * f2), 0.06, 0.84);
             vec3 reflCol = mix(uSkyHorizon * 0.92, uSkyZenith * 1.12, clamp(R.y * 1.2, 0.0, 1.0));
             vec3 H = normalize(uSunDir + V);
             float ndh = max(dot(N, H), 0.0);
@@ -1362,7 +1362,7 @@ void main() {
             float sunGlint = (0.00291 / max(d * d, 1e-4)) * ndl * sunVis;
             lit = mix(baseWater, reflCol, wFres) + uSunColor * min(sunGlint, 1.8) + blockCol * 0.10;
             lit = mix(lit, vec3(0.92, 0.96, 1.0) * (vAmb * 1.1 + uSunColor * sunVis * 0.45), foam * 0.74);
-            outAlpha = clamp(mix(0.32, 0.88, clamp(1.0 - absorb.b + wFres * 0.52, 0.0, 1.0)) + foam * 0.36, 0.0, 0.94);
+            outAlpha = clamp(mix(0.44, 0.92, clamp(1.0 - absorb.b + wFres * 0.52, 0.0, 1.0)) + foam * 0.36, 0.0, 0.94);
         }
     } else {
         vec4 alb = texture(uAlbedoArray, vUVLayer);
@@ -2841,7 +2841,7 @@ void compute_sun_and_sky(float time_ticks, int dim, float wetness, float snow_am
         sky_zen = night_zen * (1 - day_factor) + zen * day_factor;
         sky_hor = night_hor * (1 - day_factor) + hor * day_factor;
         // Strong enough that a sunlit face shows about the pack's own color, not a washed-out one
-        const Vec3 day_sun{1.66f, 1.56f, 1.40f};
+        const Vec3 day_sun{1.72f, 1.55f, 1.30f};
         const Vec3 gold_sun{2.10f, 0.95f, 0.38f};
         sun_col = (day_sun * (1 - sunset) + gold_sun * sunset) * day_factor;
         ground_col = Vec3{0.14f, 0.13f, 0.10f} * day_factor + Vec3{0.01f, 0.012f, 0.02f};

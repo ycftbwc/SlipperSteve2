@@ -452,7 +452,7 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
         fp.eye = eye;
         fp.view_proj = vp;
         fp.time_sec = t_sec;
-        fp.time_of_day = cfg.time_of_day;
+        fp.time_of_day = game_time(cfg, nullptr);
         fp.render_dist_blocks = 128.0f;
         fp.fxaa = cfg.fxaa;
         fp.clouds_enabled = cfg.clouds;
