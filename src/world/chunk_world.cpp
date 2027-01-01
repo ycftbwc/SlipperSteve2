@@ -83,6 +83,14 @@ void ChunkWorld::unload_chunk(int32_t cx, int32_t cz) {
     ++edit_version_;
 }
 
+void ChunkWorld::mark_all_dirty() {
+    for (auto& [pos, col] : chunks_) {
+        for (int sy = 0; sy < 16; ++sy) {
+            if (col.sections[sy]) col.dirty_mask |= static_cast<uint16_t>(1u << sy);
+        }
+    }
+}
+
 void ChunkWorld::mark_dirty_with_neighbors(int32_t cx, int32_t sy, int32_t cz) {
     if (auto it = chunks_.find({cx, cz}); it != chunks_.end()) {
         it->second.dirty_mask |= static_cast<uint16_t>(1u << sy);

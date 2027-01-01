@@ -69,6 +69,7 @@ public:
     bool is_sprinting = false;
     bool is_sneaking = false;
     bool in_water = false;
+    float max_health = 20.0f;  // generic.maxHealth, only for the heart display
     bool in_lava = false;
     bool in_web = false;
     int jump_ticks = 0;

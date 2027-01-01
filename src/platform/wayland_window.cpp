@@ -5,6 +5,7 @@
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <poll.h>
 #include <sys/mman.h>
@@ -55,18 +56,16 @@ void frame_callback_done(void* data, wl_callback*, uint32_t) {
 const wl_callback_listener kFrameCallbackListener = {frame_callback_done};
 
 void xdg_top_configure(void* data, xdg_toplevel*, int32_t w, int32_t h, wl_array* states) {
-    bool activated = false;
+    bool activated = false, fullscreen = false;
     if (states) {
         const auto* begin = static_cast<const uint32_t*>(states->data);
         const size_t n = states->size / sizeof(uint32_t);
         for (size_t i = 0; i < n; ++i) {
-            if (begin[i] == XDG_TOPLEVEL_STATE_ACTIVATED) {
-                activated = true;
-                break;
-            }
+            activated |= begin[i] == XDG_TOPLEVEL_STATE_ACTIVATED;
+            fullscreen |= begin[i] == XDG_TOPLEVEL_STATE_FULLSCREEN;
         }
     }
-    static_cast<WaylandWindow*>(data)->handle_xdg_toplevel_configure(w, h, activated, states != nullptr);
+    static_cast<WaylandWindow*>(data)->handle_xdg_toplevel_configure(w, h, activated, fullscreen, states != nullptr);
 }
 void xdg_top_close(void* data, xdg_toplevel*) {
     static_cast<WaylandWindow*>(data)->handle_xdg_toplevel_close();
@@ -82,21 +81,64 @@ const wl_seat_listener kSeatListener = {seat_caps, seat_name};
 void kb_keymap(void* data, wl_keyboard*, uint32_t fmt, int32_t fd, uint32_t size) {
     static_cast<WaylandWindow*>(data)->handle_keyboard_keymap(fmt, fd, size);
 }
-void kb_enter(void* data, wl_keyboard*, uint32_t, wl_surface*, wl_array*) {
-    static_cast<WaylandWindow*>(data)->handle_keyboard_enter();
+void kb_enter(void* data, wl_keyboard*, uint32_t serial, wl_surface*, wl_array* keys) {
+    static_cast<WaylandWindow*>(data)->handle_keyboard_enter(serial, keys);
 }
 void kb_leave(void* data, wl_keyboard*, uint32_t, wl_surface*) {
     static_cast<WaylandWindow*>(data)->handle_keyboard_leave();
 }
-void kb_key(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t state) {
-    static_cast<WaylandWindow*>(data)->handle_keyboard_key(key, state);
+void kb_key(void* data, wl_keyboard*, uint32_t serial, uint32_t, uint32_t key, uint32_t state) {
+    static_cast<WaylandWindow*>(data)->handle_keyboard_key(serial, key, state);
 }
 void kb_mods(void* data, wl_keyboard*, uint32_t, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t grp) {
     static_cast<WaylandWindow*>(data)->handle_keyboard_modifiers(dep, lat, lock, grp);
 }
-void kb_repeat(void*, wl_keyboard*, int32_t, int32_t) {}
+void kb_repeat(void* data, wl_keyboard*, int32_t rate, int32_t delay) {
+    static_cast<WaylandWindow*>(data)->handle_keyboard_repeat_info(rate, delay);
+}
 const wl_keyboard_listener kKeyboardListener = {
     kb_keymap, kb_enter, kb_leave, kb_key, kb_mods, kb_repeat};
+
+// Clipboard. Drag and drop is ignored.
+void offer_mime(void* data, wl_data_offer* offer, const char* mime) {
+    static_cast<WaylandWindow*>(data)->handle_data_offer_mime(offer, mime);
+}
+void offer_source_actions(void*, wl_data_offer*, uint32_t) {}
+void offer_action(void*, wl_data_offer*, uint32_t) {}
+const wl_data_offer_listener kDataOfferListener = {offer_mime, offer_source_actions, offer_action};
+
+void dev_offer(void* data, wl_data_device*, wl_data_offer* offer) {
+    wl_data_offer_add_listener(offer, &kDataOfferListener, data);
+    static_cast<WaylandWindow*>(data)->handle_data_offer(offer);
+}
+void dev_enter(void*, wl_data_device*, uint32_t, wl_surface*, wl_fixed_t, wl_fixed_t, wl_data_offer*) {}
+void dev_leave(void*, wl_data_device*) {}
+void dev_motion(void*, wl_data_device*, uint32_t, wl_fixed_t, wl_fixed_t) {}
+void dev_drop(void*, wl_data_device*) {}
+void dev_selection(void* data, wl_data_device*, wl_data_offer* offer) {
+    static_cast<WaylandWindow*>(data)->handle_selection(offer);
+}
+const wl_data_device_listener kDataDeviceListener = {dev_offer, dev_enter, dev_leave, dev_motion, dev_drop, dev_selection};
+
+void src_target(void*, wl_data_source*, const char*) {}
+void src_send(void* data, wl_data_source*, const char* mime, int32_t fd) {
+    static_cast<WaylandWindow*>(data)->handle_data_source_send(mime, fd);
+}
+void src_cancelled(void* data, wl_data_source* src) {
+    static_cast<WaylandWindow*>(data)->handle_data_source_cancelled(src);
+}
+void src_dnd_drop(void*, wl_data_source*) {}
+void src_dnd_done(void*, wl_data_source*) {}
+void src_action(void*, wl_data_source*, uint32_t) {}
+const wl_data_source_listener kDataSourceListener = {src_target, src_send, src_cancelled, src_dnd_drop, src_dnd_done, src_action};
+
+constexpr const char* kTextMimes[] = {"text/plain;charset=utf-8", "text/plain", "UTF8_STRING"};
+bool is_text_mime(const char* mime) {
+    for (const char* m : kTextMimes) {
+        if (std::strcmp(m, mime) == 0) return true;
+    }
+    return false;
+}
 
 void ptr_enter(void* data, wl_pointer*, uint32_t serial, wl_surface*, wl_fixed_t sx, wl_fixed_t sy) {
     static_cast<WaylandWindow*>(data)->handle_pointer_enter(
@@ -314,6 +356,9 @@ void WaylandWindow::handle_registry_global(wl_registry* reg, uint32_t name, cons
         seat_ = static_cast<wl_seat*>(
             wl_registry_bind(reg, name, &wl_seat_interface, std::min(ver, 5u)));
         wl_seat_add_listener(seat_, &kSeatListener, this);
+    } else if (std::strcmp(iface, wl_data_device_manager_interface.name) == 0) {
+        data_mgr_ = static_cast<wl_data_device_manager*>(
+            wl_registry_bind(reg, name, &wl_data_device_manager_interface, std::min(ver, 3u)));
     } else if (std::strcmp(iface, zwp_relative_pointer_manager_v1_interface.name) == 0) {
         rel_ptr_mgr_ = static_cast<zwp_relative_pointer_manager_v1*>(
             wl_registry_bind(reg, name, &zwp_relative_pointer_manager_v1_interface, 1u));
@@ -434,7 +479,8 @@ void WaylandWindow::handle_seat_capabilities(uint32_t caps) {
     }
 }
 
-void WaylandWindow::handle_xdg_toplevel_configure(int32_t w, int32_t h, bool activated, bool has_states) {
+void WaylandWindow::handle_xdg_toplevel_configure(int32_t w, int32_t h, bool activated, bool fullscreen, bool has_states) {
+    if (has_states) fullscreen_ = fullscreen;
     if (w > 0 && h > 0) {
         pending_width_ = w;
         pending_height_ = h;
@@ -495,18 +541,33 @@ void WaylandWindow::handle_keyboard_keymap(uint32_t format, int32_t fd, uint32_t
     xkb_state_ = st;
 }
 
-void WaylandWindow::handle_keyboard_enter() {
+void WaylandWindow::handle_keyboard_enter(uint32_t serial, const wl_array* keys) {
     keyboard_focused_ = true;
     focus_known_ = true;
+    last_input_serial_ = serial;
+    // Keys already held when the window gets focus keep working, like W while switching back
+    if (keys) {
+        const auto* k = static_cast<const uint32_t*>(keys->data);
+        for (size_t i = 0; i < keys->size / sizeof(uint32_t); ++i) {
+            if (k[i] < 512u && k[i] != KEY_ESC) keys_down_[k[i]] = true;
+        }
+    }
+}
+
+void WaylandWindow::handle_keyboard_repeat_info(int32_t rate, int32_t delay) {
+    repeat_rate_ = std::clamp(rate, 0, 100);
+    repeat_delay_ms_ = std::clamp(delay, 100, 2000);
 }
 
 void WaylandWindow::handle_keyboard_leave() {
     keyboard_focused_ = false;
     focus_known_ = true;
+    repeat_key_ = 0;
     std::memset(keys_down_, 0, sizeof(keys_down_));
 }
 
-void WaylandWindow::handle_keyboard_key(uint32_t key, uint32_t state) {
+void WaylandWindow::handle_keyboard_key(uint32_t serial, uint32_t key, uint32_t state) {
+    last_input_serial_ = serial;
     const bool pressed = (state == WL_KEYBOARD_KEY_STATE_PRESSED);
     if (key < 512) {
         keys_down_[key] = pressed;
@@ -522,13 +583,141 @@ void WaylandWindow::handle_keyboard_key(uint32_t key, uint32_t state) {
     }
     key_events_.push_back(ev);
 
-    if (pressed && key == KEY_ESC && !chat_open_ && !ui_open_) {
-        if (pointer_locked_ || locked_ptr_) {
-            user_paused_unlock_ = true;
-            unlock_pointer();
-        } else {
-            should_close_ = true;
+    if (pressed && xkb_keymap_ && xkb_keymap_key_repeats(xkb_keymap_, key + 8u)) {
+        repeat_key_ = key;
+        repeat_next_ns_ = now_ns() + static_cast<uint64_t>(repeat_delay_ms_) * 1000000ULL;
+    } else if (key == repeat_key_) {
+        repeat_key_ = 0;
+    }
+}
+
+void WaylandWindow::emit_key_repeats() {
+    if (!text_input_ || repeat_key_ == 0u || repeat_rate_ <= 0 || !xkb_state_) return;
+    const uint64_t now = now_ns();
+    if (now < repeat_next_ns_) return;
+    KeyEvent ev{};
+    ev.evdev_code = repeat_key_;
+    ev.pressed = true;
+    ev.repeat = true;
+    xkb_state_key_get_utf8(xkb_state_, repeat_key_ + 8u, ev.utf8, sizeof(ev.utf8));
+    const uint64_t step = 1000000000ULL / static_cast<uint64_t>(repeat_rate_);
+    // At most a few per frame, so a stall does not type a burst
+    for (int i = 0; i < 4 && now >= repeat_next_ns_; ++i) {
+        key_events_.push_back(ev);
+        repeat_next_ns_ += step;
+    }
+    repeat_next_ns_ = std::max(repeat_next_ns_, now);
+}
+
+std::string WaylandWindow::key_symbol(uint32_t evdev_code) const {
+    if (!xkb_keymap_) return {};
+    xkb_state* clean = xkb_state_new(xkb_keymap_);  // without the modifiers held right now
+    if (!clean) return {};
+    if (xkb_state_) {
+        xkb_state_update_mask(clean, 0, 0, 0, 0, 0, xkb_state_serialize_layout(xkb_state_, XKB_STATE_LAYOUT_EFFECTIVE));
+    }
+    const xkb_keysym_t sym = xkb_keysym_to_upper(xkb_state_key_get_one_sym(clean, evdev_code + 8u));
+    xkb_state_unref(clean);
+    char buf[8]{};
+    const int n = xkb_keysym_to_utf8(sym, buf, sizeof(buf));
+    if (n <= 1 || static_cast<unsigned char>(buf[0]) <= 0x20u || buf[0] == 0x7F) return {};
+    return buf;
+}
+
+void WaylandWindow::handle_data_offer(wl_data_offer* offer) {
+    if (pending_offer_ && pending_offer_ != selection_offer_) wl_data_offer_destroy(pending_offer_);
+    pending_offer_ = offer;
+    pending_offer_has_text_ = false;
+}
+
+void WaylandWindow::handle_data_offer_mime(wl_data_offer* offer, const char* mime) {
+    if (offer == pending_offer_ && mime && is_text_mime(mime)) pending_offer_has_text_ = true;
+}
+
+void WaylandWindow::handle_selection(wl_data_offer* offer) {
+    if (selection_offer_ && selection_offer_ != offer) wl_data_offer_destroy(selection_offer_);
+    selection_offer_ = offer;
+    selection_has_text_ = offer && offer == pending_offer_ && pending_offer_has_text_;
+    if (offer == pending_offer_) pending_offer_ = nullptr;
+}
+
+void WaylandWindow::handle_data_source_send(const char*, int32_t fd) {
+    size_t done = 0;
+    while (done < copied_text_.size()) {
+        struct pollfd pfd{fd, POLLOUT, 0};
+        if (poll(&pfd, 1, 200) <= 0) break;
+        const ssize_t n = write(fd, copied_text_.data() + done, copied_text_.size() - done);
+        if (n <= 0) break;
+        done += static_cast<size_t>(n);
+    }
+    close(fd);
+}
+
+void WaylandWindow::handle_data_source_cancelled(wl_data_source* src) {
+    wl_data_source_destroy(src);
+    if (src == data_source_) data_source_ = nullptr;
+}
+
+std::string WaylandWindow::clipboard_text() {
+    if (data_source_) return copied_text_;  // asking ourselves over the wire would wait for our own event loop
+    if (!selection_offer_ || !selection_has_text_) return {};
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC | O_NONBLOCK) != 0) return {};
+    wl_data_offer_receive(selection_offer_, kTextMimes[0], fds[1]);
+    wl_display_flush(display_);
+    close(fds[1]);
+    std::string out;
+    char buf[1024];
+    const uint64_t deadline = monotonic_ms() + 300u;
+    while (out.size() < 8192u) {
+        const uint64_t now = monotonic_ms();
+        struct pollfd pfd{fds[0], POLLIN, 0};
+        if (now >= deadline || poll(&pfd, 1, static_cast<int>(deadline - now)) <= 0) break;
+        const ssize_t n = read(fds[0], buf, sizeof(buf));
+        if (n <= 0) break;
+        out.append(buf, static_cast<size_t>(n));
+    }
+    close(fds[0]);
+    return out;
+}
+
+void WaylandWindow::set_clipboard_text(const std::string& text) {
+    copied_text_ = text;
+    if (!data_mgr_ || !data_device_) return;
+    if (data_source_) wl_data_source_destroy(data_source_);
+    data_source_ = wl_data_device_manager_create_data_source(data_mgr_);
+    if (!data_source_) return;
+    wl_data_source_add_listener(data_source_, &kDataSourceListener, this);
+    for (const char* m : kTextMimes) wl_data_source_offer(data_source_, m);
+    wl_data_device_set_selection(data_device_, data_source_, last_input_serial_);
+    wl_display_flush(display_);
+}
+
+void WaylandWindow::set_fullscreen(bool on) {
+    fullscreen_ = on;
+    if (!xdg_toplevel_) return;
+    if (on) xdg_toplevel_set_fullscreen(xdg_toplevel_, nullptr);
+    else xdg_toplevel_unset_fullscreen(xdg_toplevel_);
+    wl_display_flush(display_);
+}
+
+void WaylandWindow::set_present_mode(bool vsync, bool pace, bool tearing) {
+    if (headless_ || !egl_display_) return;
+    const bool pacing = vsync && pace;
+    if (pacing_ && !pacing && frame_callback_) {
+        wl_callback_destroy(frame_callback_);
+        frame_callback_ = nullptr;
+    }
+    pacing_ = pacing;
+    eglSwapInterval(egl_display_, (vsync && !pacing_) ? 1 : 0);
+    if (tearing && !vsync && tearing_mgr_ && !tearing_control_) {
+        tearing_control_ = wp_tearing_control_manager_v1_get_tearing_control(tearing_mgr_, surface_);
+        if (tearing_control_) {
+            wp_tearing_control_v1_set_presentation_hint(tearing_control_, WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC);
         }
+    } else if ((!tearing || vsync) && tearing_control_) {
+        wp_tearing_control_v1_destroy(tearing_control_);
+        tearing_control_ = nullptr;
     }
 }
 
@@ -542,6 +731,7 @@ static int button_to_idx(uint32_t button) {
     if (button == BTN_LEFT) return 0;
     if (button == BTN_RIGHT) return 1;
     if (button == BTN_MIDDLE) return 2;
+    if (button > BTN_MIDDLE && button <= BTN_TASK) return 3 + static_cast<int>(button - BTN_SIDE);
     return -1;
 }
 
@@ -573,6 +763,7 @@ void WaylandWindow::handle_pointer_motion(double sx, double sy) {
 
 void WaylandWindow::handle_pointer_button(uint32_t serial, uint32_t button, uint32_t state) {
     last_pointer_serial_ = serial;
+    last_input_serial_ = serial;
     const bool pressed = (state == WL_POINTER_BUTTON_STATE_PRESSED);
     const int idx = button_to_idx(button);
     if (idx >= 0) {
@@ -992,6 +1183,11 @@ bool WaylandWindow::create(const Config& cfg) {
     wl_display_roundtrip(display_);
     wl_display_roundtrip(display_);
 
+    if (data_mgr_ && seat_) {
+        data_device_ = wl_data_device_manager_get_data_device(data_mgr_, seat_);
+        wl_data_device_add_listener(data_device_, &kDataDeviceListener, this);
+    }
+
     if (!compositor_ || !xdg_wm_base_) {
         std::fprintf(stderr, "Wayland missing compositor or xdg_wm_base\n");
         return false;
@@ -1012,6 +1208,7 @@ bool WaylandWindow::create(const Config& cfg) {
 
     if (cfg.fullscreen) {
         xdg_toplevel_set_fullscreen(xdg_toplevel_, nullptr);
+        fullscreen_ = true;
     }
 
     if (cfg.tearing && !cfg.vsync && tearing_mgr_) {
@@ -1221,6 +1418,7 @@ void WaylandWindow::poll_events() {
         }
         wl_display_dispatch_pending(display_);
     }
+    emit_key_repeats();
 }
 
 void WaylandWindow::wait_events_timeout_ms(int timeout_ms) {
@@ -1393,6 +1591,15 @@ void WaylandWindow::destroy() {
         wl_surface_destroy(surface_);
         surface_ = nullptr;
     }
+    if (data_source_) wl_data_source_destroy(data_source_);
+    if (pending_offer_) wl_data_offer_destroy(pending_offer_);
+    if (selection_offer_) wl_data_offer_destroy(selection_offer_);
+    if (data_device_) wl_data_device_destroy(data_device_);
+    if (data_mgr_) wl_data_device_manager_destroy(data_mgr_);
+    data_source_ = nullptr;
+    pending_offer_ = selection_offer_ = nullptr;
+    data_device_ = nullptr;
+    data_mgr_ = nullptr;
     if (rel_ptr_) {
         zwp_relative_pointer_v1_destroy(rel_ptr_);
         rel_ptr_ = nullptr;

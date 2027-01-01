@@ -1,6 +1,7 @@
 #include "game/hud_state.hpp"
 
 #include "net/byte_buf.hpp"
+#include "net/chat_format.hpp"
 #include "net/chat_json.hpp"
 #include "net/protocol47.hpp"
 
@@ -132,34 +133,53 @@ void HudState::clear() {
     uuid_cache.clear();
     tab_header.clear();
     tab_footer.clear();
+    tab_header_fmt.clear();
+    tab_footer_fmt.clear();
     objectives.clear();
+    list_objective.clear();
+    below_objective.clear();
     teams.clear();
     member_to_team.clear();
     sidebar_objective.clear();
     actionbar_text.clear();
+    actionbar_fmt.clear();
     actionbar_until_ns = 0;
     title_text.clear();
     subtitle_text.clear();
+    title_fmt.clear();
+    subtitle_fmt.clear();
     title_until_ns = 0;
+    title_start_ns = 0;
     title_stay_ticks = 70;
+    title_fade_in = 10;
+    title_stay = 70;
+    title_fade_out = 20;
     ++sidebar_version;
     ++tab_version;
 }
 
 void HudState::on_respawn() {
     actionbar_text.clear();
+    actionbar_fmt.clear();
     actionbar_until_ns = 0;
     title_text.clear();
     subtitle_text.clear();
+    title_fmt.clear();
+    subtitle_fmt.clear();
     title_until_ns = 0;
+    title_start_ns = 0;
     title_stay_ticks = 70;
+    title_fade_in = 10;
+    title_stay = 70;
+    title_fade_out = 20;
     ++sidebar_version;
     ++tab_version;
 }
 
 void HudState::set_actionbar(std::string_view text, uint64_t now_ns_val) {
-    actionbar_text.assign(text);
-    actionbar_until_ns = now_ns_val + 2500000000ULL;
+    actionbar_fmt.assign(text);
+    actionbar_text = strip_mc_formatting(text);
+    actionbar_until_ns = now_ns_val + 3000000000ULL;  // GuiIngame.setRecordPlaying: 60 ticks
 }
 
 bool HudState::handle_packet(int32_t id, const uint8_t* data, size_t size, uint64_t now_ns_val) {
@@ -211,6 +231,7 @@ bool HudState::handle_packet(int32_t id, const uint8_t* data, size_t size, uint6
                     dst->gamemode = gm;
                     dst->ping_ms = ping;
                     dst->display_name = std::move(clean_disp);
+                    dst->display_fmt = has_disp ? chat_or_plain_formatted(disp_json) : std::string();
                     dst->display_color = dcol;
                     if (!dst->name.empty() || dcol >= 0 || !textures.skin.empty()) {
                         auto& cached = uuid_cache[uuid];
@@ -234,6 +255,7 @@ bool HudState::handle_packet(int32_t id, const uint8_t* data, size_t size, uint6
                     const int8_t dcol = has_disp ? static_cast<int8_t>(extract_chat_color_code(disp_json)) : -1;
                     if (auto it = find_or_end(); it != tab_players.end()) {
                         it->display_name = has_disp ? decode_chat_or_plain(disp_json) : it->name;
+                        it->display_fmt = has_disp ? chat_or_plain_formatted(disp_json) : std::string();
                         it->display_color = dcol;
                     }
                     if (auto cit = uuid_cache.find(uuid); cit != uuid_cache.end()) {
@@ -253,6 +275,8 @@ bool HudState::handle_packet(int32_t id, const uint8_t* data, size_t size, uint6
             if (r.read_string(hdr) && r.read_string(ftr)) {
                 tab_header = decode_chat_or_plain(hdr);
                 tab_footer = decode_chat_or_plain(ftr);
+                tab_header_fmt = chat_or_plain_formatted(hdr);
+                tab_footer_fmt = chat_or_plain_formatted(ftr);
                 ++tab_version;
             }
             return true;
@@ -263,7 +287,9 @@ bool HudState::handle_packet(int32_t id, const uint8_t* data, size_t size, uint6
             if (!r.read_string(name) || !r.read_i8(action)) return true;
             if (action == 1) {
                 objectives.erase(name);
-                if (sidebar_objective == name) sidebar_objective.clear();
+                for (std::string* shown : {&sidebar_objective, &list_objective, &below_objective}) {
+                    if (*shown == name) shown->clear();
+                }
                 ++sidebar_version;
             } else if (action == 0 || action == 2) {
                 std::string disp, type;
@@ -271,6 +297,8 @@ bool HudState::handle_packet(int32_t id, const uint8_t* data, size_t size, uint6
                     auto& obj = objectives[name];
                     obj.name = name;
                     obj.display_text = decode_chat_or_plain(disp);
+                    obj.display_fmt = chat_or_plain_formatted(disp);
+                    obj.hearts = type == "hearts";
                     ++sidebar_version;
                 }
             }
@@ -304,10 +332,10 @@ bool HudState::handle_packet(int32_t id, const uint8_t* data, size_t size, uint6
             int8_t pos = 0;
             std::string obj_name;
             if (r.read_i8(pos) && r.read_string(obj_name)) {
-                if (pos == 1) {
-                    sidebar_objective = obj_name;
-                    ++sidebar_version;
-                }
+                if (pos == 0) list_objective = obj_name;
+                else if (pos == 1) sidebar_objective = obj_name;
+                else if (pos == 2) below_objective = obj_name;
+                ++sidebar_version;
             }
             return true;
         }
@@ -338,6 +366,7 @@ bool HudState::handle_packet(int32_t id, const uint8_t* data, size_t size, uint6
                 }
                 tm.prefix = prefix;
                 tm.suffix = suffix;
+                tm.nametag_visibility = ntvis;
                 const int pcol = parse_mc_color_code(prefix);
                 if (pcol >= 0) {
                     tm.color = static_cast<int8_t>(pcol);
@@ -380,24 +409,40 @@ bool HudState::handle_packet(int32_t id, const uint8_t* data, size_t size, uint6
             if (!r.read_varint(action)) return true;
             if (action == 0 || action == 1) {
                 std::string raw;
-                if (r.read_string(raw)) {
-                    if (action == 0) {
-                        title_text = decode_chat_or_plain(raw);
-                        title_until_ns = now_ns_val + static_cast<uint64_t>(std::max(20, title_stay_ticks)) * 50000000ULL;
-                    } else {
-                        subtitle_text = decode_chat_or_plain(raw);
-                        title_until_ns = now_ns_val + static_cast<uint64_t>(std::max(20, title_stay_ticks)) * 50000000ULL;
-                    }
+                if (!r.read_string(raw)) return true;
+                if (action == 0) {
+                    // Only the title starts the clock; a subtitle waits for it
+                    title_text = decode_chat_or_plain(raw);
+                    title_fmt = chat_or_plain_formatted(raw);
+                    title_start_ns = now_ns_val;
+                    title_until_ns = now_ns_val + static_cast<uint64_t>(std::max(1, title_stay_ticks)) * 50000000ULL;
+                } else {
+                    subtitle_text = decode_chat_or_plain(raw);
+                    subtitle_fmt = chat_or_plain_formatted(raw);
                 }
             } else if (action == 2) {
                 int32_t fi = 10, st = 70, fo = 20;
                 if (r.read_i32(fi) && r.read_i32(st) && r.read_i32(fo)) {
-                    title_stay_ticks = std::clamp(fi + st + fo, 20, 400);
+                    title_fade_in = std::clamp(fi, 0, 1200);
+                    title_stay = std::clamp(st, 0, 72000);
+                    title_fade_out = std::clamp(fo, 0, 1200);
+                    title_stay_ticks = title_fade_in + title_stay + title_fade_out;
+                    if (title_until_ns > now_ns_val) {
+                        title_until_ns = title_start_ns + static_cast<uint64_t>(title_stay_ticks) * 50000000ULL;
+                    }
                 }
             } else if (action == 3 || action == 4) {
                 title_text.clear();
                 subtitle_text.clear();
+                title_fmt.clear();
+                subtitle_fmt.clear();
                 title_until_ns = 0;
+                if (action == 4) {
+                    title_fade_in = 10;
+                    title_stay = 70;
+                    title_fade_out = 20;
+                    title_stay_ticks = 100;
+                }
             }
             return true;
         }
@@ -491,6 +536,83 @@ std::string HudState::team_prefix_for(std::string_view player_name) const {
     return clean;
 }
 
+const ScoreboardTeam* HudState::team_of(std::string_view entry) const {
+    const auto mit = member_to_team.find(std::string(entry));
+    if (mit == member_to_team.end()) return nullptr;
+    const auto tit = teams.find(mit->second);
+    return tit == teams.end() ? nullptr : &tit->second;
+}
+
+std::string HudState::formatted_name(std::string_view entry) const {
+    const ScoreboardTeam* t = team_of(entry);
+    if (!t) return std::string(entry);
+    std::string s = t->prefix;
+    s += entry;
+    s += t->suffix;
+    return s;
+}
+
+bool HudState::nametag_visible(std::string_view entry, std::string_view viewer) const {
+    const ScoreboardTeam* t = team_of(entry);
+    if (!t) return true;
+    const std::string& v = t->nametag_visibility;
+    if (v == "never") return false;
+    if (v != "hideForOtherTeams" && v != "hideForOwnTeam") return true;
+    const ScoreboardTeam* mine = team_of(viewer);
+    if (!mine) return true;
+    return (mine == t) == (v == "hideForOtherTeams");
+}
+
+void HudState::build_tab_rows(std::vector<TabRow>& out) const {
+    out.clear();
+    const ScoreboardObjective* obj = nullptr;
+    if (const auto it = objectives.find(list_objective); it != objectives.end()) obj = &it->second;
+    struct Key {
+        bool spectator;
+        std::string_view team, name;
+    };
+    std::vector<std::pair<Key, const TabPlayer*>> order;
+    order.reserve(tab_players.size());
+    for (const TabPlayer& tp : tab_players) {
+        const ScoreboardTeam* t = team_of(tp.name);
+        order.push_back({{tp.gamemode == 3, t ? std::string_view(t->name) : std::string_view(), tp.name}, &tp});
+    }
+    // GuiPlayerTabOverlay.PlayerComparator
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) {
+        if (a.first.spectator != b.first.spectator) return !a.first.spectator;
+        if (a.first.team != b.first.team) return a.first.team < b.first.team;
+        return a.first.name < b.first.name;
+    });
+    if (order.size() > 80u) order.resize(80u);
+    out.reserve(order.size());
+    for (const auto& [key, tp] : order) {
+        TabRow row{tp, tp->display_fmt.empty() ? formatted_name(tp->name) : tp->display_fmt, 0};
+        if (obj) {
+            if (const auto it = obj->scores.find(tp->name); it != obj->scores.end()) row.score = it->second;
+        }
+        out.push_back(std::move(row));
+    }
+}
+
+bool HudState::below_name(std::string_view entry, int32_t& score, std::string& label) const {
+    const auto it = objectives.find(below_objective);
+    if (below_objective.empty() || it == objectives.end()) return false;
+    const auto sc = it->second.scores.find(std::string(entry));
+    score = sc == it->second.scores.end() ? 0 : sc->second;
+    label = it->second.display_fmt;
+    return true;
+}
+
+float HudState::title_alpha(uint64_t now) const {
+    if (title_fmt.empty() || now >= title_until_ns) return 0.0f;
+    const double t = static_cast<double>(now - std::min(now, title_start_ns)) / 50000000.0;
+    const double left = static_cast<double>(title_until_ns - now) / 50000000.0;
+    double a = 1.0;
+    if (title_fade_in > 0) a = std::min(a, t / title_fade_in);
+    if (title_fade_out > 0) a = std::min(a, left / title_fade_out);
+    return static_cast<float>(std::clamp(a, 0.0, 1.0));
+}
+
 void HudState::build_sidebar(std::string& out_title, std::vector<SidebarLine>& out_lines) const {
     out_title.clear();
     out_lines.clear();
@@ -507,11 +629,12 @@ void HudState::build_sidebar(std::string& out_title, std::vector<SidebarLine>& o
                 full = tit->second.prefix + entry + tit->second.suffix;
             }
         }
-        out_lines.push_back({strip_mc_formatting(full), score});
+        // Entries starting with '#' are hidden by convention
+        if (!entry.empty() && entry[0] == '#') continue;
+        out_lines.push_back({strip_mc_formatting(full), score, std::move(full)});
     }
-    std::sort(out_lines.begin(), out_lines.end(), [](const SidebarLine& a, const SidebarLine& b) {
-        if (a.score != b.score) return a.score > b.score;
-        return a.text < b.text;
+    std::stable_sort(out_lines.begin(), out_lines.end(), [](const SidebarLine& a, const SidebarLine& b) {
+        return a.score > b.score;
     });
     if (out_lines.size() > 15u) out_lines.resize(15u);
 }

@@ -81,6 +81,8 @@ public:
         return tcp_rtt_ms_.load(std::memory_order_relaxed);
     }
     NetStats stats() const;
+    /// What the server wrote when it closed the connection, formatted; empty for a network error.
+    std::string kick_reason() const;
     bool is_play() const {
         return static_cast<NetState>(state_.load(std::memory_order_acquire)) == NetState::Play;
     }
@@ -97,6 +99,7 @@ private:
     void refresh_tcp_info();
     void wake_io();
     void fail_with(const std::string& msg);
+    void set_kick_reason(const std::string& json);
 
     std::string host_;
     uint16_t port_ = 25565;
@@ -119,6 +122,7 @@ private:
 
     mutable std::mutex status_mu_;
     std::string status_text_ = "Idle";
+    std::string kick_reason_;
 
     std::mutex tx_mu_;
     int tx_sock_fd_ = -1;

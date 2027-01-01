@@ -16,6 +16,11 @@ struct wl_callback;
 struct wl_seat;
 struct wl_keyboard;
 struct wl_pointer;
+struct wl_array;
+struct wl_data_device_manager;
+struct wl_data_device;
+struct wl_data_offer;
+struct wl_data_source;
 struct wl_egl_window;
 struct xdg_wm_base;
 struct xdg_surface;
@@ -46,6 +51,7 @@ namespace ss {
 struct KeyEvent {
     uint32_t evdev_code = 0;
     bool pressed = false;
+    bool repeat = false;  // generated while a key is held during text input
     char utf8[8]{};
 };
 
@@ -95,6 +101,19 @@ public:
     bool is_key_down(uint32_t evdev_code) const {
         return evdev_code < 512 && keys_down_[evdev_code];
     }
+    /// Keys and mouse buttons share the evdev code space, so either can be bound to an action.
+    bool is_input_down(uint32_t code) const {
+        return (code >= 0x110u && code <= 0x117u) ? is_mouse_button_down(code) : is_key_down(code);
+    }
+    /// What the key types in the active layout ("G", "I with dot", ...), or empty for keys without a printable symbol.
+    std::string key_symbol(uint32_t evdev_code) const;
+
+    bool is_fullscreen() const { return fullscreen_; }
+    void set_fullscreen(bool on);
+    void set_present_mode(bool vsync, bool pace, bool tearing);
+
+    std::string clipboard_text();
+    void set_clipboard_text(const std::string& text);
 
     void consume_mouse_delta(double& dx, double& dy) {
         dx = pending_dx_;
@@ -129,17 +148,28 @@ public:
     void unlock_pointer();
     void request_auto_lock();
     void request_close() { should_close_ = true; }
+    /// Key repeat only runs while something is being typed.
+    void set_text_input(bool on) {
+        text_input_ = on;
+        if (!on) repeat_key_ = 0;
+    }
 
     // Public callbacks accessed by static Wayland listener trampolines
     void handle_registry_global(wl_registry* reg, uint32_t name, const char* iface, uint32_t ver);
     void handle_seat_capabilities(uint32_t caps);
     void handle_xdg_surface_configure(uint32_t serial);
-    void handle_xdg_toplevel_configure(int32_t w, int32_t h, bool activated, bool has_states);
+    void handle_xdg_toplevel_configure(int32_t w, int32_t h, bool activated, bool fullscreen, bool has_states);
     void handle_xdg_toplevel_close();
     void handle_keyboard_keymap(uint32_t format, int32_t fd, uint32_t size);
-    void handle_keyboard_enter();
+    void handle_keyboard_enter(uint32_t serial, const wl_array* keys);
+    void handle_keyboard_repeat_info(int32_t rate, int32_t delay);
+    void handle_data_offer(wl_data_offer* offer);
+    void handle_data_offer_mime(wl_data_offer* offer, const char* mime);
+    void handle_selection(wl_data_offer* offer);
+    void handle_data_source_send(const char* mime, int32_t fd);
+    void handle_data_source_cancelled(wl_data_source* src);
     void handle_keyboard_leave();
-    void handle_keyboard_key(uint32_t key, uint32_t state);
+    void handle_keyboard_key(uint32_t serial, uint32_t key, uint32_t state);
     void handle_keyboard_modifiers(uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
     void handle_pointer_enter(uint32_t serial, double sx, double sy);
     void handle_pointer_leave();
@@ -191,6 +221,7 @@ private:
     void update_scaled_dimensions(uint32_t log_w, uint32_t log_h);
     void scale_cursor_to_fb(double sx, double sy);
     void cleanup_wlr_heads();
+    void emit_key_repeats();
 
     wl_display* display_ = nullptr;
     wl_registry* registry_ = nullptr;
@@ -200,6 +231,14 @@ private:
     wl_seat* seat_ = nullptr;
     wl_keyboard* keyboard_ = nullptr;
     wl_pointer* pointer_ = nullptr;
+    wl_data_device_manager* data_mgr_ = nullptr;
+    wl_data_device* data_device_ = nullptr;
+    wl_data_offer* pending_offer_ = nullptr;    // announced, mime types still arriving
+    wl_data_offer* selection_offer_ = nullptr;  // current clipboard content
+    wl_data_source* data_source_ = nullptr;     // our own copy
+    bool pending_offer_has_text_ = false;
+    bool selection_has_text_ = false;
+    std::string copied_text_;
 
     zwp_relative_pointer_manager_v1* rel_ptr_mgr_ = nullptr;
     zwp_relative_pointer_v1* rel_ptr_ = nullptr;
@@ -278,6 +317,13 @@ private:
     bool user_paused_unlock_ = false;
     bool chat_open_ = false;
     bool ui_open_ = false;
+    bool text_input_ = false;
+    bool fullscreen_ = false;
+    uint32_t repeat_key_ = 0;
+    uint64_t repeat_next_ns_ = 0;
+    int32_t repeat_rate_ = 25;      // keys per second, 0 = off
+    int32_t repeat_delay_ms_ = 400;
+    uint32_t last_input_serial_ = 0;
     bool resized_pending_ = false;
     uint32_t last_pointer_serial_ = 0;
 

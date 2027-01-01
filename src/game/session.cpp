@@ -1,14 +1,57 @@
 #include "game/session.hpp"
 
+#include "core/clock.hpp"
+
 #include "net/byte_buf.hpp"
+#include "net/chat_format.hpp"
 #include "net/chat_json.hpp"
 #include "net/protocol47.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 
 namespace ss {
+
+namespace {
+
+/// Tile entity NBT of a skull: type, rotation and the owner's texture.
+void read_skull(ByteReader& r, GameSession::Skull& out) {
+    uint8_t root = 0;
+    std::string name;
+    if (!r.read_u8(root) || root != 10u || !r.read_nbt_string(name)) return;
+    auto walk = [&](auto&& self, int depth) -> bool {
+        for (;;) {
+            uint8_t ct = 0;
+            std::string key;
+            if (!r.read_u8(ct)) return false;
+            if (ct == 0) return true;
+            if (!r.read_nbt_string(key)) return false;
+            if (ct == 1 && (key == "SkullType" || key == "Rot")) {
+                if (!r.read_u8(key == "Rot" ? out.rotation : out.type)) return false;
+            } else if (ct == 10 && depth < 6) {
+                if (!self(self, depth + 1)) return false;
+            } else if (ct == 9 && key == "textures") {
+                uint8_t elem = 0;
+                int32_t n = 0;
+                if (!r.read_u8(elem) || !r.read_i32(n) || n < 0 || n > 64) return false;
+                for (int32_t i = 0; i < n; ++i) {
+                    if (elem == 10u ? !self(self, depth + 1) : !r.skip_nbt_payload(elem, depth)) return false;
+                }
+            } else if (ct == 8 && key == "Value") {
+                std::string v;
+                if (!r.read_nbt_string(v)) return false;
+                out.skin = parse_textures_property(v).skin;
+            } else if (!r.skip_nbt_payload(ct, depth)) {
+                return false;
+            }
+        }
+    };
+    walk(walk, 0);
+}
+
+}  // namespace
 
 void GameSession::start(const Config& cfg) {
     stop();
@@ -34,6 +77,10 @@ void GameSession::start(const Config& cfg) {
     block_places_sent = 0;
     ticks_sent = 0;
     chat_log_.clear();
+    chat_open_ = false;
+    own_name_ = cfg.username;
+    last_rx_ns_ = 0;
+    has_tab_matches_ = false;
     ++chat_version_;
     pending_auto_cmds_ = cfg.auto_cmds;
     next_auto_cmd_ = 0;
@@ -41,11 +88,46 @@ void GameSession::start(const Config& cfg) {
     last_auto_cmd_ns_ = 0;
     last_tick_update_ns_ = 0;
     tick_accum_ns_ = 0;
+    reset_world_state();
+    hud_state.clear();
+    health = 20.0f;
+    food = 20;
+    pending_pack_url.clear();
+    last_update_ns_ = 0;
+
+    net_.start_connect(cfg.connect_host, cfg.connect_port, cfg.username);
+}
+
+void GameSession::stop() {
+    if (active_) {
+        net_.stop();
+        active_ = false;
+    }
+}
+
+void GameSession::reset_world_state() {
     physics.reset_spawn(0.0, 64.0, 0.0, 0.0f, 0.0f);
+    physics.allow_flying = (gamemode == 1 || gamemode == 3);
+    physics.is_flying = (gamemode == 3);
     inv.reset_all();
     entities.clear();
     combat.clear();
-    hud_state.clear();
+    world_signs.clear();
+    ++signs_version;
+    skulls.clear();
+    ++skulls_version;
+    effects.clear();
+    pending_particles.clear();
+    pending_effects.clear();
+    block_cracks.clear();
+    camera_entity = -1;
+    vehicle_entity = -1;
+    sign_editor_open = false;
+    combo = 0;
+    last_hit_entity = -1;
+    xp_progress = 0.0f;
+    xp_level = 0;
+    air_ticks = 300;
     pending_hurt_cue = false;
     pending_block_cue = false;
     pending_block_id_ = 0;
@@ -68,51 +150,162 @@ void GameSession::start(const Config& cfg) {
     item_use_ticks = 0;
     item_use_max_ticks = 0;
     right_click_delay_ticks = 0;
-    last_update_ns_ = 0;
-
-    net_.start_connect(cfg.connect_host, cfg.connect_port, cfg.username);
 }
 
-void GameSession::stop() {
-    if (active_) {
-        net_.stop();
-        active_ = false;
-    }
-}
-
-void GameSession::push_chat_line(const std::string& line) {
-    if (line.empty()) return;
-    if (chat_log_.size() >= 64u) {
-        chat_log_.pop_front();
-    }
-    chat_log_.push_back(line);
+void GameSession::push_chat_line(std::string formatted, std::vector<ChatAction> actions) {
+    if (formatted.empty()) return;
     ++chat_version_;
+    const int64_t clock = static_cast<int64_t>(std::time(nullptr));
+    if (chat_compact_ && !chat_log_.empty() && chat_log_.back().text == formatted) {
+        ChatLine& last = chat_log_.back();
+        ++last.repeats;
+        last.time_ns = last_update_ns_;
+        last.clock = clock;
+        return;
+    }
+    if (chat_log_.size() >= 300u) chat_log_.pop_front();
+    ChatLine l;
+    l.text = std::move(formatted);
+    l.actions = std::move(actions);
+    l.serial = ++chat_serial_;
+    l.time_ns = last_update_ns_;
+    l.clock = clock;
+    // Somebody else writing your name: not your own "<name> ..." lines
+    const std::string plain = strip_mc_formatting(l.text);
+    const size_t at = own_name_.empty() ? std::string::npos : plain.find(own_name_);
+    l.mentions_me = at != std::string::npos && at > 20u;
+    chat_log_.push_back(std::move(l));
+}
+
+void GameSession::add_local_chat(const std::string& formatted) {
+    push_chat_line(formatted);
+}
+
+bool GameSession::take_tab_matches(std::vector<std::string>& out) {
+    if (!has_tab_matches_) return false;
+    has_tab_matches_ = false;
+    out.swap(tab_matches_);
+    return true;
+}
+
+void GameSession::respawn() {
+    if (!active_ || !net_.is_play()) return;
+    net_.send_packet(p47::build_client_status(0));
+}
+
+void GameSession::drag_split(const std::vector<int16_t>& slots, bool one_each) {
+    std::vector<InventoryClickWire> wires;
+    inv.drag_split(slots, one_each, wires);
+    if (!active_ || !net_.is_play()) return;
+    for (const auto& w : wires) {
+        net_.send_packet(p47::build_click_window(w.window_id, w.slot, w.button, w.action_num, w.mode,
+                                                 w.clicked_slot_wire.data(), w.clicked_slot_wire.size()));
+        ++window_click_sent;
+    }
+}
+
+void GameSession::send_enchant(uint8_t option) {
+    if (active_ && net_.is_play() && inv.container_window_id != 0) net_.send_packet(p47::build_enchant_item(inv.container_window_id, option));
+}
+
+void GameSession::send_sign_text(const std::string (&lines)[4]) {
+    sign_editor_open = false;
+    if (!active_ || !net_.is_play()) return;
+    std::string json[4];
+    std::string_view views[4];
+    for (int i = 0; i < 4; ++i) {
+        json[i] = "{\"text\":\"";
+        for (const char c : lines[i]) {
+            if (c == '"' || c == '\\') json[i] += '\\';
+            json[i] += c;
+        }
+        json[i] += "\"}";
+        views[i] = json[i];
+    }
+    net_.send_packet(p47::build_update_sign(sign_x, sign_y, sign_z, views));
+}
+
+void GameSession::send_client_settings(const Config& cfg) {
+    if (!active_ || !net_.is_play()) return;
+    net_.send_packet(p47::build_client_settings("en_US", static_cast<int8_t>(std::clamp(cfg.render_distance, 2, 16)), 0, true, 0x7Fu));
+}
+
+void GameSession::pick_block(const RaycastResult& hit, ChunkWorld& world) {
+    if (!active_ || !net_.is_play() || hit.kind != RaycastResult::Kind::BLOCK) return;
+    const uint16_t st = world.get_block_state(hit.bx, hit.by, hit.bz);
+    int16_t id = static_cast<int16_t>(st >> 4);
+    int16_t dmg = static_cast<int16_t>(st & 15);
+    switch (id) {  // Block.getItem / getDamageValue where the item is not the block itself
+        case 0: return;
+        case 26: id = 355; dmg = 0; break;
+        case 55: id = 331; dmg = 0; break;
+        case 59: id = 295; dmg = 0; break;
+        case 63: case 68: id = 323; dmg = 0; break;
+        case 64: id = 324; dmg = 0; break;
+        case 71: id = 330; dmg = 0; break;
+        case 83: id = 338; dmg = 0; break;
+        case 43: id = 44; dmg = static_cast<int16_t>(dmg & 7); break;
+        case 125: id = 126; dmg = static_cast<int16_t>(dmg & 7); break;
+        case 44: case 126: dmg = static_cast<int16_t>(dmg & 7); break;
+        case 17: case 18: case 161: case 162: dmg = static_cast<int16_t>(dmg & 3); break;
+        case 62: id = 61; dmg = 0; break;
+        case 1: case 3: case 5: case 12: case 19: case 24: case 31: case 35: case 38: case 95: case 97: case 98:
+        case 155: case 159: case 160: case 168: case 171: case 175: case 179: break;
+        default: dmg = 0; break;
+    }
+    for (uint8_t i = 0; i < 9; ++i) {
+        const ItemStack& it = inv.player_slots[36u + i];
+        if (!it.empty() && it.id == id && (it.damage == dmg || item_max_damage(id) > 0)) {
+            select_hotbar_slot(i);
+            return;
+        }
+    }
+    if (gamemode != 1) return;
+    uint8_t slot = inv.selected_hotbar;
+    for (uint8_t i = 0; i < 9; ++i) {
+        const uint8_t k = static_cast<uint8_t>((inv.selected_hotbar + i) % 9);
+        if (inv.player_slots[36u + k].empty()) {
+            slot = k;
+            break;
+        }
+    }
+    ItemStack it;
+    it.id = id;
+    it.damage = dmg;
+    it.count = 1;
+    inv.player_slots[36u + slot] = it;
+    select_hotbar_slot(slot);
+    p47::SmallBytes wire;
+    it.encode_wire_into(wire);
+    net_.send_packet(p47::build_creative_slot(static_cast<int16_t>(36 + slot), wire.data(), wire.size()));
 }
 
 void GameSession::sync_entity_hud_meta() {
+    hud_meta_dirty_ = false;
+    std::unordered_map<std::array<uint8_t, 16>, const TabPlayer*, UuidHash> by_uuid;
+    by_uuid.reserve(hud_state.tab_players.size());
+    for (const TabPlayer& tp : hud_state.tab_players) by_uuid.emplace(tp.uuid, &tp);
     for (auto& [eid, ent] : entities.entities) {
         if (ent.kind != Entity::Kind::PLAYER) continue;
-        const std::string resolved = hud_state.lookup_player_name(ent.uuid);
-        if (!resolved.empty()) {
-            ent.name = resolved;
-        }
-        ent.spectator = hud_state.is_player_spectator(ent.uuid);
-        if (const PlayerTextures* t = hud_state.player_textures(ent.uuid)) ent.textures = *t;
+        std::array<uint8_t, 16> key{};
+        std::copy(std::begin(ent.uuid), std::end(ent.uuid), key.begin());
+        const auto tab = by_uuid.find(key);
+        const TabPlayer* tp = tab == by_uuid.end() ? nullptr : tab->second;
+        const auto cached = hud_state.uuid_cache.find(key);
+        if (tp && !tp->name.empty()) ent.name = tp->name;
+        else if (cached != hud_state.uuid_cache.end() && !cached->second.name.empty()) ent.name = cached->second.name;
+        ent.spectator = tp && tp->gamemode == 3;
+        if (cached != hud_state.uuid_cache.end() && !cached->second.textures.skin.empty()) ent.textures = cached->second.textures;
         uint32_t col = ent.name.empty() ? 0u : hud_state.team_color_for(ent.name);
-        if (col == 0u) {
-            col = hud_state.player_display_color(ent.uuid);
-        }
+        if (col == 0u && tp && tp->display_color >= 0) col = mc_color_rgba(tp->display_color);
+        if (col == 0u && cached != hud_state.uuid_cache.end() && cached->second.display_color >= 0) col = mc_color_rgba(cached->second.display_color);
         ent.team_rgba = col;
-        if (ent.name.empty()) {
-            ent.cached_nametag = "P#" + std::to_string(eid);
-        } else {
-            const std::string pfx = hud_state.team_prefix_for(ent.name);
-            if (!pfx.empty() && !ent.name.starts_with(pfx)) {
-                ent.cached_nametag = pfx + ent.name;
-            } else {
-                ent.cached_nametag = ent.name;
-            }
-        }
+        ent.cached_nametag = ent.name.empty() ? "P#" + std::to_string(eid) : hud_state.formatted_name(ent.name);
+        ent.hide_nametag = !hud_state.nametag_visible(ent.name, own_name_);
+        ent.below_name.clear();
+        int32_t score = 0;
+        std::string label;
+        if (!ent.name.empty() && hud_state.below_name(ent.name, score, label)) ent.below_name = std::to_string(score) + " " + label;
     }
 }
 
@@ -430,6 +623,13 @@ RaycastResult GameSession::perform_left_click_impl(
             p47::build_use_entity_attack(hit.entity_id));
         ++swings_sent;
         ++attacks_sent;
+        if (const Entity* te = entities.find(hit.entity_id); te && te->hurt_ticks == 0) {
+            const float hx = hit.hit_wx - static_cast<float>(ex), hy = hit.hit_wy - static_cast<float>(ey), hz = hit.hit_wz - static_cast<float>(ez);
+            last_reach = std::sqrt(hx * hx + hy * hy + hz * hz);
+            combo = (hit.entity_id == last_hit_entity && now_ns_val - last_hit_ns < 2000000000ULL) ? combo + 1 : 1;
+            last_hit_entity = hit.entity_id;
+            last_hit_ns = now_ns_val;
+        }
         if (!defer_abort_dig && is_digging) {
             abort_digging();
         }
@@ -674,43 +874,6 @@ RaycastResult GameSession::perform_right_click(
     return hit;
 }
 
-void GameSession::open_chat(const std::string& initial_prefix) {
-    chat_open_ = true;
-    chat_input_ = initial_prefix;
-}
-
-void GameSession::close_chat() {
-    chat_open_ = false;
-    chat_input_.clear();
-}
-
-void GameSession::handle_char_input(const char* utf8) {
-    if (!chat_open_ || !utf8) return;
-    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(utf8); *p; ++p) {
-        if (*p >= 0x20u && *p <= 0x7Eu && chat_input_.size() < 100u) {
-            chat_input_.push_back(static_cast<char>(*p));
-        }
-    }
-}
-
-void GameSession::handle_backspace() {
-    if (!chat_open_ || chat_input_.empty()) return;
-    chat_input_.pop_back();
-}
-
-void GameSession::handle_enter() {
-    if (!chat_open_) return;
-    if (!chat_input_.empty()) {
-        send_chat(chat_input_);
-    }
-    close_chat();
-}
-
-void GameSession::handle_tab() {
-    if (!chat_open_) return;
-    request_tab_complete(chat_input_);
-}
-
 void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t payload_len, const Config& cfg) {
     ByteReader r(payload, payload_len);
     switch (pkt_id) {
@@ -730,33 +893,9 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             has_joined = true;
             has_spawned = false;
             ++join_count;
-            physics.reset_spawn(0.0, 64.0, 0.0, 0.0f, 0.0f);
-            physics.allow_flying = (gamemode == 1 || gamemode == 3);
-            physics.is_flying = (gamemode == 3);
-            inv.reset_all();
-            entities.clear();
-            combat.clear();
+            reset_world_state();
             hud_state.on_respawn();
-            world_signs.clear();
-            xp_progress = 0.0f;
-            xp_level = 0;
-            pending_hurt_cue = false;
-            pending_block_cue = false;
-            pending_hit_cue = false;
-            pending_crit_cue = false;
-            pending_lmb_clicks_.clear();
-            pending_rmb_clicks_ = 0;
-            pending_lmb_release_ = false;
-            pending_rmb_release_ = false;
-            autotool_.reset();
-            pending_block_edits_.clear();
-            haste_amp = -1;
-            mining_fatigue_amp = -1;
-            is_digging = false;
-            dig_progress = 0.0f;
-            dig_delay_ticks = 0;
-            release_use_item(false);
-            right_click_delay_ticks = 0;
+            maps.clear();
             net_.send_packet_pair(
                 p47::build_custom_payload_brand("vanilla"),
                 p47::build_client_settings("en_US", static_cast<int8_t>(std::clamp(cfg.render_distance, 2, 16)), 0, true, 0x7Fu));
@@ -777,33 +916,10 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             gamemode = static_cast<uint8_t>(gm & 0x07u);
             has_spawned = false;
             ++respawn_count;
-            physics.reset_spawn(0.0, 64.0, 0.0, 0.0f, 0.0f);
-            physics.allow_flying = (gamemode == 1 || gamemode == 3);
-            physics.is_flying = (gamemode == 3);
-            inv.reset_all();
-            entities.clear();
-            combat.clear();
+            reset_world_state();
             hud_state.on_respawn();
-            world_signs.clear();
-            xp_progress = 0.0f;
-            xp_level = 0;
-            pending_hurt_cue = false;
-            pending_block_cue = false;
-            pending_hit_cue = false;
-            pending_crit_cue = false;
-            pending_lmb_clicks_.clear();
-            pending_rmb_clicks_ = 0;
-            pending_lmb_release_ = false;
-            pending_rmb_release_ = false;
-            autotool_.reset();
-            pending_block_edits_.clear();
-            haste_amp = -1;
-            mining_fatigue_amp = -1;
-            is_digging = false;
-            dig_progress = 0.0f;
-            dig_delay_ticks = 0;
-            release_use_item(false);
-            right_click_delay_ticks = 0;
+            health = 20.0f;
+            death_message.clear();
             if (on_world_reset_) on_world_reset_();
             std::printf("[play] Respawn dim=%d gm=%u level=%s\n", dim, static_cast<unsigned>(gm), lvl.c_str());
             break;
@@ -908,6 +1024,13 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             if (r.read_varint(eid) && eid == entity_id &&
                 r.read_i16(vx) && r.read_i16(vy) && r.read_i16(vz)) {
                 physics.apply_velocity(vx, vy, vz);
+                if (std::abs(vx) + std::abs(vz) > 400) {
+                    knock_x = static_cast<float>(vx);
+                    knock_z = static_cast<float>(vz);
+                    knock_ns = now_ns();
+                }
+            } else if (eid != entity_id) {
+                entities.handle_packet(pkt_id, payload, payload_len);
             }
             break;
         }
@@ -922,6 +1045,11 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             float mx = 0, my = 0, mz = 0;
             if (r.read_f32(mx) && r.read_f32(my) && r.read_f32(mz)) {
                 physics.apply_explosion_motion(mx, my, mz);
+                if (std::fabs(mx) + std::fabs(mz) > 0.05f) {
+                    knock_x = mx;
+                    knock_z = mz;
+                    knock_ns = now_ns();
+                }
             }
             break;
         }
@@ -994,6 +1122,8 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             int8_t eff = 0, amp = 0;
             if (r.read_varint(eid) && eid == entity_id && r.read_i8(eff) &&
                 r.read_i8(amp) && r.read_varint(dur)) {
+                std::erase_if(effects, [&](const ActiveEffect& e) { return e.id == static_cast<uint8_t>(eff); });
+                effects.push_back({static_cast<uint8_t>(eff), amp, dur, last_update_ns_});
                 if (eff == 1) physics.speed_amp = amp;
                 else if (eff == 2) physics.slowness_amp = amp;
                 else if (eff == 3) haste_amp = amp;
@@ -1007,6 +1137,7 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             int32_t eid = 0;
             int8_t eff = 0;
             if (r.read_varint(eid) && eid == entity_id && r.read_i8(eff)) {
+                std::erase_if(effects, [&](const ActiveEffect& e) { return e.id == static_cast<uint8_t>(eff); });
                 if (eff == 1) physics.speed_amp = -1;
                 else if (eff == 2) physics.slowness_amp = -1;
                 else if (eff == 3) haste_amp = -1;
@@ -1028,24 +1159,36 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             std::string raw;
             int8_t pos = 0;
             if (!r.read_string(raw) || !r.read_i8(pos)) return;
-            const std::string parsed = parse_chat_component(raw);
             if (pos == 2) {
-                hud_state.set_actionbar(parsed, last_update_ns_);
+                hud_state.set_actionbar(parse_chat_formatted(raw), last_update_ns_);
                 return;
             }
-            if (!parsed.empty()) {
-                push_chat_line(parsed);
+            std::vector<ChatAction> actions;
+            std::string line = parse_chat_formatted(raw, &actions);
+            const std::string plain = strip_mc_formatting(line);
+            if (!plain.empty()) {
                 ++chat_count;
-                std::printf("[chat] %s\n", parsed.c_str());
+                std::printf("[chat] %s\n", plain.c_str());
             }
+            push_chat_line(std::move(line), std::move(actions));
             break;
         }
         case p47::kS_UpdateHealth: {
             float hp = 20.0f;
             int32_t fd = 20;
             if (r.read_f32(hp) && r.read_varint(fd)) {
-                if (has_spawned && hp < health) pending_hurt_cue = true;
+                if (has_spawned && hp < health) {
+                    pending_hurt_cue = true;
+                    combo = 0;
+                }
                 health = hp;
+                if (hp <= 0.0f) {
+                    abort_digging();
+                    release_use_item(false);
+                    pending_lmb_clicks_.clear();
+                    pending_rmb_clicks_ = 0;
+                    if (inv.any_window_open()) inv.on_close_window(inv.active_window_id());
+                }
                 food = fd;
                 physics.food = fd;
             }
@@ -1063,25 +1206,18 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
         case p47::kS_UpdateSign: {
             int32_t sx = 0, sy = 0, sz = 0;
             if (!r.read_position(sx, sy, sz)) break;
-            std::string joined;
-            for (int i = 0; i < 4; ++i) {
+            WorldSign sign{sx, sy, sz, {}};
+            bool any = false;
+            for (std::string& l : sign.line) {
                 std::string raw;
                 if (!r.read_string(raw)) break;
-                const std::string line = parse_chat_component(raw);
-                if (!line.empty()) {
-                    if (!joined.empty()) joined += " | ";
-                    joined += line;
-                }
+                l = chat_or_plain_formatted(raw);
+                any |= !l.empty();
             }
-            const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(sx) & 0x3FFFFFFu) << 38) |
-                                 (static_cast<uint64_t>(static_cast<uint32_t>(sy) & 0xFFFu) << 26) |
-                                 static_cast<uint64_t>(static_cast<uint32_t>(sz) & 0x3FFFFFFu);
-            if (joined.empty()) {
-                world_signs.erase(key);
-            } else if (world_signs.size() < 64u || world_signs.find(key) != world_signs.end()) {
-                if (joined.size() > 48u) joined.resize(48u);
-                world_signs[key] = {sx, sy, sz, std::move(joined)};
-            }
+            const uint64_t key = block_key(sx, sy, sz);
+            ++signs_version;
+            if (!any) world_signs.erase(key);
+            else if (world_signs.size() < 4096u || world_signs.contains(key)) world_signs[key] = std::move(sign);
             break;
         }
         case p47::kS_ConfirmTransaction: {
@@ -1104,21 +1240,123 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
                 if (!r.read_string(m)) break;
                 tab_matches_.push_back(std::move(m));
             }
-            if (chat_open_ && !tab_matches_.empty()) {
-                const size_t sp = chat_input_.rfind(' ');
-                if (sp == std::string::npos) {
-                    chat_input_ = tab_matches_[0];
-                } else {
-                    chat_input_ = chat_input_.substr(0, sp + 1) + tab_matches_[0];
-                }
-            }
+            has_tab_matches_ = true;
             break;
         }
         case p47::kS_ResourcePackSend: {
             std::string url, hash;
             if (r.read_string(url) && r.read_string(hash)) {
                 net_.send_packet(p47::build_resource_pack_status(hash, 1));  // DECLINED
+                add_local_chat("\xC2\xA7" "8This server offers its own resource pack. It was not loaded.");
             }
+            break;
+        }
+        case p47::kS_Particles: {
+            WorldParticles wp;
+            if (!r.read_i32(wp.id) || !r.read_bool(wp.far) || !r.read_f32(wp.x) || !r.read_f32(wp.y) || !r.read_f32(wp.z) ||
+                !r.read_f32(wp.ox) || !r.read_f32(wp.oy) || !r.read_f32(wp.oz) || !r.read_f32(wp.speed) || !r.read_i32(wp.count)) {
+                break;
+            }
+            const int args = wp.id == 36 ? 2 : (wp.id == 37 || wp.id == 38) ? 1 : 0;
+            for (int i = 0; i < args; ++i) {
+                if (!r.read_varint(wp.data[i])) break;
+            }
+            if (pending_particles.size() < 256u) pending_particles.push_back(wp);
+            break;
+        }
+        case p47::kS_Effect: {
+            WorldEffect we;
+            if (r.read_i32(we.id) && r.read_position(we.x, we.y, we.z) && r.read_i32(we.data) && r.read_bool(we.global) &&
+                pending_effects.size() < 64u) {
+                pending_effects.push_back(we);
+            }
+            break;
+        }
+        case p47::kS_SpawnGlobalEntity: {
+            int32_t eid = 0, fx = 0, fy = 0, fz = 0;
+            uint8_t type = 0;
+            if (r.read_varint(eid) && r.read_u8(type) && r.read_i32(fx) && r.read_i32(fy) && r.read_i32(fz) && type == 1 &&
+                pending_effects.size() < 64u) {
+                pending_effects.push_back({-1, fx >> 5, fy >> 5, fz >> 5, 0, false});
+            }
+            break;
+        }
+        case p47::kS_BlockBreakAnim: {
+            BlockCrack bc;
+            if (!r.read_varint(bc.entity) || !r.read_position(bc.x, bc.y, bc.z) || !r.read_i8(bc.stage)) break;
+            std::erase_if(block_cracks, [&](const BlockCrack& o) { return o.entity == bc.entity; });
+            bc.time_ns = last_update_ns_;
+            if (bc.stage >= 0 && bc.stage < 10 && bc.entity != entity_id && block_cracks.size() < 32u) block_cracks.push_back(bc);
+            break;
+        }
+        case p47::kS_WindowProperty: {
+            uint8_t wid = 0;
+            int16_t prop = 0, val = 0;
+            if (r.read_u8(wid) && r.read_i16(prop) && r.read_i16(val) && wid == inv.container_window_id && prop >= 0 &&
+                static_cast<size_t>(prop) < inv.properties.size()) {
+                inv.properties[static_cast<size_t>(prop)] = val;
+            }
+            break;
+        }
+        case p47::kS_Map: {
+            int32_t id = 0, icons = 0;
+            int8_t scale = 0;
+            uint8_t cols = 0;
+            if (!r.read_varint(id) || !r.read_i8(scale) || !r.read_varint(icons) || icons < 0 || icons > 1024 ||
+                !r.skip(static_cast<size_t>(icons) * 3u) || !r.read_u8(cols)) {
+                break;
+            }
+            if (maps.size() >= 128u && !maps.contains(id)) maps.erase(maps.begin());
+            MapImage& m = maps[id];
+            if (m.colors.empty()) m.colors.assign(128u * 128u, 0u);
+            if (cols > 0) {
+                uint8_t rows = 0, x0 = 0, y0 = 0;
+                int32_t len = 0;
+                if (!r.read_u8(rows) || !r.read_u8(x0) || !r.read_u8(y0) || !r.read_varint(len) || len < 0) break;
+                const size_t want = static_cast<size_t>(cols) * rows;
+                if (static_cast<size_t>(len) < want || r.remaining() < want) break;
+                for (uint32_t y = 0; y < rows; ++y) {
+                    for (uint32_t x = 0; x < cols; ++x) {
+                        if (x0 + x < 128u && y0 + y < 128u) m.colors[(y0 + y) * 128u + x0 + x] = r.cursor()[y * cols + x];
+                    }
+                }
+            }
+            ++m.version;
+            break;
+        }
+        case p47::kS_UpdateTileEntity: {
+            int32_t tx = 0, ty = 0, tz = 0;
+            uint8_t kind = 0;
+            if (!r.read_position(tx, ty, tz) || !r.read_u8(kind)) break;
+            if (kind != 4) break;  // 4 = skull
+            read_skull(r, skulls[block_key(tx, ty, tz)]);
+            if (skulls.size() > 4096u) skulls.clear();
+            ++skulls_version;
+            break;
+        }
+        case p47::kS_OpenSignEditor: {
+            if (r.read_position(sign_x, sign_y, sign_z)) sign_editor_open = true;
+            break;
+        }
+        case p47::kS_CombatEvent: {
+            int32_t ev = 0, player = 0, killer = 0;
+            std::string msg;
+            if (r.read_varint(ev) && ev == 2 && r.read_varint(player) && r.read_i32(killer) && r.read_string(msg) && player == entity_id) {
+                death_message = chat_or_plain_formatted(msg);
+            }
+            break;
+        }
+        case p47::kS_Camera: {
+            int32_t eid = 0;
+            if (r.read_varint(eid)) camera_entity = (eid == entity_id) ? -1 : eid;
+            break;
+        }
+        case p47::kS_AttachEntity: {
+            int32_t eid = 0, vehicle = 0;
+            uint8_t leash = 0;
+            if (!r.read_i32(eid) || !r.read_i32(vehicle) || !r.read_u8(leash) || leash != 0) break;
+            if (eid == entity_id) vehicle_entity = vehicle;
+            else if (Entity* e = entities.find_mut(eid)) e->vehicle = vehicle;
             break;
         }
         case p47::kS_MapChunk:
@@ -1145,6 +1383,8 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             break;
         }
         case p47::kS_Animation:
+        case p47::kS_SpawnPainting:
+        case p47::kS_SpawnXpOrb:
         case p47::kS_SpawnPlayer:
         case p47::kS_CollectItem:
         case p47::kS_SpawnObject:
@@ -1158,7 +1398,7 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
         case p47::kS_EntityEquipment:
         case p47::kS_EntityMetadata: {
             entities.handle_packet(pkt_id, payload, payload_len);
-            if (pkt_id == p47::kS_SpawnPlayer) sync_entity_hud_meta();
+            if (pkt_id == p47::kS_SpawnPlayer) hud_meta_dirty_ = true;
             break;
         }
         case p47::kS_PlayerListItem:
@@ -1169,9 +1409,8 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
         case p47::kS_Teams:
         case p47::kS_Title: {
             hud_state.handle_packet(pkt_id, payload, payload_len, last_update_ns_);
-            if (pkt_id == p47::kS_PlayerListItem || pkt_id == p47::kS_Teams) {
-                sync_entity_hud_meta();
-            }
+            hud_meta_dirty_ |= pkt_id == p47::kS_PlayerListItem || pkt_id == p47::kS_Teams ||
+                               (!hud_state.below_objective.empty() && (pkt_id == p47::kS_UpdateScore || pkt_id == p47::kS_DisplayScoreboard));
             break;
         }
         default:
@@ -1182,6 +1421,8 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
 void GameSession::drain_rx_only(uint64_t now_ns_val, const Config& cfg) {
     if (!active_ || !net_.has_incoming()) return;
     last_update_ns_ = now_ns_val;
+    chat_compact_ = cfg.chat_compact;
+    last_rx_ns_ = now_ns_val;
     net_.drain_incoming(rx_scratch_);
     if (rx_scratch_.empty()) return;
     {
@@ -1195,6 +1436,7 @@ void GameSession::drain_rx_only(uint64_t now_ns_val, const Config& cfg) {
         }
     }
     net_.mark_rx_handled(rx_scratch_.causal_end_seq);
+    if (hud_meta_dirty_) sync_entity_hud_meta();
 }
 
 void GameSession::update(uint64_t now_ns_val, const Config& cfg, const PlayerInput& input, ChunkWorld* world) {
@@ -1230,6 +1472,33 @@ void GameSession::update(uint64_t now_ns_val, const Config& cfg, const PlayerInp
         ++catchup_ticks;
         if (has_spawned && net_.is_play()) {
             NetClient::ScopedTxBatch tick_batch(net_);
+            if (vehicle_entity >= 0) {
+                const Entity* v = entities.find(vehicle_entity);
+                if (v) {
+                    // Entity.updateRiderPosition; the server moves us with the vehicle
+                    physics.prev_pos_x = physics.pos_x;
+                    physics.prev_pos_y = physics.pos_y;
+                    physics.prev_pos_z = physics.pos_z;
+                    physics.pos_x = v->pos_x;
+                    physics.pos_y = v->pos_y + static_cast<double>(v->height) * 0.75 - 0.35;
+                    physics.pos_z = v->pos_z;
+                    physics.motion_x = physics.motion_y = physics.motion_z = 0.0;
+                    const float fwd = (input.forward ? 0.98f : 0.0f) - (input.back ? 0.98f : 0.0f);
+                    const float side = (input.left ? 0.98f : 0.0f) - (input.right ? 0.98f : 0.0f);
+                    net_.send_packet(p47::build_look(physics.yaw, physics.pitch, physics.on_ground));
+                    net_.send_packet(p47::build_steer_vehicle(side, fwd, static_cast<uint8_t>((input.jump ? 1 : 0) | (input.sneak ? 2 : 0))));
+                    pending_lmb_clicks_.clear();
+                    pending_rmb_clicks_ = 0;
+                    entities.self_id = entity_id;
+            entities.self_x = physics.pos_x;
+            entities.self_y = physics.pos_y;
+            entities.self_z = physics.pos_z;
+            entities.tick(world);
+                    ++ticks_sent;
+                    continue;
+                }
+                vehicle_entity = -1;
+            }
             combat.tick();
             if (right_click_delay_ticks > 0) --right_click_delay_ticks;
             if (dig_delay_ticks > 0) --dig_delay_ticks;
@@ -1423,6 +1692,15 @@ void GameSession::update(uint64_t now_ns_val, const Config& cfg, const PlayerInp
                 phys_in.using_item = is_using_item();
                 physics.tick(phys_in, *world);
             }
+            if (world) {
+                // Entity.decreaseAirSupply, for the bubbles
+                const uint16_t head = world->get_block_state(
+                    static_cast<int>(std::floor(physics.pos_x)), static_cast<int>(std::floor(physics.pos_y + static_cast<double>(physics.eye_height()))),
+                    static_cast<int>(std::floor(physics.pos_z))) >> 4;
+                const bool breathing = std::any_of(effects.begin(), effects.end(), [](const ActiveEffect& e) { return e.id == 13; });
+                if ((head == 8 || head == 9) && !breathing && gamemode != 1 && gamemode != 3) air_ticks = std::max(0, air_ticks - 1);
+                else air_ticks = 300;
+            }
             const MotionPacketOut mp = physics.build_walking_packet();
             p47::RawPacket move_batch[3];
             size_t move_batch_n = 0;
@@ -1449,7 +1727,11 @@ void GameSession::update(uint64_t now_ns_val, const Config& cfg, const PlayerInp
                     break;
             }
             net_.send_packet_batch(move_batch, move_batch_n);
-            entities.tick();
+            entities.self_id = entity_id;
+            entities.self_x = physics.pos_x;
+            entities.self_y = physics.pos_y;
+            entities.self_z = physics.pos_z;
+            entities.tick(world);
             std::vector<InventoryClickWire> scroller_clicks;
             inv.flush_item_scroller_tick(cfg, scroller_clicks);
             for (const auto& w : scroller_clicks) {

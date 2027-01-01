@@ -212,6 +212,7 @@ private:
     }
     ChunkColumn16& get_or_create(int32_t cx, int32_t cz);
     void mark_dirty_with_neighbors(int32_t cx, int32_t sy, int32_t cz);
+    void mark_all_dirty();  // after a setting that changes how blocks are built
     void mark_block_dirty(int wx, int wy, int wz);
     void refresh_light_after_edit(int wx, int wy, int wz, uint16_t state);
     void unload_chunk(int32_t cx, int32_t cz);

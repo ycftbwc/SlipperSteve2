@@ -20,6 +20,7 @@ void PlayerPhysics::reset_spawn(double x, double y, double z, float y_deg, float
     is_sprinting = false;
     is_sneaking = false;
     in_water = in_lava = in_web = false;
+    max_health = 20.0f;
     jump_ticks = 0;
     server_sprint_state_ = false;
     server_sneak_state_ = false;
@@ -107,6 +108,8 @@ void PlayerPhysics::apply_attributes_packet(const uint8_t* data, size_t size, in
         }
         if (key == "generic.movementSpeed") {
             base_move_speed = (base_val + add) * mul_base * mul_total;
+        } else if (key == "generic.maxHealth") {
+            max_health = static_cast<float>(std::clamp((base_val + add) * mul_base * mul_total, 1.0, 1024.0));
         }
     }
 }

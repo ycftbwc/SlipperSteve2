@@ -1,6 +1,8 @@
 #include "game/inventory.hpp"
 
+#include "net/chat_format.hpp"
 #include "net/chat_json.hpp"
+#include "net/skin_store.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -262,21 +264,19 @@ constexpr RawItemEntry kKnownItems[] = {
     {425, "Banner", "BNR", 0xFFEEEEEEu, 16},
 };
 
-void parse_display_compound(ByteReader& r, std::string& out_name, std::vector<std::string>& out_lore,
-                            uint32_t& out_leather_color) {
+void parse_display_compound(ByteReader& r, ItemStack& it) {
     for (;;) {
         uint8_t ct = 0;
         if (!r.read_u8(ct) || ct == 0) break;
         std::string key;
         if (!r.read_nbt_string(key)) break;
         if (ct == 8 && key == "Name") {
-            std::string raw;
-            if (!r.read_nbt_string(raw)) break;
-            out_name = strip_mc_formatting(raw);
+            if (!r.read_nbt_string(it.name_fmt)) break;
+            it.display_name = strip_mc_formatting(it.name_fmt);
         } else if (ct == 3 && key == "color") {
             int32_t rgb = 0;
             if (!r.read_i32(rgb)) break;
-            out_leather_color = 0xFF000000u | (static_cast<uint32_t>(rgb) & 0x00FFFFFFu);
+            it.leather_color = 0xFF000000u | (static_cast<uint32_t>(rgb) & 0x00FFFFFFu);
         } else if (ct == 9 && key == "Lore") {
             uint8_t elem = 0;
             int32_t cnt = 0;
@@ -285,10 +285,11 @@ void parse_display_compound(ByteReader& r, std::string& out_name, std::vector<st
                 if (elem == 8) {
                     std::string line;
                     if (!r.read_nbt_string(line)) return;
-                    if (out_lore.size() < 4u) {
+                    if (it.lore.size() < 4u) {
                         std::string clean = strip_mc_formatting(line);
-                        if (!clean.empty()) out_lore.push_back(std::move(clean));
+                        if (!clean.empty()) it.lore.push_back(std::move(clean));
                     }
+                    if (it.lore_fmt.size() < 64u) it.lore_fmt.push_back(std::move(line));
                 } else {
                     if (!r.skip_nbt_payload(elem, 2)) return;
                 }
@@ -299,12 +300,19 @@ void parse_display_compound(ByteReader& r, std::string& out_name, std::vector<st
     }
 }
 
-void parse_ench_list(ByteReader& r, uint8_t& out_eff_lvl, bool& out_infinity, bool& out_knockback,
-                     bool& out_enchanted) {
+/// Any integer tag as int; other tags are skipped.
+bool read_nbt_int(ByteReader& r, uint8_t tag, int32_t& out) {
+    if (tag == 1) { int8_t v = 0; if (!r.read_i8(v)) return false; out = v; return true; }
+    if (tag == 2) { int16_t v = 0; if (!r.read_i16(v)) return false; out = v; return true; }
+    if (tag == 3) return r.read_i32(out);
+    return r.skip_nbt_payload(tag, 2);
+}
+
+void parse_ench_list(ByteReader& r, ItemStack& it) {
     uint8_t elem = 0;
     int32_t cnt = 0;
     if (!r.read_u8(elem) || !r.read_i32(cnt) || cnt < 0 || cnt > 4096) return;
-    if (cnt > 0) out_enchanted = true;
+    if (cnt > 0) it.enchanted = true;
     for (int32_t i = 0; i < cnt; ++i) {
         if (elem == 10u) {
             int32_t eid = -1;
@@ -314,27 +322,18 @@ void parse_ench_list(ByteReader& r, uint8_t& out_eff_lvl, bool& out_infinity, bo
                 if (!r.read_u8(ct) || ct == 0) break;
                 std::string key;
                 if (!r.read_nbt_string(key)) return;
-                if (key == "id") {
-                    if (ct == 2) { int16_t v = 0; if (!r.read_i16(v)) return; eid = v; }
-                    else if (ct == 3) { int32_t v = 0; if (!r.read_i32(v)) return; eid = v; }
-                    else if (ct == 1) { int8_t v = 0; if (!r.read_i8(v)) return; eid = v; }
-                    else if (!r.skip_nbt_payload(ct, 2)) return;
-                } else if (key == "lvl") {
-                    if (ct == 2) { int16_t v = 0; if (!r.read_i16(v)) return; lvl = v; }
-                    else if (ct == 3) { int32_t v = 0; if (!r.read_i32(v)) return; lvl = v; }
-                    else if (ct == 1) { int8_t v = 0; if (!r.read_i8(v)) return; lvl = v; }
-                    else if (!r.skip_nbt_payload(ct, 2)) return;
-                } else {
-                    if (!r.skip_nbt_payload(ct, 2)) return;
-                }
+                int32_t ignored = 0;
+                if (!read_nbt_int(r, ct, key == "id" ? eid : key == "lvl" ? lvl : ignored)) return;
+            }
+            if (eid >= 0 && it.enchants.size() < 32u) {
+                it.enchants.push_back({static_cast<int16_t>(eid), static_cast<int16_t>(std::clamp(lvl, -32768, 32767))});
             }
             if (eid == 32 && lvl > 0) {
-                const uint8_t cl = static_cast<uint8_t>(std::clamp(lvl, 0, 255));
-                out_eff_lvl = std::max(out_eff_lvl, cl);
+                it.efficiency_level = std::max(it.efficiency_level, static_cast<uint8_t>(std::clamp(lvl, 0, 255)));
             } else if (eid == 51 && lvl > 0) {
-                out_infinity = true;
+                it.has_infinity_enchant = true;
             } else if (eid == 19 && lvl > 0) {
-                out_knockback = true;
+                it.has_knockback_enchant = true;
             }
         } else {
             if (!r.skip_nbt_payload(elem, 2)) return;
@@ -342,17 +341,56 @@ void parse_ench_list(ByteReader& r, uint8_t& out_eff_lvl, bool& out_infinity, bo
     }
 }
 
-void extract_item_nbt_meta(const uint8_t* nbt_data, size_t nbt_len,
-                           std::string& out_name, std::vector<std::string>& out_lore,
-                           uint8_t& out_eff_lvl, bool& out_infinity, bool& out_knockback,
-                           uint32_t& out_leather_color, bool& out_enchanted) {
-    out_name.clear();
-    out_lore.clear();
-    out_eff_lvl = 0;
-    out_infinity = false;
-    out_knockback = false;
-    out_leather_color = 0;
-    out_enchanted = false;
+void parse_potion_list(ByteReader& r, ItemStack& it) {
+    uint8_t elem = 0;
+    int32_t cnt = 0;
+    if (!r.read_u8(elem) || !r.read_i32(cnt) || cnt < 0 || cnt > 4096) return;
+    for (int32_t i = 0; i < cnt; ++i) {
+        if (elem != 10u) {
+            if (!r.skip_nbt_payload(elem, 2)) return;
+            continue;
+        }
+        int32_t id = 0, amp = 0, ticks = 0;
+        for (;;) {
+            uint8_t ct = 0;
+            if (!r.read_u8(ct) || ct == 0) break;
+            std::string key;
+            if (!r.read_nbt_string(key)) return;
+            int32_t ignored = 0;
+            if (!read_nbt_int(r, ct, key == "Id" ? id : key == "Amplifier" ? amp : key == "Duration" ? ticks : ignored)) return;
+        }
+        if (it.effects.size() < 16u) it.effects.push_back({static_cast<int8_t>(id), static_cast<int8_t>(amp), ticks});
+    }
+}
+
+/// SkullOwner: {Properties: {textures: [{Value: "<base64>"}]}}
+void parse_skull_owner(ByteReader& r, ItemStack& it, int depth) {
+    for (;;) {
+        uint8_t ct = 0;
+        if (!r.read_u8(ct) || ct == 0) return;
+        std::string key;
+        if (!r.read_nbt_string(key)) return;
+        if (ct == 10 && key == "Properties" && depth < 3) {
+            parse_skull_owner(r, it, depth + 1);
+        } else if (ct == 9 && key == "textures") {
+            uint8_t elem = 0;
+            int32_t cnt = 0;
+            if (!r.read_u8(elem) || !r.read_i32(cnt) || cnt < 0 || cnt > 64) return;
+            for (int32_t i = 0; i < cnt; ++i) {
+                if (elem == 10u) parse_skull_owner(r, it, 4);
+                else if (!r.skip_nbt_payload(elem, 3)) return;
+            }
+        } else if (ct == 8 && key == "Value") {
+            std::string value;
+            if (!r.read_nbt_string(value)) return;
+            it.skull_skin = parse_textures_property(value).skin;
+        } else if (!r.skip_nbt_payload(ct, 3)) {
+            return;
+        }
+    }
+}
+
+void extract_item_nbt_meta(const uint8_t* nbt_data, size_t nbt_len, ItemStack& it) {
     if (!nbt_data || nbt_len <= 1u) return;
     ByteReader r(nbt_data, nbt_len);
     uint8_t root_type = 0;
@@ -366,9 +404,18 @@ void extract_item_nbt_meta(const uint8_t* nbt_data, size_t nbt_len,
         std::string key;
         if (!r.read_nbt_string(key)) break;
         if (ct == 10 && key == "display") {
-            parse_display_compound(r, out_name, out_lore, out_leather_color);
-        } else if (ct == 9 && key == "ench") {
-            parse_ench_list(r, out_eff_lvl, out_infinity, out_knockback, out_enchanted);
+            parse_display_compound(r, it);
+        } else if (ct == 9 && (key == "ench" || key == "StoredEnchantments")) {
+            parse_ench_list(r, it);
+        } else if (ct == 9 && key == "CustomPotionEffects") {
+            parse_potion_list(r, it);
+        } else if (ct == 10 && key == "SkullOwner") {
+            parse_skull_owner(r, it, 0);
+        } else if (key == "Unbreakable" || key == "HideFlags") {
+            int32_t v = 0;
+            if (!read_nbt_int(r, ct, v)) break;
+            if (key == "Unbreakable") it.unbreakable = v != 0;
+            else it.hide_flags = v;
         } else {
             if (!r.skip_nbt_payload(ct, 1)) break;
         }
@@ -509,10 +556,7 @@ bool ItemStack::read_wire(ByteReader& r, ItemStack& out) {
     out.count = cnt;
     out.damage = dmg;
     out.raw_nbt.assign(nbt_ptr, nbt_ptr + nbt_len);
-    extract_item_nbt_meta(out.raw_nbt.data(), out.raw_nbt.size(),
-                          out.display_name, out.lore, out.efficiency_level,
-                          out.has_infinity_enchant, out.has_knockback_enchant,
-                          out.leather_color, out.enchanted);
+    extract_item_nbt_meta(out.raw_nbt.data(), out.raw_nbt.size(), out);
     return true;
 }
 
@@ -583,6 +627,16 @@ void InventoryState::on_open_window(uint8_t wid, std::string_view inv_type, std:
     container_title = parse_chat_component(std::string(title_json));
     if (container_title.empty()) {
         container_title.assign(inv_type);
+    }
+    container_title_fmt = chat_or_plain_formatted(title_json);
+    if (container_title_fmt.empty()) container_title_fmt = container_title;
+    properties.fill(0);
+    // S2D leaves the count at 0 for windows whose slots are fixed (EntityPlayerMP.displayGui)
+    if (slot_count == 0) {
+        if (inv_type == "minecraft:crafting_table") slot_count = 10;
+        else if (inv_type == "minecraft:enchanting_table") slot_count = 2;
+        else if (inv_type == "minecraft:anvil" || inv_type == "minecraft:villager") slot_count = 3;
+        else if (inv_type == "minecraft:beacon") slot_count = 1;
     }
     container_slot_count = slot_count;
     container_slots.assign(slot_count, ItemStack{});
@@ -778,6 +832,24 @@ bool InventoryState::click_slot(int16_t slot, int8_t button, int8_t mode, Invent
         if (ItemStack* hb = view_slot_mut(hotbar_view_slot)) {
             if (hb != target) std::swap(*target, *hb);
         }
+    } else if (mode == 3 && target && !target->empty() && cursor_item.empty()) {
+        cursor_item = *target;
+        cursor_item.count = static_cast<int8_t>(target->max_stack_size());
+    } else if (mode == 6 && target && !cursor_item.empty() && target->empty()) {
+        // Collect the same item from everywhere, partial stacks first
+        const int max_stack = cursor_item.max_stack_size();
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int16_t i = 0; i < total_view_slots() && cursor_item.count < max_stack; ++i) {
+                ItemStack* src = view_slot_mut(i);
+                if (!src || !src->can_stack_with(cursor_item)) continue;
+                if (container_window_id == 0 && i == 0) continue;  // crafting result
+                if (pass == 0 && src->count >= max_stack) continue;
+                const int take = std::min<int>(max_stack - cursor_item.count, src->count);
+                cursor_item.count = static_cast<int8_t>(cursor_item.count + take);
+                src->count = static_cast<int8_t>(src->count - take);
+                if (src->count <= 0) src->clear();
+            }
+        }
     } else if (mode == 4 && target && !target->empty()) {
         if (button == 1) {
             target->clear();
@@ -788,6 +860,42 @@ bool InventoryState::click_slot(int16_t slot, int8_t button, int8_t mode, Invent
     }
 
     return true;
+}
+
+void InventoryState::drag_split(const std::vector<int16_t>& slots, bool one_each, std::vector<InventoryClickWire>& out) {
+    out.clear();
+    if (cursor_item.empty() || slots.empty()) return;
+    const int max_stack = cursor_item.max_stack_size();
+    const int total = cursor_item.count;
+    const int share = one_each ? 1 : total / static_cast<int>(slots.size());
+    if (share < 1) return;
+    auto wire = [&](int16_t slot, int stage) {
+        InventoryClickWire w;
+        w.window_id = active_window_id();
+        w.slot = slot;
+        w.button = static_cast<int8_t>(stage | (one_each ? 4 : 0));
+        w.action_num = alloc_action_num();
+        w.mode = 5;
+        w.clicked_slot_wire = ItemStack{}.encode_wire();
+        out.push_back(std::move(w));
+    };
+    wire(-999, 0);
+    for (const int16_t s : slots) wire(s, 1);
+    wire(-999, 2);
+
+    int left = total;
+    for (const int16_t s : slots) {
+        ItemStack* dst = view_slot_mut(s);
+        if (!dst || left <= 0) continue;
+        const int have = dst->empty() ? 0 : dst->count;
+        const int put = std::min({share, max_stack - have, left});
+        if (put <= 0) continue;
+        if (dst->empty()) *dst = cursor_item;
+        dst->count = static_cast<int8_t>(have + put);
+        left -= put;
+    }
+    if (left <= 0) cursor_item.clear();
+    else cursor_item.count = static_cast<int8_t>(left);
 }
 
 void InventoryState::queue_item_scroller_slot(int16_t slot) {
@@ -841,6 +949,184 @@ uint8_t InventoryState::close_active_window() {
     const uint8_t wid = active_window_id();
     on_close_window(wid);
     return wid;
+}
+
+std::string ItemStack::label_formatted() const {
+    if (empty()) return {};
+    if (name_fmt.empty()) return std::string(item_meta_for(id, damage).name);
+    return "\xC2\xA7o" + name_fmt + "\xC2\xA7r";
+}
+
+int item_max_damage(int16_t id) {
+    switch (id) {
+        case 268: case 269: case 270: case 271: case 290: return 59;
+        case 272: case 273: case 274: case 275: case 291: return 131;
+        case 256: case 257: case 258: case 267: case 292: return 250;
+        case 276: case 277: case 278: case 279: case 293: return 1561;
+        case 283: case 284: case 285: case 286: case 294: return 32;
+        case 259: return 64;
+        case 261: return 384;
+        case 346: return 64;
+        case 359: return 238;
+        case 398: return 25;
+        default: break;
+    }
+    if (id < 298 || id > 317) return 0;
+    static constexpr int kMaterial[5] = {5, 15, 15, 33, 7};  // leather chain iron diamond gold
+    static constexpr int kPart[4] = {11, 16, 15, 13};
+    return kMaterial[(id - 298) / 4] * kPart[(id - 298) % 4];
+}
+
+const char* enchantment_name(int16_t id) {
+    switch (id) {
+        case 0: return "Protection";
+        case 1: return "Fire Protection";
+        case 2: return "Feather Falling";
+        case 3: return "Blast Protection";
+        case 4: return "Projectile Protection";
+        case 5: return "Respiration";
+        case 6: return "Aqua Affinity";
+        case 7: return "Thorns";
+        case 8: return "Depth Strider";
+        case 16: return "Sharpness";
+        case 17: return "Smite";
+        case 18: return "Bane of Arthropods";
+        case 19: return "Knockback";
+        case 20: return "Fire Aspect";
+        case 21: return "Looting";
+        case 32: return "Efficiency";
+        case 33: return "Silk Touch";
+        case 34: return "Unbreaking";
+        case 35: return "Fortune";
+        case 48: return "Power";
+        case 49: return "Punch";
+        case 50: return "Flame";
+        case 51: return "Infinity";
+        case 61: return "Luck of the Sea";
+        case 62: return "Lure";
+        default: return nullptr;
+    }
+}
+
+const char* effect_name(int id) {
+    static constexpr const char* kNames[24] = {
+        nullptr, "Speed", "Slowness", "Haste", "Mining Fatigue", "Strength", "Instant Health", "Instant Damage",
+        "Jump Boost", "Nausea", "Regeneration", "Resistance", "Fire Resistance", "Water Breathing", "Invisibility", "Blindness",
+        "Night Vision", "Hunger", "Weakness", "Poison", "Wither", "Health Boost", "Absorption", "Saturation"};
+    return id > 0 && id < 24 ? kNames[id] : nullptr;
+}
+
+std::string roman_numeral(int n) {
+    if (n <= 0 || n > 50) return std::to_string(n);
+    static constexpr std::pair<int, const char*> kSteps[] = {{50, "L"}, {40, "XL"}, {10, "X"}, {9, "IX"}, {5, "V"}, {4, "IV"}, {1, "I"}};
+    std::string s;
+    for (const auto& [v, r] : kSteps) {
+        for (; n >= v; n -= v) s += r;
+    }
+    return s;
+}
+
+namespace {
+
+/// What a potion's damage value stands for (PotionHelper), for the kinds players brew.
+ItemStack::CustomEffect potion_from_damage(int16_t damage) {
+    const int type = damage & 15;
+    const bool strong = (damage & 32) != 0, longer = (damage & 64) != 0, splash = (damage & 0x4000) != 0;
+    struct Kind {
+        int8_t effect;
+        int base;  // seconds
+    };
+    static constexpr Kind kKinds[16] = {{0, 0}, {10, 45}, {1, 180}, {12, 180}, {19, 45}, {6, 0}, {16, 180}, {0, 0},
+                                        {18, 90}, {5, 180}, {2, 90}, {8, 180}, {7, 0}, {13, 180}, {14, 180}, {0, 0}};
+    const Kind k = kKinds[type];
+    if (k.effect == 0) return {};
+    double sec = k.base;
+    if (longer) sec = sec * 8.0 / 3.0;
+    else if (strong) sec = sec / 2.0;
+    if (splash) sec *= 0.75;
+    return {k.effect, static_cast<int8_t>(strong && k.effect != 12 && k.effect != 13 && k.effect != 14 && k.effect != 16 ? 1 : 0),
+            static_cast<int32_t>(sec * 20.0)};
+}
+
+float attack_damage(int16_t id) {
+    switch (id) {
+        case 268: case 283: return 4.0f;
+        case 272: return 5.0f;
+        case 267: return 6.0f;
+        case 276: return 7.0f;
+        case 271: case 286: return 3.0f;
+        case 275: return 4.0f;
+        case 258: return 5.0f;
+        case 279: return 6.0f;
+        case 270: case 285: return 2.0f;
+        case 274: return 3.0f;
+        case 257: return 4.0f;
+        case 278: return 5.0f;
+        case 269: case 284: return 1.0f;
+        case 273: return 2.0f;
+        case 256: return 3.0f;
+        case 277: return 4.0f;
+        default: return 0.0f;
+    }
+}
+
+}  // namespace
+
+void build_tooltip(const ItemStack& st, bool advanced, std::vector<std::string>& out) {
+    out.clear();
+    if (st.empty()) return;
+    const std::string sec = "\xC2\xA7";
+    // EnumRarity: renamed items keep the color of their kind
+    const char* rarity = "f";
+    if (st.enchanted && st.id != 403) rarity = "b";
+    else if (st.id == 403 || st.id == 384 || st.id == 397) rarity = "e";
+    if (st.id == 322) rarity = st.damage == 1 ? "d" : "b";
+    std::string title = sec + rarity + st.label_formatted();
+    if (advanced) title += sec + "r" + sec + "8 (#" + std::to_string(st.id) + (st.damage != 0 && item_max_damage(st.id) == 0 ? "/" + std::to_string(st.damage) : "") + ")";
+    out.push_back(std::move(title));
+
+    if (st.id == 373 && (st.hide_flags & 32) == 0) {
+        std::vector<ItemStack::CustomEffect> fx = st.effects;
+        if (fx.empty()) {
+            if (const auto e = potion_from_damage(st.damage); e.id != 0) fx.push_back(e);
+        }
+        if (fx.empty() && st.lore_fmt.empty()) out.push_back(sec + "7No Effects");
+        for (const auto& e : fx) {
+            const char* n = effect_name(e.id);
+            if (!n) continue;
+            const bool bad = e.id == 2 || e.id == 4 || e.id == 7 || e.id == 9 || e.id == 15 || e.id == 17 || e.id == 18 || e.id == 19 || e.id == 20;
+            std::string l = sec + (bad ? "c" : "7") + n;
+            if (e.amp > 0) l += " " + roman_numeral(e.amp + 1);
+            if (e.ticks > 20) {
+                char t[24];
+                std::snprintf(t, sizeof(t), " (%d:%02d)", e.ticks / 1200, (e.ticks / 20) % 60);
+                l += t;
+            }
+            out.push_back(std::move(l));
+        }
+    }
+    if ((st.hide_flags & 1) == 0) {
+        for (const auto& e : st.enchants) {
+            const char* n = enchantment_name(e.id);
+            out.push_back(sec + "7" + (n ? std::string(n) : "Enchantment " + std::to_string(e.id)) + " " + roman_numeral(e.level));
+        }
+    }
+    if (st.leather_color != 0u && st.id >= 298 && st.id <= 301) out.push_back(sec + "7" + sec + "oDyed");
+    for (const std::string& l : st.lore_fmt) out.push_back(sec + "5" + sec + "o" + l);
+    if (const float dmg = attack_damage(st.id); dmg > 0.0f && (st.hide_flags & 2) == 0) {
+        float bonus = 0.0f;
+        for (const auto& e : st.enchants) {
+            if (e.id == 16) bonus = 1.25f * static_cast<float>(e.level);
+        }
+        char t[48];
+        std::snprintf(t, sizeof(t), "%s9+%.4g Attack Damage", sec.c_str(), static_cast<double>(dmg + bonus));
+        out.emplace_back();
+        out.emplace_back(t);
+    }
+    if (st.unbreakable && (st.hide_flags & 4) == 0) out.push_back(sec + "9Unbreakable");
+    if (const int max = item_max_damage(st.id); max > 0 && st.damage > 0 && !st.unbreakable) {
+        out.push_back(sec + "7Durability: " + std::to_string(max - st.damage) + " / " + std::to_string(max));
+    }
 }
 
 }  // namespace ss

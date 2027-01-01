@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/text_edit.hpp"
 #include "net/byte_buf.hpp"
 
 #include <bit>
@@ -182,6 +183,8 @@ constexpr int32_t kS_SpawnPlayer = 0x0C;
 constexpr int32_t kS_CollectItem = 0x0D;
 constexpr int32_t kS_SpawnObject = 0x0E;
 constexpr int32_t kS_SpawnMob = 0x0F;
+constexpr int32_t kS_SpawnPainting = 0x10;
+constexpr int32_t kS_SpawnXpOrb = 0x11;
 constexpr int32_t kS_EntityVelocity = 0x12;
 constexpr int32_t kS_DestroyEntities = 0x13;
 constexpr int32_t kS_EntityRelMove = 0x15;
@@ -190,6 +193,7 @@ constexpr int32_t kS_EntityMoveLook = 0x17;
 constexpr int32_t kS_EntityTeleport = 0x18;
 constexpr int32_t kS_EntityHeadLook = 0x19;
 constexpr int32_t kS_EntityStatus = 0x1A;
+constexpr int32_t kS_AttachEntity = 0x1B;
 constexpr int32_t kS_EntityMetadata = 0x1C;
 constexpr int32_t kS_SetExperience = 0x1F;
 constexpr int32_t kS_EntityEffect = 0x1D;
@@ -198,16 +202,24 @@ constexpr int32_t kS_EntityProperties = 0x20;
 constexpr int32_t kS_MapChunk = 0x21;
 constexpr int32_t kS_MultiBlockChange = 0x22;
 constexpr int32_t kS_BlockChange = 0x23;
+constexpr int32_t kS_BlockBreakAnim = 0x25;
 constexpr int32_t kS_MapChunkBulk = 0x26;
 constexpr int32_t kS_Explosion = 0x27;
+constexpr int32_t kS_Effect = 0x28;
 constexpr int32_t kS_SoundEffect = 0x29;
+constexpr int32_t kS_Particles = 0x2A;
 constexpr int32_t kS_ChangeGameState = 0x2B;
+constexpr int32_t kS_SpawnGlobalEntity = 0x2C;
 constexpr int32_t kS_OpenWindow = 0x2D;
 constexpr int32_t kS_CloseWindow = 0x2E;
 constexpr int32_t kS_SetSlot = 0x2F;
 constexpr int32_t kS_WindowItems = 0x30;
+constexpr int32_t kS_WindowProperty = 0x31;
 constexpr int32_t kS_ConfirmTransaction = 0x32;
 constexpr int32_t kS_UpdateSign = 0x33;
+constexpr int32_t kS_Map = 0x34;
+constexpr int32_t kS_UpdateTileEntity = 0x35;
+constexpr int32_t kS_OpenSignEditor = 0x36;
 constexpr int32_t kS_PlayerListItem = 0x38;
 constexpr int32_t kS_PlayerAbilities = 0x39;
 constexpr int32_t kS_TabComplete = 0x3A;
@@ -217,6 +229,8 @@ constexpr int32_t kS_DisplayScoreboard = 0x3D;
 constexpr int32_t kS_Teams = 0x3E;
 constexpr int32_t kS_CustomPayload = 0x3F;
 constexpr int32_t kS_Disconnect = 0x40;
+constexpr int32_t kS_CombatEvent = 0x42;
+constexpr int32_t kS_Camera = 0x43;
 constexpr int32_t kS_Title = 0x45;
 constexpr int32_t kS_PlaySetCompression = 0x46;
 constexpr int32_t kS_PlayerListHeaderFooter = 0x47;
@@ -235,9 +249,13 @@ constexpr int32_t kC_PlayerBlockPlacement = 0x08;
 constexpr int32_t kC_HeldItemChange = 0x09;
 constexpr int32_t kC_Animation = 0x0A;
 constexpr int32_t kC_EntityAction = 0x0B;
+constexpr int32_t kC_SteerVehicle = 0x0C;
 constexpr int32_t kC_CloseWindow = 0x0D;
 constexpr int32_t kC_ClickWindow = 0x0E;
 constexpr int32_t kC_ConfirmTransaction = 0x0F;
+constexpr int32_t kC_CreativeInventoryAction = 0x10;
+constexpr int32_t kC_EnchantItem = 0x11;
+constexpr int32_t kC_UpdateSign = 0x12;
 constexpr int32_t kC_TabComplete = 0x14;
 constexpr int32_t kC_ClientSettings = 0x15;
 constexpr int32_t kC_ClientStatus = 0x16;
@@ -267,8 +285,7 @@ inline RawPacket build_keep_alive(int32_t keep_alive_id) {
 
 inline RawPacket build_chat(std::string_view msg) {
     SmallByteWriter w;
-    if (msg.size() > 100u) msg = msg.substr(0, 100u);
-    w.write_string(msg);
+    w.write_string(utf8_prefix(msg, 100u));
     return {kC_Chat, std::move(w.buf)};
 }
 
@@ -370,6 +387,36 @@ inline RawPacket build_block_placement(int32_t x, int32_t y, int32_t z, int8_t d
     w.write_i8(cy);
     w.write_i8(cz);
     return {kC_PlayerBlockPlacement, std::move(w.buf)};
+}
+
+inline RawPacket build_creative_slot(int16_t slot, const uint8_t* item, size_t item_len) {
+    SmallByteWriter w;
+    w.write_i16(slot);
+    w.write_bytes(item, item_len);
+    return {kC_CreativeInventoryAction, std::move(w.buf)};
+}
+
+inline RawPacket build_enchant_item(uint8_t window_id, uint8_t option) {
+    SmallByteWriter w;
+    w.write_u8(window_id);
+    w.write_u8(option);
+    return {kC_EnchantItem, std::move(w.buf)};
+}
+
+inline RawPacket build_update_sign(int32_t x, int32_t y, int32_t z, const std::string_view (&json)[4]) {
+    SmallByteWriter w;
+    w.write_position(x, y, z);
+    for (const std::string_view& l : json) w.write_string(l);
+    return {kC_UpdateSign, std::move(w.buf)};
+}
+
+/// C0C Input: what a rider presses. Flag bit 0 = jump, bit 1 = dismount.
+inline RawPacket build_steer_vehicle(float strafe, float forward, uint8_t flags) {
+    SmallByteWriter w;
+    w.write_f32(strafe);
+    w.write_f32(forward);
+    w.write_u8(flags);
+    return {kC_SteerVehicle, std::move(w.buf)};
 }
 
 inline RawPacket build_held_item_change(int16_t slot) {

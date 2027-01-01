@@ -28,6 +28,7 @@ struct Entity {
     uint8_t mob_type = 0;
     uint8_t uuid[16]{};
     std::string name;
+    std::string name_fmt;  // custom name with formatting codes
 
     // Fixed-point server coordinates (1/32 block units) preventing S15/S17 delta drift
     int32_t srv_x = 0;
@@ -45,6 +46,17 @@ struct Entity {
     double target_y = 0.0;
     double target_z = 0.0;
     int lerp_steps = 0;
+
+    // Items, arrows, pearls, ... report their position only once in a while and fly on their own in between
+    bool simulated = false;
+    double motion_x = 0.0, motion_y = 0.0, motion_z = 0.0;
+    bool resting = false;          // lies on the ground
+    float tumble = 0.0f, prev_tumble = 0.0f;  // degrees, for falling items
+    int32_t pickup_by = 0;         // flies to this entity and vanishes
+    int pickup_ticks = 0;
+    int32_t vehicle = -1;
+    float health = 0.0f;           // mobs and bosses, from metadata
+    int32_t xp_value = 0;
 
     float prev_yaw = 0.0f;
     float yaw = 0.0f;
@@ -114,7 +126,9 @@ struct Entity {
     uint8_t frame_rotation = 0;
 
     // Cached formatted nametag & voxel-DDA entity occlusion result
-    std::string cached_nametag;
+    std::string cached_nametag;  // formatted
+    std::string below_name;      // objective under the name, usually health
+    bool hide_nametag = false;
     int32_t occ_eye_bx = INT32_MIN;
     int32_t occ_eye_by = INT32_MIN;
     int32_t occ_eye_bz = INT32_MIN;
@@ -123,6 +137,8 @@ struct Entity {
     int32_t occ_ent_bz = INT32_MIN;
     uint32_t occ_world_ver = 0;
     bool occ_visible = true;
+    std::string skull_skin;     // texture of a worn or dropped player head
+    std::string painting;       // motive of a painting
 
     bool is_item_frame() const { return kind == Kind::OTHER && mob_type == 71; }
 
@@ -217,9 +233,12 @@ struct Entity {
 class EntityManager {
 public:
     std::unordered_map<int32_t, Entity> entities;
+    int32_t self_id = -1;
+    double self_x = 0.0, self_y = 0.0, self_z = 0.0;  // where picked up items fly to for our own player
 
     void clear();
-    void tick();
+    /// With a world, items and projectiles move and collide on their own between server updates.
+    void tick(const ChunkWorld* world = nullptr);
     bool handle_packet(int32_t id, const uint8_t* data, size_t size);
     const Entity* find(int32_t id) const;
     Entity* find_mut(int32_t id) {

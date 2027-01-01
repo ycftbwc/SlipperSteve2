@@ -1,10 +1,9 @@
 #include "game/entities.hpp"
 #include "game/inventory.hpp"
-
-#include "game/inventory.hpp"
 #include "net/byte_buf.hpp"
 #include "net/chat_json.hpp"
 #include "net/protocol47.hpp"
+#include "world/chunk_world.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -81,6 +80,104 @@ void set_entity_target_fixed(Entity& e, int32_t sx, int32_t sy, int32_t sz) {
     e.lerp_steps = 3;
 }
 
+/// Applies a server position. Objects that fly on their own are only corrected when they strayed.
+void move_entity_to(Entity& e, int32_t sx, int32_t sy, int32_t sz) {
+    if (!e.simulated) {
+        set_entity_target_fixed(e, sx, sy, sz);
+        return;
+    }
+    e.srv_x = sx;
+    e.srv_y = sy;
+    e.srv_z = sz;
+    const double x = static_cast<double>(sx) / 32.0, y = static_cast<double>(sy) / 32.0, z = static_cast<double>(sz) / 32.0;
+    const double d2 = (x - e.pos_x) * (x - e.pos_x) + (y - e.pos_y) * (y - e.pos_y) + (z - e.pos_z) * (z - e.pos_z);
+    if (d2 > 0.0025) {
+        e.pos_x = x;
+        e.pos_y = y;
+        e.pos_z = z;
+        e.resting = false;
+    }
+}
+
+/// Objects the server moves only every 10 or 20 ticks; clients fly them on their own (EntityTracker.trackEntity).
+bool flies_on_its_own(const Entity& e) {
+    if (e.kind == Entity::Kind::ITEM) return true;
+    switch (e.mob_type) {
+        case 50: case 60: case 61: case 62: case 65: case 70: case 73: case 75: return e.kind != Entity::Kind::MOB && e.kind != Entity::Kind::PLAYER && e.kind != Entity::Kind::ARMOR_STAND;
+        default: return false;
+    }
+}
+
+void set_motion(Entity& e, int16_t vx, int16_t vy, int16_t vz) {
+    e.motion_x = static_cast<double>(vx) / 8000.0;
+    e.motion_y = static_cast<double>(vy) / 8000.0;
+    e.motion_z = static_cast<double>(vz) / 8000.0;
+}
+
+void fly(Entity& e, const ChunkWorld& world) {
+    const bool item = e.kind == Entity::Kind::ITEM;
+    const bool arrow = e.mob_type == 60;
+    const bool solid = item || e.mob_type == 50 || e.mob_type == 70;  // slides and rests, the others stop where they hit
+    double gravity = 0.03, drag = 0.99;
+    if (solid) { gravity = 0.04; drag = 0.98; }
+    else if (arrow || e.mob_type == 73) gravity = 0.05;
+    else if (e.mob_type == 75) gravity = 0.07;
+    if (arrow && e.resting) return;
+
+    if (solid) e.motion_y -= gravity;
+    const AABB box = e.bounding_box();
+    std::vector<AABB> walls;
+    AABB sweep = box;
+    sweep.min_x += std::min(0.0, e.motion_x);
+    sweep.max_x += std::max(0.0, e.motion_x);
+    sweep.min_y += std::min(0.0, e.motion_y);
+    sweep.max_y += std::max(0.0, e.motion_y);
+    sweep.min_z += std::min(0.0, e.motion_z);
+    sweep.max_z += std::max(0.0, e.motion_z);
+    if (std::fabs(e.motion_x) + std::fabs(e.motion_y) + std::fabs(e.motion_z) < 12.0) collect_colliding_boxes(world, sweep, walls);
+    double dx = e.motion_x, dy = e.motion_y, dz = e.motion_z;
+    AABB b = box;
+    for (const AABB& w : walls) dy = w.calculate_y_offset(b, dy);
+    b = b.offset(0.0, dy, 0.0);
+    for (const AABB& w : walls) dx = w.calculate_x_offset(b, dx);
+    b = b.offset(dx, 0.0, 0.0);
+    for (const AABB& w : walls) dz = w.calculate_z_offset(b, dz);
+    const bool hit_y = dy != e.motion_y, hit_x = dx != e.motion_x, hit_z = dz != e.motion_z;
+    const bool grounded = hit_y && e.motion_y < 0.0;
+    e.pos_x += dx;
+    e.pos_y += dy;
+    e.pos_z += dz;
+    if (!solid && (hit_x || hit_y || hit_z)) {
+        e.motion_x = e.motion_y = e.motion_z = 0.0;
+        e.resting = true;
+        return;
+    }
+    if (hit_x) e.motion_x = 0.0;
+    if (hit_y) e.motion_y = 0.0;
+    if (hit_z) e.motion_z = 0.0;
+    double slide = drag;
+    if (grounded) {
+        const uint16_t under = world.get_block_state(static_cast<int>(std::floor(e.pos_x)), static_cast<int>(std::floor(box.min_y)) - 1, static_cast<int>(std::floor(e.pos_z)));
+        slide = static_cast<double>(block_slipperiness(under)) * drag;
+    }
+    e.motion_x *= slide;
+    e.motion_y *= drag;
+    e.motion_z *= slide;
+    if (!solid) {
+        e.motion_y -= gravity;
+        // EntityArrow.onUpdate: it points where it flies
+        if (arrow) {
+            const double h = std::sqrt(e.motion_x * e.motion_x + e.motion_z * e.motion_z);
+            e.yaw = static_cast<float>(std::atan2(e.motion_x, e.motion_z) * (180.0 / 3.14159265358979323846));
+            e.pitch = static_cast<float>(std::atan2(e.motion_y, h) * (180.0 / 3.14159265358979323846));
+            e.prev_yaw = e.yaw + std::remainder(e.prev_yaw - e.yaw, 360.0f);
+        }
+    }
+    e.resting = grounded;
+    e.prev_tumble = e.tumble;
+    if (!grounded) e.tumble += 14.0f + 20.0f * static_cast<float>(std::min(1.0, std::fabs(e.motion_y)));
+}
+
 bool parse_entity_metadata(ByteReader& r, Entity& e) {
     for (;;) {
         uint8_t item = 0;
@@ -154,6 +251,7 @@ bool parse_entity_metadata(ByteReader& r, Entity& e) {
                 if (!r.read_f32(fv)) return false;
                 if (idx == 6 && (e.kind == Entity::Kind::PLAYER || e.kind == Entity::Kind::MOB)) {
                     e.dead = (fv <= 0.0f);
+                    e.health = fv;
                 }
                 break;
             }
@@ -161,6 +259,7 @@ bool parse_entity_metadata(ByteReader& r, Entity& e) {
                 std::string s;
                 if (!r.read_string(s)) return false;
                 if (idx == 2 && e.kind != Entity::Kind::PLAYER) {
+                    e.name_fmt = s;
                     e.name = strip_mc_formatting(s);
                 }
                 break;
@@ -174,6 +273,7 @@ bool parse_entity_metadata(ByteReader& r, Entity& e) {
                     e.dropped_item_count = static_cast<uint8_t>(std::clamp<int>(st.count, 1, 64));
                     e.dropped_item_rgba = st.leather_color;
                     e.dropped_item_enchanted = st.enchanted;
+                    e.skull_skin = st.skull_skin;
                 } else if (e.is_item_frame() && idx == 8) {
                     ItemStack st;
                     if (!ItemStack::read_wire(r, st)) return false;
@@ -206,7 +306,8 @@ void EntityManager::clear() {
     entities.clear();
 }
 
-void EntityManager::tick() {
+void EntityManager::tick(const ChunkWorld* world) {
+    std::erase_if(entities, [](const auto& kv) { return kv.second.pickup_by != 0 && kv.second.pickup_ticks >= 3; });
     for (auto& [eid, e] : entities) {
         (void)eid;
         e.use_ticks = e.using_item ? e.use_ticks + 1 : 0;
@@ -215,6 +316,37 @@ void EntityManager::tick() {
         e.prev_z = e.pos_z;
         e.prev_yaw = e.yaw;
         e.prev_head_yaw = e.head_yaw;
+        if (e.pickup_by != 0) {
+            // EntityPickupFX: three ticks toward the chest of whoever took it
+            double tx = self_x, ty = self_y, tz = self_z;
+            if (const Entity* by = find(e.pickup_by); by && e.pickup_by != self_id) {
+                tx = by->pos_x;
+                ty = by->pos_y;
+                tz = by->pos_z;
+            }
+            ++e.pickup_ticks;
+            const double f = 1.0 / static_cast<double>(std::max(1, 4 - e.pickup_ticks));
+            e.pos_x += (tx - e.pos_x) * f;
+            e.pos_y += (ty + 0.5 - e.pos_y) * f;
+            e.pos_z += (tz - e.pos_z) * f;
+            ++e.age_ticks;
+            continue;
+        }
+        if (world && e.simulated) {
+            fly(e, *world);
+            ++e.age_ticks;
+            continue;
+        }
+        if (e.vehicle >= 0) {
+            if (const Entity* v = find(e.vehicle); v && e.vehicle != e.id) {
+                e.pos_x = v->pos_x;
+                e.pos_y = v->pos_y + static_cast<double>(v->height) * 0.75 - (e.kind == Entity::Kind::PLAYER ? 0.35 : 0.0);
+                e.pos_z = v->pos_z;
+                e.lerp_steps = 0;
+            } else {
+                e.vehicle = -1;
+            }
+        }
         if (e.lerp_steps > 0) {
             const double inv = 1.0 / static_cast<double>(e.lerp_steps);
             e.pos_x += (e.target_x - e.pos_x) * inv;
@@ -359,6 +491,8 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
             e.prev_body_yaw = e.yaw;
             e.body_yaw_init = true;
             e.pitch = mc_pitch_deg(pitch_b);
+            int16_t vx = 0, vy = 0, vz = 0;
+            if (obj_data != 0 && r.read_i16(vx) && r.read_i16(vy) && r.read_i16(vz)) set_motion(e, vx, vy, vz);
             if (type == 2) {
                 e.kind = Entity::Kind::ITEM;
                 e.half_width = 0.125f;
@@ -414,6 +548,40 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
                     default: e.half_width = 0.125f; e.height = 0.25f; e.pickable = false; break;
                 }
             }
+            e.simulated = flies_on_its_own(e);
+            return true;
+        }
+        case p47::kS_SpawnXpOrb: {
+            int32_t eid = 0, x = 0, y = 0, z = 0;
+            int16_t value = 0;
+            if (!r.read_varint(eid) || !r.read_i32(x) || !r.read_i32(y) || !r.read_i32(z) || !r.read_i16(value)) return true;
+            Entity& e = entities[eid];
+            e = Entity{};
+            e.id = eid;
+            e.kind = Entity::Kind::ITEM;
+            e.mob_type = 2;
+            e.xp_value = std::max<int32_t>(1, value);
+            init_entity_fixed_pos(e, x, y, z);
+            e.half_width = 0.125f;
+            e.height = 0.25f;
+            e.simulated = true;
+            return true;
+        }
+        case p47::kS_SpawnPainting: {
+            int32_t eid = 0, x = 0, y = 0, z = 0;
+            std::string motive;
+            uint8_t dir = 0;
+            if (!r.read_varint(eid) || !r.read_string(motive) || !r.read_position(x, y, z) || !r.read_u8(dir)) return true;
+            Entity& e = entities[eid];
+            e = Entity{};
+            e.id = eid;
+            e.kind = Entity::Kind::OTHER;
+            e.mob_type = 255;
+            e.painting = motive;
+            e.object_data = dir & 3;
+            init_entity_fixed_pos(e, x * 32 + 16, y * 32 + 16, z * 32 + 16);
+            e.half_width = 0.5f;
+            e.height = 1.0f;
             return true;
         }
         case p47::kS_DestroyEntities: {
@@ -429,8 +597,18 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
         case p47::kS_CollectItem: {
             int32_t collected = 0, collector = 0;
             if (r.read_varint(collected) && r.read_varint(collector)) {
-                (void)collector;
-                entities.erase(collected);
+                if (const auto it = entities.find(collected); it != entities.end()) {
+                    Entity ghost = it->second;
+                    entities.erase(it);
+                    // Kept under an id of its own: the server destroys the real one right after
+                    if (ghost.kind == Entity::Kind::ITEM && collector != 0) {
+                        static int32_t next_ghost = INT32_MIN / 2;
+                        ghost.pickup_by = collector;
+                        ghost.pickup_ticks = 0;
+                        ghost.id = ++next_ghost;
+                        entities[ghost.id] = std::move(ghost);
+                    }
+                }
             }
             return true;
         }
@@ -440,7 +618,7 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
             bool og = false;
             if (r.read_varint(eid) && r.read_i8(dx) && r.read_i8(dy) && r.read_i8(dz) && r.read_bool(og)) {
                 if (auto it = entities.find(eid); it != entities.end()) {
-                    set_entity_target_fixed(it->second, it->second.srv_x + dx, it->second.srv_y + dy, it->second.srv_z + dz);
+                    move_entity_to(it->second, it->second.srv_x + dx, it->second.srv_y + dy, it->second.srv_z + dz);
                     it->second.on_ground = og;
                 }
             }
@@ -466,7 +644,7 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
             if (r.read_varint(eid) && r.read_i8(dx) && r.read_i8(dy) && r.read_i8(dz) &&
                 r.read_i8(yb) && r.read_i8(pb) && r.read_bool(og)) {
                 if (auto it = entities.find(eid); it != entities.end()) {
-                    set_entity_target_fixed(it->second, it->second.srv_x + dx, it->second.srv_y + dy, it->second.srv_z + dz);
+                    move_entity_to(it->second, it->second.srv_x + dx, it->second.srv_y + dy, it->second.srv_z + dz);
                     it->second.yaw = mc_angle_deg(yb);
                     it->second.pitch = mc_pitch_deg(pb);
                     it->second.on_ground = og;
@@ -498,7 +676,7 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
                         it->second.target_z = it->second.pos_z;
                         it->second.lerp_steps = 3;
                     } else {
-                        set_entity_target_fixed(it->second, x, y, z);
+                        move_entity_to(it->second, x, y, z);
                     }
                     it->second.yaw = mc_angle_deg(yb);
                     it->second.pitch = mc_pitch_deg(pb);
@@ -563,6 +741,7 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
                             it->second.equipment_id[slot] = item.id;
                             it->second.equipment_damage[slot] = item.damage;
                             it->second.equipment_rgba[slot] = item.leather_color;
+                            if (slot == 4) it->second.skull_skin = item.skull_skin;
                             if (item.enchanted) {
                                 it->second.equipment_enchant_mask |= static_cast<uint8_t>(1u << slot);
                             } else {
@@ -570,6 +749,17 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
                             }
                         }
                     }
+                }
+            }
+            return true;
+        }
+        case p47::kS_EntityVelocity: {
+            int32_t eid = 0;
+            int16_t vx = 0, vy = 0, vz = 0;
+            if (r.read_varint(eid) && r.read_i16(vx) && r.read_i16(vy) && r.read_i16(vz)) {
+                if (auto it = entities.find(eid); it != entities.end() && it->second.simulated) {
+                    set_motion(it->second, vx, vy, vz);
+                    it->second.resting = false;
                 }
             }
             return true;

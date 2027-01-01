@@ -56,6 +56,20 @@ struct JsonCursor {
         while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p;
     }
 
+    bool parse_hex4(const char* at, uint32_t& cp) const {
+        if (end - at < 4) return false;
+        cp = 0;
+        for (int i = 0; i < 4; ++i) {
+            const char h = at[i];
+            cp <<= 4;
+            if (h >= '0' && h <= '9') cp |= static_cast<uint32_t>(h - '0');
+            else if (h >= 'a' && h <= 'f') cp |= static_cast<uint32_t>(h - 'a' + 10);
+            else if (h >= 'A' && h <= 'F') cp |= static_cast<uint32_t>(h - 'A' + 10);
+            else return false;
+        }
+        return true;
+    }
+
     bool parse_string(std::string& out) {
         skip_ws();
         if (p >= end || *p != '"') return false;
@@ -75,17 +89,17 @@ struct JsonCursor {
                     case 'r': out.push_back('\r'); break;
                     case 't': out.push_back('\t'); break;
                     case 'u': {
-                        if (end - p < 4) return false;
-                        uint32_t cp = 0;
-                        for (int i = 0; i < 4; ++i) {
-                            char h = p[i];
-                            cp <<= 4;
-                            if (h >= '0' && h <= '9') cp |= static_cast<uint32_t>(h - '0');
-                            else if (h >= 'a' && h <= 'f') cp |= static_cast<uint32_t>(h - 'a' + 10);
-                            else if (h >= 'A' && h <= 'F') cp |= static_cast<uint32_t>(h - 'A' + 10);
-                            else return false;
-                        }
+                        uint32_t cp = 0, low = 0;
+                        if (!parse_hex4(p, cp)) return false;
                         p += 4;
+                        // A surrogate pair is one character; half a pair is none
+                        if (cp >= 0xD800u && cp <= 0xDBFFu && end - p >= 6 && p[0] == '\\' && p[1] == 'u' &&
+                            parse_hex4(p + 2, low) && low >= 0xDC00u && low <= 0xDFFFu) {
+                            cp = 0x10000u + ((cp - 0xD800u) << 10) + (low - 0xDC00u);
+                            p += 6;
+                        } else if (cp >= 0xD800u && cp <= 0xDFFFu) {
+                            cp = 0xFFFDu;
+                        }
                         append_utf8(cp, out);
                         break;
                     }
