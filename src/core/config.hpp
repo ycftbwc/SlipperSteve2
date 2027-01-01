@@ -204,6 +204,7 @@ struct Config {
     bool bloom_explicit = false;
     bool first_person_body = false;
     bool bendy_limbs = true;
+    bool nametag_health = true;         // health of other players next to their name
     bool limb_joints = true;            // knees and elbows, part of the player animations
     bool smooth_terrain = false;
     bool opaque_ice = false;

@@ -46,6 +46,7 @@
 #include <cstring>
 #include <ctime>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -1266,6 +1267,7 @@ int main(int argc, char** argv) {
         e.skull_skin = session.inv.player_slots[5].skull_skin;
     };
     bool have_portrait = false;
+    std::unordered_map<ss::SectionKey, uint32_t, ss::SectionKeyHash> applied_seq;
     const ss::Entity* own_tag = nullptr;  // our model, when its name should show
     float bob_amount = 0.0f;
     bool show_f3 = cfg.show_f3;
@@ -1789,6 +1791,7 @@ int main(int argc, char** argv) {
             // Stream chunk unloads, empty air connectivity, dirty meshing, and GPU uploads
             if (!world.take_unloaded_sections().empty()) {
                 for (const ss::SectionKey& k : world.take_unloaded_sections()) {
+                    applied_seq.erase(k);
                     if (use_textured_world) tworld.remove_section(k);
                     else renderer.remove_section(k);
                 }
@@ -1806,7 +1809,9 @@ int main(int argc, char** argv) {
                 const bool initial_load = (tworld.total_quads() == 0u);
                 const uint64_t stream_t0 = ss::now_ns();
                 const uint64_t stream_budget_ns = initial_load ? 6000000ULL : 1200000ULL;
-                const size_t snap_budget = initial_load ? 64u : 12u;
+                // Snapshots cost main-thread time, so only as many as the workers get to soon
+                const size_t queued = tmesher.pending_jobs(), limit = initial_load ? 64u : 6u;
+                const size_t snap_budget = queued < limit ? limit - queued : 0u;
                 const int32_t cam_cx = static_cast<int32_t>(std::floor(eye.x)) >> 4;
                 const int32_t cam_sy = std::clamp(static_cast<int32_t>(std::floor(eye.y)) >> 4, 0, 15);
                 const int32_t cam_cz = static_cast<int32_t>(std::floor(eye.z)) >> 4;
@@ -1829,7 +1834,11 @@ int main(int argc, char** argv) {
                 for (size_t uploaded = 0; uploaded < max_uploads; ++uploaded) {
                     if (!tmesher.try_pop_completed(cm)) break;
                     if (cm.generation != cur_gen) continue;
-                    tworld.upsert_section(cm.key, cm.data, now_s);
+                    // Two workers can finish in the wrong order, and a section can be gone by now
+                    uint32_t& seq = applied_seq[cm.key];
+                    if (cm.seq < seq || !world.has_section(cm.key)) continue;
+                    seq = cm.seq;
+                    tworld.upsert_section(cm.key, cm.data, now_s, cm.hash);
                     if ((ss::now_ns() - stream_t0) >= stream_budget_ns) break;
                 }
                 if (session.has_spawned) {
@@ -3004,7 +3013,16 @@ int main(int argc, char** argv) {
                     const float cy = (vp.m[1] * nx + vp.m[5] * ny + vp.m[9] * nz + vp.m[13]) / cw;
                     if (std::abs(cx) < 0.98f && std::abs(cy) < 0.98f) {
                         const float bar_pad = (tag_argb != 0) ? 3.0f : 0.0f;
-                        const float tw = hud.text_width(tag, tag_s) + 8.0f + bar_pad, th = 8.0f * tag_s + 5.0f;
+                        // What the server reports as the player's health; servers that hide it send nothing useful
+                        char hp_text[16]{};
+                        uint32_t hp_col = 0;
+                        if (cfg.nametag_health && ent.kind == ss::Entity::Kind::PLAYER && ent.health > 0.0f && ent.health < 1000.0f) {
+                            std::snprintf(hp_text, sizeof(hp_text), "%d", static_cast<int>(std::ceil(ent.health)));
+                            const float f = std::clamp(ent.health / 20.0f, 0.0f, 1.0f);
+                            hp_col = ss::hud_rgb((static_cast<uint32_t>(255.0f * std::min(1.0f, 2.0f - 2.0f * f)) << 16) | (static_cast<uint32_t>(255.0f * std::min(1.0f, 2.0f * f)) << 8) | 0x40u);
+                        }
+                        const float hp_w = hp_text[0] ? hud.text_width(hp_text, tag_s) + 5.0f + 10.0f * tag_s : 0.0f;
+                        const float tw = hud.text_width(tag, tag_s) + 8.0f + bar_pad + hp_w, th = 8.0f * tag_s + 5.0f;
                         const float center_x = (cx * 0.5f + 0.5f) * static_cast<float>(window.width());
                         const float sx = std::floor(center_x - tw * 0.5f);
                         const float sy = std::floor((0.5f - cy * 0.5f) * static_cast<float>(window.height()) + 1.0f - th);
@@ -3013,6 +3031,14 @@ int main(int argc, char** argv) {
                         const uint32_t text_abgr = (tag_argb != 0) ? readable_tag_abgr(tag_argb) : 0xFFFFFFFFu;
                         // RenderPlayer.renderName: sneaking players have a dim name
                         hud.push_text(sx + 4.0f + bar_pad, sy + 3.0f, tag_s, ent.sneaking ? ss::with_alpha(text_abgr, 0.55f) : text_abgr, tag, cfg.nametag_shadow);
+                        if (hp_text[0]) {
+                            const float hx = sx + tw - hp_w;
+                            hud.push_text(hx, sy + 3.0f, tag_s, hp_col, hp_text, cfg.nametag_shadow);
+                            const float heart = hx + hud.text_width(hp_text, tag_s) + 1.0f;
+                            const uint32_t hs = static_cast<uint32_t>(std::clamp(cfg.text_scale, 1, 3));
+                            hud.push_sprite(ss::GuiAssets::HEART_BG, heart, sy + 2.0f, hs);
+                            hud.push_sprite(ss::GuiAssets::HEART_FULL, heart, sy + 2.0f, hs);
+                        }
                         float below = sy + th + 1.0f;
                         if (!ent.below_name.empty() && !ent.sneaking) {
                             const float bw = hud.text_width(ent.below_name, tag_s);

@@ -125,6 +125,7 @@ constexpr Option kOptions[] = {
     opt_b(P::Look, "first_person_body", "See own body", &C::first_person_body),
     opt_b(P::Look, "nametag_background", "Name tag background", &C::nametag_background),
     opt_b(P::Look, "nametag_shadow", "Name tag text shadow", &C::nametag_shadow),
+    opt_b(P::Look, "nametag_health", "Health next to names", &C::nametag_health, "Only works where the server sends real health. Some servers do not allow it."),
     opt_b(P::Look, "nametag_armor", "Armor under name tags", &C::nametag_armor),
     opt_b(P::Look, "own_nametag", "Own name tag in third person", &C::own_nametag),
     opt_i(P::Look, "saturation", "Saturation", &C::saturation, 0, 200, 5, "%"),

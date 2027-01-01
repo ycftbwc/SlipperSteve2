@@ -858,7 +858,7 @@ class ClientSession:
                         self.send_packet(0x18, pack_varint(500 + i) + struct.pack(">iiibb?", F(x), F(y), F(z), yb, 0, y == 64))
                         self.send_packet(0x19, pack_varint(500 + i) + struct.pack(">b", yb))
                         if t == 5:
-                            self.send_packet(0x1C, pack_varint(500 + i) + bytes([0, flags, 0x7f]))
+                            self.send_packet(0x1C, pack_varint(500 + i) + bytes([0, flags, (3 << 5) | 6]) + struct.pack(">f", (20, 13.5, 6, 1, 18, 10)[i]) + b"\x7f")
                         if t % 30 == i * 4:
                             self.send_packet(0x0B, pack_varint(500 + i) + b"\x00")
                     if t % 20 == 0:

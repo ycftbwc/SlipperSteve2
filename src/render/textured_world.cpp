@@ -4183,7 +4183,7 @@ void TexturedMesherPool::start(const BlockPalette* palette, size_t num_threads) 
     stop_flag_.store(false, std::memory_order_release);
     workers_.reserve(num_threads);
     for (size_t i = 0; i < num_threads; ++i) {
-        workers_.emplace_back(&TexturedMesherPool::worker_loop, this);
+        workers_.emplace_back(&TexturedMesherPool::worker_loop, this, i);
     }
 }
 
@@ -4201,6 +4201,7 @@ void TexturedMesherPool::clear_queues() {
     {
         std::lock_guard<std::mutex> lk(job_mu_);
         job_queue_.clear();
+        urgent_queue_.clear();
     }
     {
         std::lock_guard<std::mutex> lk(done_mu_);
@@ -4211,9 +4212,16 @@ void TexturedMesherPool::clear_queues() {
 void TexturedMesherPool::enqueue(ChunkWorld::DirtyTexturedSnapshot&& snap, const TexturedMeshOptions& opts) {
     {
         std::lock_guard<std::mutex> lk(job_mu_);
-        job_queue_.push_back({std::move(snap), opts});
+        if (snap.urgent) {
+            // The waiting job for this section would only build what has just become outdated
+            std::erase_if(job_queue_, [&](const Job& j) { return j.snap.key == snap.key; });
+            std::erase_if(urgent_queue_, [&](const Job& j) { return j.snap.key == snap.key; });
+            urgent_queue_.push_back({std::move(snap), opts});
+        } else {
+            job_queue_.push_back({std::move(snap), opts});
+        }
     }
-    job_cv_.notify_one();
+    job_cv_.notify_all();
 }
 
 void TexturedMesherPool::drain_completed(size_t max_count, std::vector<CompletedTexturedMesh>& out) {
@@ -4235,10 +4243,35 @@ bool TexturedMesherPool::try_pop_completed(CompletedTexturedMesh& out) {
 
 size_t TexturedMesherPool::pending_jobs() const {
     std::lock_guard<std::mutex> lk(job_mu_);
-    return job_queue_.size();
+    return job_queue_.size() + urgent_queue_.size();
 }
 
-void TexturedMesherPool::worker_loop() {
+namespace {
+
+uint64_t hash_mesh(const TexturedMeshData& md) {
+    uint64_t h = 0x9E3779B97F4A7C15ULL ^ md.vis_mask;
+    auto add = [&](const std::vector<TexturedQuad>& v) {
+        h = (h ^ v.size()) * 0xBF58476D1CE4E5B9ULL;
+        const auto* p = reinterpret_cast<const uint8_t*>(v.data());
+        for (size_t n = v.size() * sizeof(TexturedQuad); n >= 8u; n -= 8u, p += 8) {
+            uint64_t w;
+            std::memcpy(&w, p, 8u);
+            h = (h ^ w) * 0x94D049BB133111EBULL;
+            h ^= h >> 31u;
+        }
+    };
+    static_assert(sizeof(TexturedQuad) % 8u == 0u);
+    for (const auto& f : md.op_face) add(f);
+    add(md.cutout_culled);
+    add(md.cutout);
+    add(md.flora);
+    add(md.translucent);
+    return h;
+}
+
+}  // namespace
+
+void TexturedMesherPool::worker_loop(size_t index) {
     setpriority(PRIO_PROCESS, 0, 10);
 #ifdef SCHED_BATCH
     {
@@ -4251,17 +4284,21 @@ void TexturedMesherPool::worker_loop() {
         {
             std::unique_lock<std::mutex> lk(job_mu_);
             job_cv_.wait(lk, [&]() {
-                return stop_flag_.load(std::memory_order_acquire) || !job_queue_.empty();
+                // The second worker only helps with a backlog. In normal play one leaves more of the 6 watts to the GPU.
+                return stop_flag_.load(std::memory_order_acquire) || !urgent_queue_.empty() || job_queue_.size() > (index == 0 ? 0u : 3u);
             });
             if (stop_flag_.load(std::memory_order_acquire)) break;
-            job = std::move(job_queue_.front());
-            job_queue_.pop_front();
+            std::deque<Job>& q = urgent_queue_.empty() ? job_queue_ : urgent_queue_;
+            job = std::move(q.front());
+            q.pop_front();
         }
         CompletedTexturedMesh done;
         done.key = job.snap.key;
         done.generation = job.snap.generation;
+        done.seq = job.snap.seq;
         build_textured_section_mesh_padded(job.snap.padded, job.snap.key.cx, job.snap.key.sy, job.snap.key.cz,
                                            *palette_, done.data, job.opts);
+        done.hash = hash_mesh(done.data);
         {
             std::lock_guard<std::mutex> lk(done_mu_);
             done_queue_.push_back(std::move(done));
@@ -5210,8 +5247,15 @@ void TexturedWorldRenderer::upsert_empty_air_section(const SectionKey& key) {
     link_neighbors(idx);
 }
 
-void TexturedWorldRenderer::upsert_section(const SectionKey& key, const TexturedMeshData& md, float now_sec) {
+void TexturedWorldRenderer::upsert_section(const SectionKey& key, const TexturedMeshData& md, float now_sec, uint64_t hash) {
     if (!streaming_) return;
+    if (hash != 0u) {
+        if (const auto same = section_map_.find(key); same != section_map_.end()) {
+            TexturedSectionMesh& sm = sections_[same->second];
+            // A neighbor changed but nothing in here did: keep the buffers and the shadow map
+            if (sm.alive && !sm.is_air_only && sm.mesh_hash == hash) return;
+        }
+    }
     if (md.empty()) {
         upsert_empty_air_section(key);
         return;
@@ -5248,6 +5292,7 @@ void TexturedWorldRenderer::upsert_section(const SectionKey& key, const Textured
     sm.vis_mask = md.vis_mask;
     sm.is_air_only = false;
     sm.alive = true;
+    sm.mesh_hash = hash;
     sm.spawn_sec = is_new ? now_sec : -10.0f;
     sm.occ_group = occ_group_for(key);
     if (is_new) link_neighbors(idx);

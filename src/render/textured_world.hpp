@@ -76,6 +76,7 @@ struct TexturedMeshOptions {
 
 struct TexturedSectionMesh {
     SectionKey key{};
+    uint64_t mesh_hash = 0;
     int32_t ox = 0, oy = 0, oz = 0;
     uint32_t op_first[7]{};
     uint32_t op_count[7]{};
@@ -158,6 +159,8 @@ void build_textured_section_mesh(
 struct CompletedTexturedMesh {
     SectionKey key;
     uint32_t generation = 0;
+    uint32_t seq = 0;
+    uint64_t hash = 0;  // of everything in `data`
     TexturedMeshData data;
 };
 
@@ -182,7 +185,7 @@ private:
         ChunkWorld::DirtyTexturedSnapshot snap;
         TexturedMeshOptions opts;
     };
-    void worker_loop();
+    void worker_loop(size_t index);
 
     const BlockPalette* palette_ = nullptr;
     std::atomic<bool> stop_flag_{false};
@@ -190,6 +193,7 @@ private:
     mutable std::mutex job_mu_;
     std::condition_variable job_cv_;
     std::deque<Job> job_queue_;
+    std::deque<Job> urgent_queue_;
     std::mutex done_mu_;
     std::deque<CompletedTexturedMesh> done_queue_;
 };
@@ -264,7 +268,7 @@ public:
 
     void upload_world_from_chunks(const ChunkWorld& world, const BlockPalette& pal,
                                   const TexturedMeshOptions& opts = {});
-    void upsert_section(const SectionKey& key, const TexturedMeshData& md, float now_sec);
+    void upsert_section(const SectionKey& key, const TexturedMeshData& md, float now_sec, uint64_t hash = 0);
     void upsert_empty_air_section(const SectionKey& key);
     void remove_section(const SectionKey& key);
     void clear_sections();
