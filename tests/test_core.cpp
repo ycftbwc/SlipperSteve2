@@ -890,6 +890,10 @@ void test_inventory_and_servers_dat() {
     SS_CHECK(ss::item_use_kind(276, 0) == ss::ItemUseKind::SWORD_BLOCK);
     SS_CHECK(ss::item_use_kind(368, 0) == ss::ItemUseKind::THROWABLE);
     SS_CHECK(ss::item_use_kind(326, 0) == ss::ItemUseKind::BUCKET);
+    // BedWars shop: fireball, bridge egg, snowball, splash potion fly; milk and potions are drunk; wool, TNT, sponge, clay are blocks
+    for (const int id : {385, 344, 332}) SS_CHECK(ss::item_use_kind(static_cast<int16_t>(id), 0) == ss::ItemUseKind::THROWABLE);
+    SS_CHECK(ss::item_use_kind(335, 0) == ss::ItemUseKind::DRINK);
+    for (const int id : {35, 46, 19, 159, 121, 49, 65}) SS_CHECK(ss::item_use_kind(static_cast<int16_t>(id), 0) == ss::ItemUseKind::NONE);
     SS_CHECK(ss::item_use_kind(323, 0) == ss::ItemUseKind::PLACEABLE_ITEM);
     SS_CHECK(ss::item_use_kind(311, 0) == ss::ItemUseKind::ARMOR);
     SS_CHECK(ss::is_interactive_block(54) && ss::is_interactive_block(58) && !ss::is_interactive_block(35));

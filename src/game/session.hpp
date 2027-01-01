@@ -170,6 +170,7 @@ public:
     struct ChestLid {
         int32_t x = 0, y = 0, z = 0;
         bool open = false;
+        bool follows = false;             // the other half of a double chest
         float angle = 0.0f, prev = 0.0f;  // 0..1, like TileEntityChest.lidAngle
     };
     static constexpr uint16_t kChestOpen = 8;
@@ -246,7 +247,7 @@ public:
     /// Steps of the compass needle (32) and the clock (64), with vanilla's inertia.
     int compass_frame = 16, clock_frame = 0;
     void tick_dials();
-    void set_chest_open(const ChunkWorld* world, int32_t x, int32_t y, int32_t z, bool open);
+    void set_chest_open(int32_t x, int32_t y, int32_t z, bool open);
     void tick_chest_lids(ChunkWorld& world);
 
     // Last push from the server. 1.8 never says where a hit came from, but the knockback points away from it.

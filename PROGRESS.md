@@ -389,7 +389,7 @@ All 3 tests loaded `faithful_64_skins.bin` (`128x128x12`) cleanly in online mode
 - **The GPU clock is the hard limit**: i915 asks for 750 MHz, the chip grants 200-250 MHz because the CPU cores hold 2.7 GHz. Other programs using the CPU push it to 100-170 MHz: at `1366x768` the big map dropped from about 96 to 67-80 FPS with 28-37% foreign CPU load.
 - **Not done**: horses use the cow model.
 
-## Phase 10 - Menus, HUD, chat, looks (`wip/mods2`)
+## Phase 10 - Menus, HUD, chat, looks
 
 - **Menus**: pause, settings (every option, search, saved file), controls, server list with status ping and SRV records, direct connect, disconnect reason, death, sign editor, HUD editor.
 - **Chat**: colors, click and hover actions, links, heads, history, tab completion, joined repeats.
@@ -398,4 +398,13 @@ All 3 tests loaded `faithful_64_skins.bin` (`128x128x12`) cleanly in online mode
 - **Looks**: item physics, raised outer skin layers, knees and elbows, cloth capes, jump and landing poses, vanilla particle sprites, sign text, filled maps, player and mob heads, paintings, horses, XP orbs, lightning, block cracks of other players, motion blur, menu blur, saturation, brightness, hit color, glint color, outline styles, hurt camera by direction, real-time clock and sky.
 - **BedWars**: compass needle and clock move, items can be used with a player in front, fireballs are not thrown twice, explosions have smoke and sound.
 - **Mesh jobs**: edited blocks go first, new columns wait up to 150 ms for their neighbors, identical meshes are not uploaded again, the second worker only helps with a backlog.
+- **Maximum real screen estate** (`clean_screen`, F10): `CleanScreen` in `hud_widgets.*` remembers when hearts, food, experience and the held item last changed and fades the pieces through `HudRenderer::set_fade`. Scoreboard, boss bar and movable parts only show while Tab is held, chat only when somebody writes the player's name. `hide_fire` removes the own flames.
+- **Chest lids**: S24 BlockAction. An open chest gets meta bit 8, which takes the lid out of the mesh, and the entity renderer draws it.
+
+Cost of the whole phase, old `main` build against `de158e0`, `1024x768` balanced, three interleaved runs each, GPU work in megacycles per frame because the clock wanders:
+
+| Scene | Old | New |
+|---|---|---|
+| `--big-map` | 1.93 Mcycles, CPU 0.546 ms, p50 8.24 ms | 1.97 Mcycles, CPU 0.523 ms, p50 8.21 ms |
+| `--lobby 60` | 1.48 Mcycles, CPU 0.538 ms, p50 8.82 ms | 1.47 Mcycles, CPU 0.527 ms, p50 8.78 ms |
 
