@@ -32,6 +32,9 @@ public:
     void init_fallbacks();
     void load(const std::string& pack_dir, const std::string& jar_path);
     IconUV lookup(int16_t id, int16_t damage) const;
+    /// Where the compass needle (32 steps) and the clock (64 steps) are, and the pseudo damage of step 0.
+    int compass_frame = 16, clock_frame = 0;
+    static constexpr int16_t kDial = 0x7E00;
     /// Pseudo damage values of the three drawn bow icons, far above what a bow can take.
     static constexpr int16_t kBowPulling = 0x7F00;
     /// RenderItem's choice for a bow that has been drawn for this many ticks.

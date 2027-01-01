@@ -382,6 +382,15 @@ void EntityManager::tick(const ChunkWorld* world) {
         if (turn * turn > 2500.0f) e.body_yaw += turn * 0.2f;
         e.prev_body_yaw = e.body_yaw + wrap_deg(e.prev_body_yaw - e.body_yaw);
 
+        if (e.kind == Entity::Kind::PLAYER) {
+            const float yr = e.body_yaw * (3.14159265f / 180.0f), sy = std::sin(yr), cy = std::cos(yr);
+            const float fx = static_cast<float>(mvx), fz = static_cast<float>(mvz);
+            e.prev_motion = e.motion;
+            // Landing and standing both report no vertical speed, falling shows up before on_ground does
+            e.motion.step(1.0f, fz * cy - fx * sy, fx * cy + fz * sy, static_cast<float>(dy), e.body_yaw - e.prev_body_yaw,
+                          e.on_ground || e.vehicle >= 0 || std::fabs(dy) < 0.001);
+        }
+
         e.prev_anim_sneak = e.anim_sneak;
         e.anim_sneak += ((e.sneaking ? 1.0f : 0.0f) - e.anim_sneak) * 0.5f;
         e.prev_anim_sprint = e.anim_sprint;

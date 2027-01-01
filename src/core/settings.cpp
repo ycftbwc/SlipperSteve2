@@ -102,6 +102,7 @@ constexpr Option kOptions[] = {
     opt_b(P::Look, "skin_layers_3d", "3D skin layers", &C::skin_layers_3d, "Hats, jackets and sleeves of nearby players have real depth."),
     opt_b(P::Look, "anim_17", "1.7 animations", &C::anim_17, "Block-hitting and swinging while eating or drawing a bow."),
     opt_b(P::Look, "fresh_moves", "Fresh Moves", &C::bendy_limbs, "Smoother player animations."),
+    opt_b(P::Look, "limb_joints", "Bending knees and elbows", &C::limb_joints, "Needs Fresh Moves. Running, jumping and landing look alive."),
     opt_b(P::Look, "capes", "3D capes", &C::capes),
     opt_i(P::Look, "motion_blur", "Motion blur", &C::motion_blur, 0, 90, 5, "%"),
     opt_c(P::Look, "hit_color", "Hit color", &C::hit_color, "Color of players and mobs that were just hit."),

@@ -253,6 +253,7 @@ constexpr bool is_handled_play_packet(int32_t pid) {
         case p47::kS_PlayerListHeaderFooter:
         case p47::kS_ResourcePackSend:
         case p47::kS_UpdateTime:
+        case p47::kS_SpawnPosition:
         case p47::kS_SoundEffect:
         case p47::kS_SetExperience:
         case p47::kS_UpdateSign:
@@ -289,6 +290,7 @@ constexpr bool is_causal_play_packet(int32_t pid) {
         case p47::kS_Title:
         case p47::kS_PlayerListHeaderFooter:
         case p47::kS_UpdateTime:
+        case p47::kS_SpawnPosition:
         case p47::kS_SoundEffect:
         case p47::kS_SetExperience:
         case p47::kS_UpdateSign:

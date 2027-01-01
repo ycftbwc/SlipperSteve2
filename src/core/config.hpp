@@ -204,6 +204,7 @@ struct Config {
     bool bloom_explicit = false;
     bool first_person_body = false;
     bool bendy_limbs = true;
+    bool limb_joints = true;            // knees and elbows, part of the player animations
     bool smooth_terrain = false;
     bool opaque_ice = false;
     std::string hud_theme = "vanilla";  // vanilla|dark|classic|minimal

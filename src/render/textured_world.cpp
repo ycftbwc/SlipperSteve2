@@ -168,6 +168,7 @@ uniform mat4 uLightVP;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform vec3 uGroundBounce;
+layout(location = 30) uniform vec3 uMinLight = vec3(0.014, 0.018, 0.028);
 uniform float uTorchFlicker;
 uniform float uChunkFade;
 uniform float uTime;
@@ -278,7 +279,7 @@ void main() {
             }
         }
     }
-    vAmb = (skyAmb * (ambFloor + (1.0 - ambFloor) * skyLin) + vec3(0.014, 0.018, 0.028)) * ao + vtxDyn;
+    vAmb = (skyAmb * (ambFloor + (1.0 - ambFloor) * skyLin) + uMinLight) * ao + vtxDyn;
     vBlkSun = vec2(blkLin * uTorchFlicker * 3.1, clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0) * cloudVis);
     vFlags = texFlags;
     vec3 tint = vec3(
@@ -882,6 +883,7 @@ uniform vec3 uSunColor;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform vec3 uGroundBounce;
+layout(location = 30) uniform vec3 uMinLight = vec3(0.014, 0.018, 0.028);
 uniform vec2 uFogParams;
 uniform float uUnderwater;
 uniform float uTime;
@@ -989,7 +991,7 @@ void main() {
     float hemi = norm.y * 0.5 + 0.5;
     vec3 coolTint = mix(vec3(1.0), vec3(0.92, 0.96, 1.08), uDayFactor * 0.55);
     vec3 skyAmb = mix(uGroundBounce * 1.05, (uSkyZenith * 0.46 + uSkyHorizon * 0.48) * coolTint, 0.25 + 0.75 * hemi);
-    vec3 ambient = (skyAmb * (0.09 + 0.91 * skyLin) + vec3(0.014, 0.018, 0.028)) * ao;
+    vec3 ambient = (skyAmb * (0.09 + 0.91 * skyLin) + uMinLight) * ao;
     vec3 blockCol = vec3(1.0, 0.56, 0.22) * (blkLin * uTorchFlicker * 3.1);
     vec3 dynAdd = vec3(0.0);
     if (uDynLightCount > 0) {
@@ -1183,6 +1185,7 @@ uniform vec3 uSunColor;
 uniform vec3 uSkyZenith;
 uniform vec3 uSkyHorizon;
 uniform vec3 uGroundBounce;
+layout(location = 30) uniform vec3 uMinLight = vec3(0.014, 0.018, 0.028);
 uniform vec2 uFogParams;
 uniform float uTime;
 uniform float uTorchFlicker;
@@ -1248,7 +1251,7 @@ void main() {
     }
     vPos = pos;
     vUVLayer = vec3(aUV0 + aUVSize * c, float(baseLayer));
-    vAmb = (skyAmb * (0.09 + 0.91 * skyLin) + vec3(0.014, 0.018, 0.028)) * ao;
+    vAmb = (skyAmb * (0.09 + 0.91 * skyLin) + uMinLight) * ao;
     vBlkSun = vec2(blkLin * uTorchFlicker * 3.1, clamp((skyLin - 0.18) * 1.428571, 0.0, 1.0));
     vWaterDepth = mix(mix(aUV0.x, aUV0.y, c.y), mix(aUVSize.x, aUVSize.y, c.y), c.x);
     vN = norm;
@@ -1368,8 +1371,12 @@ void main() {
         float f2 = f1 * f1;
         vec3 R = reflect(-V, vN);
         vec3 envSky = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 0.8 + 0.2, 0.0, 1.0));
-        lit = mix(alb.rgb * (vAmb + uSunColor * (sunVis * ndl * 0.8) + blockCol), envSky * 0.82, 0.14 + 0.42 * (f2 * f2 * f1));
-        outAlpha = max(0.16, alb.a * 0.38);
+        // The texture decides what is see-through: frames and frost stay solid, clear panes show only the sky's reflection
+        float refl = (0.03 + 0.40 * (f2 * f2 * f1)) * sunVis;
+        float a = clamp(alb.a * 1.08, 0.0, 1.0);
+        vec3 body = alb.rgb * (vAmb + uSunColor * (sunVis * (ndl * 0.75 + 0.10)) + blockCol);
+        outAlpha = 1.0 - (1.0 - a) * (1.0 - refl);
+        lit = (body * (a * (1.0 - refl)) + envSky * 0.9 * refl) / max(outAlpha, 1e-3);
     }
 
     lit = mix(lit, vFogRGBA.rgb, vFogRGBA.a);
@@ -1992,7 +1999,8 @@ const char* kOutlineVS = R"GLSL(#version 460 core
 uniform mat4 uVP;
 uniform vec3 uLo;
 uniform vec3 uHi;
-const int E[24] = int[24](0,1, 2,3, 4,5, 6,7,  0,2, 1,3, 4,6, 5,7,  0,4, 1,5, 2,6, 3,7);
+const int E[60] = int[60](0,1, 2,3, 4,5, 6,7,  0,2, 1,3, 4,6, 5,7,  0,4, 1,5, 2,6, 3,7,
+                          1,3,5, 5,3,7,  0,4,2, 2,4,6,  2,6,3, 3,6,7,  0,1,4, 4,1,5,  4,5,6, 6,5,7,  0,2,1, 1,2,3);
 void main() {
     int c = E[gl_VertexID];
     gl_Position = uVP * vec4(mix(uLo, uHi, vec3(float(c & 1), float((c >> 1) & 1), float(c >> 2))), 1.0);
@@ -2001,7 +2009,8 @@ void main() {
 
 const char* kOutlineFS = R"GLSL(#version 460 core
 layout(location = 0) out vec4 outColor;
-void main() { outColor = vec4(0.0, 0.0, 0.0, 0.4); }
+uniform vec4 uColor;
+void main() { outColor = uColor; }
 )GLSL";
 
 std::string build_resolve_fxaa_fast_fs() {
@@ -3860,7 +3869,7 @@ void build_textured_section_mesh_padded(
                         const int bid = st >> 4;
                         if (bid == 63) {
                             emit_full_box(out, kind, st, fx + 0.4375f, fy, fz + 0.4375f, fx + 0.5625f, fy + 0.5625f, fz + 0.5625f, pal, lp, at);
-                            const bool ew = ((meta & 4) != 0);
+                            const bool ew = (((meta + 2) & 4) != 0);
                             if (ew) emit_full_box(out, kind, st, fx + 0.4375f, fy + 0.5625f, fz + 0.0625f, fx + 0.5625f, fy + 1.0625f, fz + 0.9375f, pal, lp, at);
                             else    emit_full_box(out, kind, st, fx + 0.0625f, fy + 0.5625f, fz + 0.4375f, fx + 0.9375f, fy + 1.0625f, fz + 0.5625f, pal, lp, at);
                         } else {
@@ -4531,11 +4540,12 @@ bool TexturedWorldRenderer::create_shaders() {
         crack_u_hi_ = gl::glGetUniformLocation(crack_prog_, "uHi");
         crack_u_stage_ = gl::glGetUniformLocation(crack_prog_, "uStage");
     }
-    outline_prog_ = gl::build_or_load_cached_program("tworld_outline_v1", kOutlineVS, kOutlineFS);
+    outline_prog_ = gl::build_or_load_cached_program("tworld_outline_v2", kOutlineVS, kOutlineFS);
     if (outline_prog_) {
         outline_u_vp_ = gl::glGetUniformLocation(outline_prog_, "uVP");
         outline_u_lo_ = gl::glGetUniformLocation(outline_prog_, "uLo");
         outline_u_hi_ = gl::glGetUniformLocation(outline_prog_, "uHi");
+        outline_u_color_ = gl::glGetUniformLocation(outline_prog_, "uColor");
     }
     return true;
 }
@@ -6386,6 +6396,18 @@ void TexturedWorldRenderer::draw_translucent_pass(const TexturedFrameParams& p,
     stats.cpu_submit_ns += (now_ns() - t0);
 }
 
+void TexturedWorldRenderer::set_min_light(float brightness) {
+    if (brightness == min_light_) return;
+    min_light_ = brightness;
+    const float add = brightness * brightness * 1.1f;
+    for (uint32_t prog : {op_prog_, op_fx_prog_, op_bal_prog_, op_bal_direct_prog_, op_bal_dyn_prog_, op_bal_dyn_direct_prog_, op_pvp_prog_, op_pvp_direct_prog_,
+                          op_pvp_dyn_prog_, op_pvp_dyn_direct_prog_, cu_prog_, cu_direct_prog_, cu_pvp_prog_, cu_pvp_direct_prog_, tr_prog_, tr_direct_prog_}) {
+        if (!prog || gl::glGetUniformLocation(prog, "uMinLight") < 0) continue;
+        gl::glUseProgram(prog);
+        gl::glUniform3f(30, 0.014f + add, 0.018f + add, 0.028f + add);
+    }
+}
+
 void TexturedWorldRenderer::upload_destroy_stages(const std::vector<uint8_t>& rgba, uint32_t res) {
     if (res == 0u || rgba.size() != static_cast<size_t>(res) * res * 40u) return;
     if (crack_tex_) gl::glDeleteTextures(1, &crack_tex_);
@@ -6402,15 +6424,15 @@ void TexturedWorldRenderer::upload_destroy_stages(const std::vector<uint8_t>& rg
 
 void TexturedWorldRenderer::draw_block_overlays(const TexturedFrameParams& p, TexturedRenderStats& stats) {
     const bool crack = crack_prog_ && crack_tex_ && crack_progress_ > 0.0f && !crack_shape_.empty();
-    const bool outline = outline_prog_ && outline_active_;
-    if (!crack && !outline) return;
+    const bool outline = outline_prog_ && outline_active_ && (outline_style_.line_alpha > 0.0f || outline_style_.fill_alpha > 0.0f);
+    if (!crack && !outline && other_cracks_.empty()) return;
 
     gl::glEnable(GL_DEPTH_TEST);
     gl::glDepthFunc(GL_GEQUAL);
     gl::glDepthMask(GL_FALSE);
     gl::glEnable(GL_BLEND);
     gl::glBindVertexArray(dummy_vao_);
-    if (crack) {
+    if (crack || (!other_cracks_.empty() && crack_prog_ && crack_tex_)) {
         // RenderGlobal.preRenderDamagedBlocks: result = 2 * overlay * block
         gl::glBlendFunc(GL_DST_COLOR, GL_SRC_COLOR);
         gl::glEnable(GL_CULL_FACE);
@@ -6418,25 +6440,40 @@ void TexturedWorldRenderer::draw_block_overlays(const TexturedFrameParams& p, Te
         gl::glBindTextureUnit(0, crack_tex_);
         gl::glUseProgram(crack_prog_);
         gl::glUniformMatrix4fv(crack_u_vp_, 1, GL_FALSE, p.view_proj.m);
-        gl::glUniform1f(crack_u_stage_, static_cast<float>(std::clamp(static_cast<int>(crack_progress_ * 10.0f) - 1, 0, 9)));
-        for (const AABB& b : crack_shape_) {
-            gl::glUniform3f(crack_u_lo_, static_cast<float>(b.min_x), static_cast<float>(b.min_y), static_cast<float>(b.min_z));
-            gl::glUniform3f(crack_u_hi_, static_cast<float>(b.max_x), static_cast<float>(b.max_y), static_cast<float>(b.max_z));
-            gl::glDrawArrays(GL_TRIANGLES, 0, 36);
-            ++stats.draw_calls;
-        }
+        auto draw_shape = [&](const SmallBoxList& shape, int stage) {
+            gl::glUniform1f(crack_u_stage_, static_cast<float>(std::clamp(stage, 0, 9)));
+            for (const AABB& b : shape) {
+                gl::glUniform3f(crack_u_lo_, static_cast<float>(b.min_x), static_cast<float>(b.min_y), static_cast<float>(b.min_z));
+                gl::glUniform3f(crack_u_hi_, static_cast<float>(b.max_x), static_cast<float>(b.max_y), static_cast<float>(b.max_z));
+                gl::glDrawArrays(GL_TRIANGLES, 0, 36);
+                ++stats.draw_calls;
+            }
+        };
+        if (crack) draw_shape(crack_shape_, static_cast<int>(crack_progress_ * 10.0f) - 1);
+        for (const auto& [shape, stage] : other_cracks_) draw_shape(shape, stage);
     }
     if (outline) {
         constexpr double kGrow = 0.0020000000949949026;
         gl::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        gl::glLineWidth(2.0f);
+        gl::glLineWidth(outline_style_.width);
         gl::glUseProgram(outline_prog_);
         gl::glUniformMatrix4fv(outline_u_vp_, 1, GL_FALSE, p.view_proj.m);
         const AABB& b = outline_box_;
         gl::glUniform3f(outline_u_lo_, static_cast<float>(b.min_x - kGrow), static_cast<float>(b.min_y - kGrow), static_cast<float>(b.min_z - kGrow));
         gl::glUniform3f(outline_u_hi_, static_cast<float>(b.max_x + kGrow), static_cast<float>(b.max_y + kGrow), static_cast<float>(b.max_z + kGrow));
-        gl::glDrawArrays(GL_LINES, 0, 24);
-        ++stats.draw_calls;
+        const Vec3 c = outline_style_.color;
+        if (outline_style_.line_alpha > 0.0f) {
+            gl::glUniform4f(outline_u_color_, c.x, c.y, c.z, outline_style_.line_alpha);
+            gl::glDrawArrays(GL_LINES, 0, 24);
+            ++stats.draw_calls;
+        }
+        if (outline_style_.fill_alpha > 0.0f) {
+            gl::glUniform4f(outline_u_color_, c.x, c.y, c.z, outline_style_.fill_alpha);
+            gl::glEnable(GL_CULL_FACE);
+            gl::glCullFace(GL_BACK);
+            gl::glDrawArrays(GL_TRIANGLES, 24, 36);
+            ++stats.draw_calls;
+        }
     }
     gl::glDisable(GL_BLEND);
     gl::glDepthMask(GL_TRUE);

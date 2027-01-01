@@ -47,6 +47,7 @@ public:
     bool open() const { return screen_ != Screen::None; }
     Screen screen() const { return screen_; }
     void show(Screen s);
+    void select_page(size_t page) { page_ = static_cast<OptPage>(std::min<size_t>(page, 7u)); }
     void close() { screen_ = Screen::None; binding_ = -1; picking_ = nullptr; }
     /// Screens that only the game itself may close.
     bool sticky(bool online) const { return screen_ == Screen::Death || (!online && screen_ != Screen::None); }

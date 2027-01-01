@@ -536,6 +536,35 @@ void GameSession::click_inventory_slot(int16_t slot, int8_t button, int8_t mode)
     }
 }
 
+void GameSession::tick_dials() {
+    constexpr double kTau = 6.283185307179586;
+    auto spring = [](double want, double& angle, double& speed) {
+        const double d = std::clamp(std::remainder(want - angle, kTau), -1.0, 1.0);
+        speed = (speed + d * 0.1) * 0.8;
+        angle += speed;
+    };
+    auto frame = [](double turns, int count) {
+        const int i = static_cast<int>(std::floor((turns - std::floor(turns)) * count)) % count;
+        return i < 0 ? i + count : i;
+    };
+    // TextureCompass and TextureClock. Outside the overworld both spin without aim.
+    const bool overworld = dimension == 0;
+    const double spin = static_cast<double>((ticks_sent * 2654435761ull >> 8) & 0xFFFFu) / 65536.0;
+    double want = spin * kTau;
+    if (overworld) {
+        want = std::atan2(static_cast<double>(compass_z) - physics.pos_z, static_cast<double>(compass_x) - physics.pos_x) -
+               (static_cast<double>(physics.yaw) - 90.0) * (kTau / 360.0);
+    }
+    spring(want, compass_angle_, compass_speed_);
+    compass_frame = frame(compass_angle_ / kTau, 32);
+
+    double day = std::fmod(std::fabs(static_cast<double>(world_time)), 24000.0) / 24000.0 - 0.25;
+    if (day < 0.0) day += 1.0;
+    day += ((1.0 - (std::cos(day * kTau * 0.5) + 1.0) * 0.5) - day) / 3.0;
+    spring((overworld ? day : spin) * kTau, clock_angle_, clock_speed_);
+    clock_frame = frame(clock_angle_ / kTau, 64);
+}
+
 void GameSession::queue_left_click(uint64_t now_ns_val) {
     combat.record_lmb(now_ns_val);
     if (pending_lmb_clicks_.size() < 4u) {
@@ -1084,6 +1113,14 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             }
             break;
         }
+        case p47::kS_SpawnPosition: {
+            int32_t x = 0, y = 0, z = 0;
+            if (r.read_position(x, y, z)) {
+                compass_x = x;
+                compass_z = z;
+            }
+            break;
+        }
         case p47::kS_UpdateTime: {
             int64_t age = 0, tod = 0;
             if (r.read_i64(age) && r.read_i64(tod)) {
@@ -1494,6 +1531,7 @@ void GameSession::update(uint64_t now_ns_val, const Config& cfg, const PlayerInp
             entities.self_y = physics.pos_y;
             entities.self_z = physics.pos_z;
             entities.tick(world);
+            tick_dials();
                     ++ticks_sent;
                     continue;
                 }
@@ -1732,6 +1770,7 @@ void GameSession::update(uint64_t now_ns_val, const Config& cfg, const PlayerInp
             entities.self_y = physics.pos_y;
             entities.self_z = physics.pos_z;
             entities.tick(world);
+            tick_dials();
             std::vector<InventoryClickWire> scroller_clicks;
             inv.flush_item_scroller_tick(cfg, scroller_clicks);
             for (const auto& w : scroller_clicks) {

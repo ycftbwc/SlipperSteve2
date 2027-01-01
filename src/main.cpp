@@ -24,6 +24,8 @@
 #include "ui/menus.hpp"
 #include "render/item_atlas.hpp"
 #include "render/particle_renderer.hpp"
+#include "render/post_effects.hpp"
+#include "render/world_text.hpp"
 #include "render/textured_world.hpp"
 #include "render/world_renderer.hpp"
 #include "world/block_palette.hpp"
@@ -339,7 +341,8 @@ int run_showcase_mode(ss::WaylandWindow& window, ss::Config cfg, uint64_t t_laun
     const double mesh_ms = static_cast<double>(ss::now_ns() - t_mesh0) * 1e-6;
 
     ss::ParticleRenderer particles;
-    particles.init();
+    particles.init(cfg.pack_dir, cfg.jar_path);
+    particles.set_block_textures(tworld.albedo_arr());
     particles.scan_world(world, {0.0f, 67.0f, 4.0f}, 42.0f);
 
     ss::EntityRenderer entity_renderer;
@@ -948,7 +951,8 @@ int main(int argc, char** argv) {
                          active_pack_path.c_str());
             return 1;
         }
-        particles.init();
+        particles.init(cfg.pack_dir, cfg.jar_path);
+        particles.set_block_textures(tworld.albedo_arr());
     } else {
         if (!renderer.init(window.width(), window.height(), fbo_scale, max_sections,
                            streaming_mode, cfg.effective_max_in_flight())) {
@@ -1236,6 +1240,13 @@ int main(int argc, char** argv) {
     bool settings_dirty = false;
     ss::Config applied = cfg;  // what the window, server and mesher were last told
     uint64_t hurt_shake_ns = 0;
+    ss::PostEffects post_effects;
+    ss::WorldText world_text;
+    if (use_textured_world) world_text.init();
+    float menu_blur = 0.0f;
+    uint64_t signs_built_version = ~0ull, signs_built_ns = 0, skulls_built_version = ~0ull, skulls_built_ns = 0;
+    ss::Vec3 signs_built_at{};
+    const ss::Entity* own_tag = nullptr;  // our model, when its name should show
     float bob_amount = 0.0f;
     bool show_f3 = cfg.show_f3;
     bool hide_hud = false;
@@ -1326,6 +1337,23 @@ int main(int argc, char** argv) {
             tworld.set_shadow_res(cfg.effective_shadow_res());
         } else {
             renderer.resize(window.width(), window.height());
+        }
+
+        if (!cfg.test_screen.empty() && (!online_mode || session.has_spawned)) {
+            const std::string& t = cfg.test_screen;
+            if (t == "pause") menus.show(ss::Screen::Pause);
+            else if (t.rfind("settings", 0) == 0) {
+                menus.show(ss::Screen::Settings);
+                if (t.size() > 8) menus.select_page(static_cast<size_t>(std::atoi(t.c_str() + 8)));
+            } else if (t == "controls") menus.show(ss::Screen::Controls);
+            else if (t == "servers") menus.show(ss::Screen::Servers);
+            else if (t == "direct") menus.show(ss::Screen::DirectConnect);
+            else if (t == "hud") menus.show(ss::Screen::HudEditor);
+            else if (t == "sign") session.sign_editor_open = true;
+            else if (t == "inventory") session.open_player_inventory();
+            else if (t == "chat") chat_ui.open(session, "/msg ");
+            else if (t == "disconnected") menus.disconnected("\xC2\xA7" "cYou were kicked\n\xC2\xA7" "7Reason: \xC2\xA7" "ftest");
+            cfg.test_screen.clear();
         }
 
         if (cfg.auto_quit_seconds > 0.0 && (t_frame_start - t_loop_start) >= auto_quit_ns) {
@@ -2004,32 +2032,113 @@ int main(int argc, char** argv) {
                 audio.play(cue);
                 heard.push_back({server_cue, t_frame_start + 600'000'000ULL});
             };
+            auto hit_stars = [&](bool crit) {
+                const ss::Entity* t = session.entities.find(session.last_hit_entity);
+                if (!use_textured_world || !t || cfg.particle_multiplier <= 0) return;
+                const ss::ItemStack& held = session.inv.held_item();
+                const bool sharp = cfg.always_sharpness || std::any_of(held.enchants.begin(), held.enchants.end(), [](const auto& e) { return e.id >= 16 && e.id <= 18; });
+                const ss::Vec3 feet = t->interpolated_pos(session.tick_alpha());
+                const float w = t->half_width * 2.0f;
+                if (crit) particles.spawn_hit_stars(feet, w, t->height, false, 24 * cfg.particle_multiplier);
+                if (sharp) particles.spawn_hit_stars(feet, w, t->height, true, 24 * cfg.particle_multiplier);
+                if (!crit && !sharp) particles.spawn_hit_stars(feet, w, t->height, false, 6 * cfg.particle_multiplier);
+            };
             if (session.consume_crit_cue()) {
                 play_now(ss::SoundCue::Crit, ss::SoundCue::Hurt);
                 hit_flash_until_ns = t_frame_start + 100000000ULL;
-                if (use_textured_world) {
-                    const ss::Vec3 sp = eye + ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg)) * 2.2f;
-                    particles.spawn_burst(sp, 14, 1.0f, 0.85f, 0.25f, 3.8f, true);
-                }
+                hit_stars(true);
             } else if (session.consume_hit_cue()) {
                 play_now(ss::SoundCue::Hit, ss::SoundCue::Hurt);
                 hit_flash_until_ns = t_frame_start + 100000000ULL;
-                if (use_textured_world) {
-                    const ss::Vec3 sp = eye + ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg)) * 2.2f;
-                    particles.spawn_burst(sp, 8, 1.0f, 0.95f, 0.82f, 2.8f, true);
-                }
+                hit_stars(false);
             }
             {
+                // Pieces of the block's own texture. Grass and leaves are grey in the pack and need their color back
+                auto chip_look = [&](uint16_t state, ss::Vec3& tint) -> int {
+                    const int id = state >> 4;
+                    const uint16_t layer = palette.layer_for_face(state, id == 2 ? 3u : 2u);
+                    tint = {1.0f, 1.0f, 1.0f};
+                    if (id == 18 || id == 161 || id == 31 || id == 106 || id == 111) tint = {0.57f, 0.74f, 0.35f};
+                    if (layer != 0xFFFFu && use_textured_world) return layer;
+                    const uint32_t c = palette.state_color[state & 4095u];
+                    tint = {static_cast<float>(c & 0xFFu) / 255.0f, static_cast<float>((c >> 8u) & 0xFFu) / 255.0f, static_cast<float>((c >> 16u) & 0xFFu) / 255.0f};
+                    return -1;
+                };
+                auto block_chips = [&](uint16_t state, const ss::Vec3& at, int count) {
+                    ss::Vec3 tint;
+                    const int layer = chip_look(state, tint);
+                    particles.spawn_block_break_debris(at, tint, count, layer);
+                };
+                if (use_textured_world) {
+                    for (const auto& p : session.pending_particles) {
+                        const bool block = p.id == 37 || p.id == 38;
+                        ss::Vec3 tint{1, 1, 1};
+                        int layer = -1;
+                        if (block) layer = chip_look(static_cast<uint16_t>(((p.data[0] & 0xFFF) << 4) | ((p.data[0] >> 12) & 15)), tint);
+                        else if (p.id == 36) {
+                            const uint32_t c = ss::item_meta_for(static_cast<int16_t>(p.data[0]), static_cast<int16_t>(p.data[1])).rgba;
+                            tint = {static_cast<float>((c >> 16) & 0xFFu) / 255.0f, static_cast<float>((c >> 8) & 0xFFu) / 255.0f, static_cast<float>(c & 0xFFu) / 255.0f};
+                        }
+                        const ss::Vec3 d{p.x - eye.x, p.y - eye.y, p.z - eye.z};
+                        if (!p.far && ss::dot(d, d) > 256.0f && p.id != 1 && p.id != 2) continue;
+                        if (p.count == 0) {
+                            particles.spawn_vanilla(p.id, {p.x, p.y, p.z}, {p.ox * p.speed, p.oy * p.speed, p.oz * p.speed}, p.data[0], tint, layer);
+                            continue;
+                        }
+                        for (int i = 0; i < std::min(p.count, 400); ++i) {
+                            auto g = [&] { return particles.gauss(); };
+                            const ss::Vec3 at{p.x + g() * p.ox, p.y + g() * p.oy, p.z + g() * p.oz};
+                            particles.spawn_vanilla(p.id, at, {g() * p.speed, g() * p.speed, g() * p.speed}, p.data[0], tint, layer);
+                        }
+                    }
+                    for (const auto& e : session.pending_effects) {
+                        const ss::Vec3 at{static_cast<float>(e.x) + 0.5f, static_cast<float>(e.y) + 0.5f, static_cast<float>(e.z) + 0.5f};
+                        if (e.id == -1) {
+                            particles.spawn_lightning(at);
+                        } else if (e.id == 2001) {
+                            const uint16_t state = static_cast<uint16_t>(((e.data & 0xFFF) << 4) | ((e.data >> 12) & 15));
+                            if (state >> 4) {
+                                block_chips(state, at, 48);
+                                audio.play(ss::dig_cue_for_block(static_cast<uint16_t>(state >> 4)), 0.8f, 0.8f, 0.0f);
+                            }
+                        } else if (e.id == 2002) {
+                            const uint32_t c = ss::item_meta_for(373, static_cast<int16_t>(e.data)).rgba;
+                            const ss::Vec3 rgb{static_cast<float>((c >> 16) & 0xFFu) / 255.0f, static_cast<float>((c >> 8) & 0xFFu) / 255.0f, static_cast<float>(c & 0xFFu) / 255.0f};
+                            for (int i = 0; i < 60; ++i) particles.spawn_vanilla(15, {at.x + particles.gauss() * 0.8f, at.y + std::fabs(particles.gauss()) * 0.3f, at.z + particles.gauss() * 0.8f}, rgb, 0, rgb, -1);
+                            audio.play(ss::SoundCue::DigGlass, 1.0f, 1.0f, 0.0f);
+                        } else if (e.id == 2000 || e.id == 2004) {
+                            for (int i = 0; i < 16; ++i) {
+                                const ss::Vec3 near{at.x + particles.gauss() * 0.3f, at.y + particles.gauss() * 0.3f, at.z + particles.gauss() * 0.3f};
+                                particles.spawn_vanilla(11, near, {}, 0, ss::Vec3{1, 1, 1}, -1);
+                                if (e.id == 2004) particles.spawn_vanilla(26, near, {}, 0, ss::Vec3{1, 1, 1}, -1);
+                            }
+                        } else if (e.id == 2005) {
+                            for (int i = 0; i < 15; ++i) particles.spawn_vanilla(21, {at.x + particles.gauss() * 0.3f, at.y - 0.3f + std::fabs(particles.gauss()) * 0.3f, at.z + particles.gauss() * 0.3f}, {}, 0, ss::Vec3{1, 1, 1}, -1);
+                        } else if (e.id >= 1000 && e.id < 2000) {
+                            ss::SoundCue cue = ss::SoundCue::Pop;
+                            bool known = true;
+                            switch (e.id) {
+                                case 1000: case 1001: cue = ss::SoundCue::MenuClick; break;
+                                case 1002: case 1008: case 1009: cue = ss::SoundCue::Bow; break;
+                                case 1003: cue = ss::SoundCue::DoorOpen; break;
+                                case 1006: cue = ss::SoundCue::DoorClose; break;
+                                case 1004: cue = ss::SoundCue::Fizz; break;
+                                case 1020: case 1021: case 1022: cue = ss::SoundCue::Anvil; break;
+                                default: known = false; break;
+                            }
+                            const ss::Vec3 d = at - eye;
+                            const float dist = std::sqrt(ss::dot(d, d));
+                            if (known && dist < 16.0f) audio.play(cue, 1.0f - dist / 16.0f, 1.0f, 0.0f);
+                        }
+                    }
+                }
+                session.pending_particles.clear();
+                session.pending_effects.clear();
                 uint16_t cue_bid = 0;
                 if (session.consume_block_cue_id(cue_bid)) {
                     play_now(ss::dig_cue_for_block(cue_bid), ss::dig_cue_for_block(cue_bid));
                     if (use_textured_world && session.cue_is_break && cue_bid != 0) {
-                        const uint32_t c = palette.state_color[(cue_bid << 4) & 4095u];
-                        particles.spawn_block_break_debris(
-                            {static_cast<float>(session.cue_x) + 0.5f, static_cast<float>(session.cue_y) + 0.5f,
-                             static_cast<float>(session.cue_z) + 0.5f},
-                            {static_cast<float>(c & 0xFFu) / 255.0f, static_cast<float>((c >> 8u) & 0xFFu) / 255.0f,
-                             static_cast<float>((c >> 16u) & 0xFFu) / 255.0f}, 12);
+                        block_chips(static_cast<uint16_t>(cue_bid << 4), {static_cast<float>(session.cue_x) + 0.5f, static_cast<float>(session.cue_y) + 0.5f, static_cast<float>(session.cue_z) + 0.5f}, 48);
                     }
                 }
             }
@@ -2332,6 +2441,9 @@ int main(int argc, char** argv) {
                 static ss::Entity self_ent{};
                 static int32_t last_self_eid = -1;
                 const ss::Entity* self_override = nullptr;
+                own_tag = nullptr;
+                item_atlas.compass_frame = session.compass_frame;
+                item_atlas.clock_frame = session.clock_frame;
                 const bool show_self = (camera_mode != 0 || cfg.first_person_body);
                 if (!session.has_spawned || session.entity_id != last_self_eid) {
                     self_ent = ss::Entity{};
@@ -2382,6 +2494,18 @@ int main(int argc, char** argv) {
                     self_ent.prev_anim_sneak = self_ent.anim_sneak += ((live_input.sneak ? 1.0f : 0.0f) - self_ent.anim_sneak) * k_sn;
                     self_ent.prev_anim_sprint = self_ent.anim_sprint += ((sprinting_now ? 1.0f : 0.0f) - self_ent.anim_sprint) * k_sp;
                     self_ent.prev_on_ground = session.physics.on_ground;
+                    {
+                        const float yr = self_ent.body_yaw * (3.14159265f / 180.0f), sy = std::sin(yr), cy = std::cos(yr);
+                        const float fx = static_cast<float>(session.physics.motion_x), fz = static_cast<float>(session.physics.motion_z);
+                        static float last_body_yaw = self_ent.body_yaw;
+                        const float turn = wrap_d(self_ent.body_yaw - last_body_yaw) / std::max(sdt * 20.0f, 0.01f);
+                        last_body_yaw = self_ent.body_yaw;
+                        self_ent.motion.step(sdt * 20.0f, fz * cy - fx * sy, fx * cy + fz * sy,
+                                             session.physics.on_ground ? 0.0f : static_cast<float>(session.physics.motion_y), turn, session.physics.on_ground);
+                        self_ent.prev_motion = self_ent.motion;
+                    }
+                    if (session.vehicle_entity >= 0) self_ent.vehicle = session.vehicle_entity;
+                    else self_ent.vehicle = -1;
 
                     // Same walk cycle other players get, advanced per frame instead of per tick
                     const float step = std::min(mv * 4.0f, 1.0f);
@@ -2406,7 +2530,51 @@ int main(int argc, char** argv) {
                             self_ent.equipment_id[eq_i] = -1;
                         }
                     }
+                    self_ent.skull_skin = session.inv.player_slots[5].skull_skin;
+                    self_ent.cached_nametag = session.hud_state.formatted_name(cfg.username);
                     self_override = &self_ent;
+                    if (camera_mode != 0 && cfg.own_nametag) own_tag = &self_ent;
+                }
+                {
+                    auto rgb = [](uint32_t c) { return ss::Vec3{static_cast<float>((c >> 16) & 0xFFu) / 255.0f, static_cast<float>((c >> 8) & 0xFFu) / 255.0f, static_cast<float>(c & 0xFFu) / 255.0f}; };
+                    ss::EntityLooks looks;
+                    looks.item_physics = cfg.item_physics;
+                    looks.skin_layers_3d = cfg.skin_layers_3d;
+                    looks.joints = cfg.limb_joints;
+                    looks.hit_color = rgb(cfg.hit_color);
+                    looks.hit_strength = static_cast<float>(cfg.hit_color_strength) * 0.01f;
+                    looks.glint = rgb(cfg.glint_color) * 0.84f;
+                    looks.brightness = static_cast<float>(cfg.brightness) * 0.01f;
+                    entity_renderer.set_looks(looks);
+                }
+                if (session.skulls_version != skulls_built_version || t_frame_start - skulls_built_ns > 2000000000ULL) {
+                    skulls_built_version = session.skulls_version;
+                    skulls_built_ns = t_frame_start;
+                    std::vector<ss::WorldSkull> list;
+                    for (const auto& [key, k] : session.skulls) {
+                        auto sext = [](uint64_t v, int bits) { return static_cast<int32_t>(static_cast<int64_t>(v << (64 - bits)) >> (64 - bits)); };
+                        const int x = sext(key >> 38, 26), y = static_cast<int>((key >> 26) & 0xFFFu), z = sext(key & 0x3FFFFFFu, 26);
+                        const uint16_t st = world.get_block_state(x, y, z);
+                        if ((st >> 4) != 144) continue;
+                        const int facing = st & 7;
+                        ss::WorldSkull w;
+                        w.type = k.type;
+                        w.skin = k.skin;
+                        w.pos = {static_cast<float>(x) + 0.5f, static_cast<float>(y), static_cast<float>(z) + 0.5f};
+                        if (facing <= 1) {
+                            w.yaw = static_cast<float>(k.rotation) * (3.14159265f / 8.0f) + 3.14159265f;
+                        } else {
+                            // On a wall: a quarter up and a quarter off the middle
+                            w.pos.y += 0.25f;
+                            const float d = 0.25f;
+                            if (facing == 2) { w.pos.z += d; w.yaw = 3.14159265f; }
+                            else if (facing == 3) { w.pos.z -= d; w.yaw = 0.0f; }
+                            else if (facing == 4) { w.pos.x += d; w.yaw = 1.5707963f; }
+                            else { w.pos.x -= d; w.yaw = -1.5707963f; }
+                        }
+                        list.push_back(std::move(w));
+                    }
+                    entity_renderer.set_world_skulls(std::move(list));
                 }
                 const ss::Frustum cur_frustum = ss::Frustum::from_view_proj(vp);
                 entity_renderer.prepare_entities(&cur_frustum, cam_eye, session.entities, frame_alpha,
@@ -2428,6 +2596,26 @@ int main(int argc, char** argv) {
             }
             tworld.set_block_crack(crack_shape, session.dig_progress);
             tworld.set_block_outline(has_outline ? &outline : nullptr);
+            {
+                ss::TexturedWorldRenderer::OutlineStyle os;
+                os.color = {static_cast<float>((cfg.block_outline_color >> 16) & 0xFFu) / 255.0f, static_cast<float>((cfg.block_outline_color >> 8) & 0xFFu) / 255.0f,
+                            static_cast<float>(cfg.block_outline_color & 0xFFu) / 255.0f};
+                os.width = static_cast<float>(cfg.block_outline_width);
+                os.line_alpha = cfg.block_outline ? static_cast<float>(cfg.block_outline_opacity) * 0.01f : 0.0f;
+                os.fill_alpha = static_cast<float>(cfg.block_overlay_opacity) * 0.01f;
+                tworld.set_outline_style(os);
+                tworld.set_min_light(static_cast<float>(cfg.brightness) * 0.01f);
+            }
+            auto& others = tworld.other_cracks();
+            others.clear();
+            if (online_mode) {
+                for (const auto& c : session.block_cracks) {
+                    if (others.size() >= 32u || c.stage < 0 || t_frame_start - c.time_ns > 20000000000ULL) continue;
+                    ss::SmallBoxList shape;
+                    ss::get_block_selection_boxes(c.x, c.y, c.z, world.get_block_state(c.x, c.y, c.z), &world, shape);
+                    if (!shape.empty()) others.emplace_back(shape, c.stage);
+                }
+            }
             ss::TexturedRenderStats trs = tworld.begin_hdr_pass(fp);
             const auto& wl = tworld.last_lighting();
             ss::EntityLightParams elp{wl.sun_dir, wl.sun_col, wl.sky_zen, wl.sky_hor, wl.ground_col, wl.fog_inv, wl.fog_bias};
@@ -2442,6 +2630,59 @@ int main(int argc, char** argv) {
             if (online_mode) {
                 entity_renderer.draw_prepared(vp, cam_eye, online_slot, &elp);
                 entity_renderer.draw_items(vp, cam_eye, elp, t_anim_sec);
+            }
+            if (online_mode) {
+                for (const auto& [oid, orb] : session.entities.entities) {
+                    if (orb.xp_value <= 0) continue;
+                    const ss::Vec3 at = orb.interpolated_pos(frame_alpha), d = at - cam_eye;
+                    if (ss::dot(d, d) < 40.0f * 40.0f) particles.add_orb({at.x, at.y + 0.12f, at.z}, 0.15f, orb.xp_value, static_cast<float>(orb.age_ticks) + static_cast<float>(frame_alpha) + static_cast<float>(oid % 64));
+                }
+                const ss::Vec3 moved = eye - signs_built_at;
+                if (session.signs_version != signs_built_version || ss::dot(moved, moved) > 64.0f || t_frame_start - signs_built_ns > 2000000000ULL) {
+                    signs_built_version = session.signs_version;
+                    signs_built_at = eye;
+                    signs_built_ns = t_frame_start;
+                    world_text.begin_signs();
+                    for (const auto& [key, sg] : session.world_signs) {
+                        const ss::Vec3 mid{static_cast<float>(sg.x) + 0.5f, static_cast<float>(sg.y) + 0.5f, static_cast<float>(sg.z) + 0.5f}, d = mid - eye;
+                        if (ss::dot(d, d) > 48.0f * 48.0f) continue;
+                        const uint16_t st = world.get_block_state(sg.x, sg.y, sg.z);
+                        const int id = st >> 4, meta = st & 15;
+                        if (id != 63 && id != 68) continue;
+                        // Quarter turns from south, clockwise seen from above
+                        const int turn = id == 63 ? ((meta + 2) >> 2) & 3 : meta == 3 ? 0 : meta == 4 ? 1 : meta == 2 ? 2 : 3;
+                        constexpr float kOut[4][2] = {{0, 1}, {-1, 0}, {0, -1}, {1, 0}};
+                        const ss::Vec3 out{kOut[turn][0], 0.0f, kOut[turn][1]}, right{kOut[turn][1], 0.0f, -kOut[turn][0]};
+                        const float off = id == 63 ? 0.0625f + 0.004f : -0.5f + 0.08f + 0.004f;
+                        const float font = 0.0104167f, top = id == 63 ? 0.8125f - 0.5f : 0.0f;
+                        const float lv = static_cast<float>(std::max(world.get_sky_light(sg.x, sg.y, sg.z), world.get_block_light(sg.x, sg.y, sg.z))) / 15.0f;
+                        for (int l = 0; l < 4; ++l) {
+                            if (sg.line[l].empty()) continue;
+                            const ss::Vec3 at{mid.x + out.x * off, mid.y + top + (20.0f - static_cast<float>(l) * 10.0f) * font, mid.z + out.z * off};
+                            world_text.sign_line(hud, at, right * font, {0.0f, -font, 0.0f}, sg.line[l], 0xFF000000u, 0.3f + 0.7f * lv);
+                        }
+                    }
+                    world_text.end_signs();
+                }
+                world_text.draw_signs(vp, hud.atlas_tex(), wl.day_factor, tworld.direct_exposure());
+                for (const auto& [fid, fr] : session.entities.entities) {
+                    if (!fr.is_item_frame() || fr.equipment_id[0] != 358) continue;
+                    const ss::Vec3 fp0 = fr.interpolated_pos(frame_alpha), d = fp0 - cam_eye;
+                    if (ss::dot(d, d) > 64.0f * 64.0f) continue;
+                    const auto m = session.maps.find(fr.equipment_damage[0]);
+                    if (m == session.maps.end()) continue;
+                    world_text.upload_map(m->first, m->second.version, m->second.colors);
+                    constexpr float kOut[4][2] = {{0, 1}, {-1, 0}, {0, -1}, {1, 0}};
+                    const int dir = fr.object_data & 3;
+                    const ss::Vec3 out{kOut[dir][0], 0.0f, kOut[dir][1]}, right{kOut[dir][1], 0.0f, -kOut[dir][0]}, down{0.0f, -1.0f, 0.0f};
+                    // Frames turn a map in quarters
+                    const int q = (fr.frame_rotation % 4);
+                    const ss::Vec3 r = q == 0 ? right : q == 1 ? down : q == 2 ? right * -1.0f : down * -1.0f;
+                    const ss::Vec3 dn = q == 0 ? down : q == 1 ? right * -1.0f : q == 2 ? down * -1.0f : right;
+                    const ss::Vec3 mid{fp0.x + out.x * 0.055f, fp0.y + fr.height * 0.5f, fp0.z + out.z * 0.055f};
+                    world_text.push_map(m->first, mid - r * 0.5f - dn * 0.5f, r, dn, 1.0f);
+                }
+                world_text.draw_maps(vp, tworld.direct_exposure());
             }
             const ss::Vec3 cfwd = ss::normalize(ss::mc_look_vector(cam_yaw, cam_pitch));
             const ss::Vec3 cright = mc_look_right(cam_yaw);
@@ -2471,6 +2712,7 @@ int main(int argc, char** argv) {
                 hst.anim_time_sec = t_anim_sec;
                 hst.anim_17 = cfg.anim_17;
                 hst.hand_scale = cfg.hand_scale;
+                hst.offset = {cfg.hand_x, cfg.hand_y, cfg.hand_z};
                 hst.invisible = self_ptr && self_ptr->invisible;
                 hst.on_fire = self_on_fire;
                 hst.low_fire = cfg.low_fire;
@@ -2494,7 +2736,34 @@ int main(int argc, char** argv) {
                     const float lv = static_cast<float>(std::max(world.get_sky_light(lx, ly, lz), world.get_block_light(lx, ly, lz))) / 15.0f;
                     hst.light = 0.10f + 0.90f * lv * lv;
                 }
-                entity_renderer.render_first_person_hand(window.width(), window.height(), hst, hand_elp, &palette);
+                const auto held_map = hst.item_id == 358 ? session.maps.find(held.damage) : session.maps.end();
+                if (held_map != session.maps.end()) {
+                    // ItemRenderer.renderItemMap: the picture itself, held out in front
+                    world_text.upload_map(held_map->first, held_map->second.version, held_map->second.colors);
+                    const ss::Mat4 proj = ss::mat4_perspective_reversed_z(70.0f * kDegToRad, aspect, 0.05f, 10.0f);
+                    const float drop = equip_progress * 0.6f + std::sin(std::sqrt(swing_anim) * 3.14159265f) * 0.1f;
+                    const float size = 0.62f * cfg.hand_scale;
+                    const ss::Vec3 r{size, 0.0f, 0.0f}, dn{0.0f, -size * 0.96f, size * 0.28f};
+                    const ss::Vec3 corner{0.12f + cfg.hand_x, 0.05f + cfg.hand_y - drop, -1.05f + cfg.hand_z};
+                    const float zero_depth = 0.0f;
+                    ss::gl::glDepthMask(GL_TRUE);
+                    ss::gl::glClearBufferfv(GL_DEPTH, 0, &zero_depth);
+                    world_text.push_map(held_map->first, corner, r, dn, hst.light);
+                    world_text.draw_maps(proj, tworld.last_exposure());
+                } else {
+                    entity_renderer.render_first_person_hand(window.width(), window.height(), hst, hand_elp, &palette);
+                }
+            }
+            {
+                const bool dim = cfg.menu_blur && ((menus.open() && menus.screen() != ss::Screen::HudEditor) || (online_mode && session.inv.any_window_open()));
+                menu_blur += ((dim ? 1.0f : 0.0f) - menu_blur) * (1.0f - std::exp(-static_cast<float>(std::clamp(dt_s, 0.0, 0.1)) * 14.0f));
+                if (menu_blur < 0.02f && !dim) menu_blur = 0.0f;
+                ss::PostEffects::Params pe;
+                pe.motion_blur = (menus.open() || session.inv.any_window_open()) ? 0.0f : static_cast<float>(cfg.motion_blur) * 0.01f;
+                pe.saturation = static_cast<float>(cfg.saturation) * 0.01f;
+                pe.menu_blur = menu_blur;
+                pe.dt = static_cast<float>(dt_s);
+                post_effects.run(window.target_fbo(), window.width(), window.height(), pe);
             }
             rm.draw_calls = trs.draw_calls;
             rm.visible_sections = trs.visible_sections;
@@ -2634,7 +2903,8 @@ int main(int argc, char** argv) {
 
                 char fallback_tag[24]{};
                 const float tag_s = static_cast<float>(cfg.text_scale);
-                const auto& tags = entity_renderer.visible_nametags();
+                std::vector<const ss::Entity*> tags = entity_renderer.visible_nametags();
+                if (own_tag) tags.insert(tags.begin(), own_tag);
                 for (size_t ti = std::min<size_t>(tags.size(), 48u); ti-- > 0;) {  // nearest last, on top
                     const ss::Entity& ent = *tags[ti];
                     if (ent.hide_nametag) continue;

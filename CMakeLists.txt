@@ -111,6 +111,8 @@ if(SLIPPERSTEVE2_BUILD_CLIENT)
         src/render/greedy_mesher.cpp
         src/render/world_renderer.cpp
         src/render/entity_renderer.cpp
+        src/render/post_effects.cpp
+        src/render/world_text.cpp
         src/render/hud_renderer.cpp
         src/render/item_mesh.cpp
         src/render/entity_models.cpp

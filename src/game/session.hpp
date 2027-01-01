@@ -233,9 +233,16 @@ public:
     float thunder_strength = 0.0f;
     bool pending_hurt_cue = false;
 
+    // S05: where compasses point. Servers move it to let a compass track somebody.
+    int32_t compass_x = 0, compass_z = 0;
+    /// Steps of the compass needle (32) and the clock (64), with vanilla's inertia.
+    int compass_frame = 16, clock_frame = 0;
+    void tick_dials();
+
     // Last push from the server. 1.8 never says where a hit came from, but the knockback points away from it.
     float knock_x = 0.0f, knock_z = 0.0f;
     uint64_t knock_ns = 0;
+    double compass_angle_ = 3.14159265358979, compass_speed_ = 0.0, clock_angle_ = 0.0, clock_speed_ = 0.0;
     bool pending_block_cue = false;
     bool cue_is_break = false;   // last block cue was a break (not a place)
     int32_t cue_x = 0, cue_y = 0, cue_z = 0;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/types.hpp"
+#include "game/body_motion.hpp"
 #include "net/skin_store.hpp"
 #include "physics/collision.hpp"
 
@@ -86,6 +87,7 @@ struct Entity {
     float anim_sprint = 0.0f;
     float prev_swing_progress = 0.0f;
     float swing_progress = 0.0f;
+    BodyMotion prev_motion, motion;
     bool sneaking = false;
     bool sprinting = false;
     bool using_item = false;
@@ -122,6 +124,8 @@ struct Entity {
     bool baby = false;
     bool sheared = false;
     uint8_t wool_color = 0;
+    uint8_t horse_type = 0;    // horse, donkey, mule, zombie, skeleton
+    uint8_t horse_color = 0;
     uint8_t profession = 0;
     uint8_t frame_rotation = 0;
 

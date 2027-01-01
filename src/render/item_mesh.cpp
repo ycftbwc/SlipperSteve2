@@ -67,6 +67,8 @@ uniform float uTime;
 uniform float uDirectExp;
 uniform vec2 uFogParams;
 uniform vec3 uSkyHorizon;
+uniform vec4 uHit;
+uniform vec3 uGlint;
 
 layout(location = 0) in vec3 vUV;
 layout(location = 1) in vec3 vWorld;
@@ -89,10 +91,10 @@ void main() {
     if ((vFlags & 2048u) != 0u) col = mix(tex.rgb, dot(tex.rgb, vec3(0.299, 0.587, 0.114)) * 1.95 * vTint.rgb * vTint.rgb, tex.a);
     float ndl = max(0.0, (dot(vNormal, uSunDir) + 0.35) * 0.74);
     vec3 lit = col * (uAmbient + uSunColor * ndl * 0.85) * vTint.a;
-    lit = mix(lit, vec3(1.15, 0.14, 0.12), float(vFlags & 255u) * (0.55 / 255.0));
+    lit = mix(lit, uHit.rgb, float(vFlags & 255u) * (uHit.a * 0.8 / 255.0));
     if ((vFlags & 256u) != 0u) {
         float g = sin((vWorld.x + vWorld.y * 1.7 + vWorld.z) * 9.0 - uTime * 3.0) * 0.5 + 0.5;
-        lit += vec3(0.42, 0.16, 0.68) * (g * g * 0.40);
+        lit += uGlint * (g * g * 0.40);
     }
     float ff = clamp(length(uEye - vWorld) * uFogParams.x + uFogParams.y, 0.0, 1.0);
     lit = mix(lit, uSkyHorizon, ff * ff * (3.0 - 2.0 * ff));
@@ -211,7 +213,7 @@ void ItemMeshRenderer::build_sprite(const uint8_t* rgba, uint32_t stride, uint32
 }
 
 bool ItemMeshRenderer::init() {
-    program_ = gl::build_or_load_cached_program("item_mesh_v1", kVS, kFS);
+    program_ = gl::build_or_load_cached_program("item_mesh_v2", kVS, kFS);
     if (!program_) return false;
     u_vp_ = gl::glGetUniformLocation(program_, "uViewProj");
     u_eye_ = gl::glGetUniformLocation(program_, "uEye");
@@ -219,6 +221,8 @@ bool ItemMeshRenderer::init() {
     u_sun_ = gl::glGetUniformLocation(program_, "uSunColor");
     u_amb_ = gl::glGetUniformLocation(program_, "uAmbient");
     u_time_ = gl::glGetUniformLocation(program_, "uTime");
+    u_hit_ = gl::glGetUniformLocation(program_, "uHit");
+    u_glint_ = gl::glGetUniformLocation(program_, "uGlint");
     u_exp_ = gl::glGetUniformLocation(program_, "uDirectExp");
     u_fog_ = gl::glGetUniformLocation(program_, "uFogParams");
     u_sky_ = gl::glGetUniformLocation(program_, "uSkyHorizon");
@@ -369,6 +373,8 @@ void ItemMeshRenderer::flush(const Mat4& view_proj, const Vec3& eye, const Entit
     const float grey = amb.x * 0.30f + amb.y * 0.59f + amb.z * 0.11f;
     gl::glUniform3f(u_amb_, grey + (amb.x - grey) * 0.15f, grey + (amb.y - grey) * 0.15f, grey + (amb.z - grey) * 0.15f);
     gl::glUniform1f(u_time_, time_sec);
+    gl::glUniform4f(u_hit_, hit_color_.x * 1.15f, hit_color_.y * 1.15f, hit_color_.z * 1.15f, hit_strength_);
+    gl::glUniform3f(u_glint_, glint_.x, glint_.y, glint_.z);
     gl::glUniform1f(u_exp_, lp.direct_exp);
     if (first_person) gl::glUniform2f(u_fog_, 0.0f, 0.0f);
     else gl::glUniform2f(u_fog_, lp.fog_inv, lp.fog_bias);
