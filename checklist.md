@@ -12,9 +12,9 @@ A Minecraft 1.8.9 client made for PvP on a weak laptop (Intel N5000).
 - ⬜ **A long session on a real server.** Everything so far ran against my test server.
 
 ## 2. FPS
-- ✅ Around 120 FPS on the big test map and with 60 players in a lobby
+- ✅ Measured in a real window at 1366x768: 119 FPS with 60 players around you (old build 120, last build 77-102), 113 FPS on the big map (old build 106), 131 FPS there with Graphics: Fastest
 - ✅ Chunks, players and blocks you cannot see are skipped
-- 🧪 The 3D skins had cost about 20 FPS in crowds (my earlier "costs nothing" was wrong, I had only measured without a window). They are cheap now.
+- ✅ The 3D skins had cost about 20 FPS in crowds (my earlier "costs nothing" was wrong, I had only measured without a window). They are cheap now.
 - ⬜ More speed: cheaper shadows, far players animated less often
 
 ## 3. Looks
@@ -25,11 +25,11 @@ A Minecraft 1.8.9 client made for PvP on a weak laptop (Intel N5000).
 - ✅ Text on signs, maps, player heads, paintings, XP orbs
 - ✅ Motion blur, blur behind menus, saturation, brightness, block outlines
 - ✅ Lightning
-- 🧪 Ice next to water no longer shows a waterfall inside
-- 🧪 Rounder tree trunks with sharp bark, thick trunks too
-- 🧪 Big pictures made of map frames
-- 🧪 Broken blocks fall apart into pieces that bounce and roll
-- 🧪 Stronger pale colors (vibrance) at no cost
+- ✅ Ice next to water no longer shows a waterfall inside
+- ✅ Rounder tree trunks with sharp bark, thick trunks too
+- ✅ Big pictures made of map frames
+- ✅ Broken blocks fall apart into pieces that bounce and roll
+- ✅ Stronger pale colors (vibrance) at no cost
 - 🧪 Horses
 - ✅ Warmer sun and richer water, in the direction of Complementary and BSL
 
@@ -39,10 +39,10 @@ A Minecraft 1.8.9 client made for PvP on a weak laptop (Intel N5000).
 - ✅ Cloth capes, 3D skin layers
 - ✅ Hurt cam to the side you were hit on, own hit color
 - ✅ Health of other players as small hearts (or a number)
-- 🧪 Names turn red on a hit
+- ✅ Names turn red on a hit
 - 🧪 Mo' Bends style moves for every situation: walking, running, backward, sneaking, jumping, falling, swimming, climbing, riding, sleeping, dying, sword combos, fists, bow, eating
-- 🧪 Your own model no longer shakes in F5
-- 🧪 Hold the middle mouse button to look around
+- ✅ Your own model no longer shakes in F5
+- ✅ Hold the middle mouse button to look around
 
 ## 5. Screens and HUD
 - ✅ Hotbar, hearts, food, scoreboard, player list, boss bar, titles
@@ -52,13 +52,13 @@ A Minecraft 1.8.9 client made for PvP on a weak laptop (Intel N5000).
 - ✅ Real-time clock, day and night that follow your clock
 - ✅ **Maximum real screen estate (F10)**: everything hides until it matters
 - ✅ **Hide fire**, next to low fire
-- 🧪 Main menu: start the game without any flags, everything is saved
-- 🧪 Menus, lists and the HUD open smoothly, items glide between slots
-- 🧪 Saturation and food values (like AppleSkin), time bars on potion effects
+- ✅ Main menu: start the game without any flags, everything is saved
+- ✅ Menus, lists and the HUD open smoothly, items glide between slots
+- ✅ Saturation and food values (like AppleSkin), time bars on potion effects
 - 🧪 Hit marks, damage numbers and a red arc on the side you were hit from
-- 🧪 Arrow path before you shoot or throw
-- 🧪 Automatic /login and /register with a password per server
-- 🧪 Auto jump and walking with the inventory open (both off until you switch them on)
+- ✅ Arrow path before you shoot or throw
+- ✅ Automatic /login and /register with a password per server
+- ✅ Auto jump and walking with the inventory open (both off until you switch them on)
 
 ## 6. Sound
 - ✅ Vanilla sounds, no echo, volume 30
