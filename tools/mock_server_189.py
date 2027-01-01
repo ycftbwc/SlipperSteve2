@@ -1283,7 +1283,10 @@ class ClientSession:
                     act, _ = read_varint_buf(pl, p2)
                     self.stats["combat_seq"].append(("C02", tgt, act))
                     if tgt == 200 and act == 1:
-                        self.send_packet(0x1A, struct.pack(">ib", 200, 2))
+                        # 20 health, 7.5 less per hit, dead after the third
+                        self.bot_health = getattr(self, "bot_health", 20.0) - 7.5
+                        self.send_packet(0x1C, pack_varint(200) + bytes([(3 << 5) | 6]) + struct.pack(">f", max(0.0, self.bot_health)) + b"\x7f")
+                        self.send_packet(0x1A, struct.pack(">ib", 200, 2 if self.bot_health > 0 else 3))
                         self.send_packet(0x15, pack_varint(200) + struct.pack(">bbb?", 0, 8, 12, False))
                         self.send_chat("Hit BotPvP!")
                 elif pid == 0x03:
