@@ -915,8 +915,15 @@ class ClientSession:
             r, a = 3.0 + (i * 7 % 40), i * 2.399
             x, z = int(r * math.cos(a) * 32), int(r * math.sin(a) * 32)
             eid = 1000 + i
-            uid = b"\x00" * 12 + struct.pack(">I", n)
-            self.send_packet(0x38, pack_varint(0) + pack_varint(1) + uid + pack_str(f"Lobby{i}") + pack_varint(0) +
+            uid = b"\x00" * 12 + struct.pack(">I", eid)
+            props = pack_varint(0)
+            if REAL_SKINS:  # like a real server: everybody wears a skin, some a cape
+                tex = {"SKIN": {"url": "http://textures.minecraft.net/texture/" + REAL_SKINS[i % len(REAL_SKINS)]}}
+                if CAPES and i % 3 == 0:
+                    tex["CAPE"] = {"url": "http://textures.minecraft.net/texture/" + CAPES[i % len(CAPES)]}
+                val = __import__("base64").b64encode(json.dumps({"textures": tex}).encode()).decode()
+                props = pack_varint(1) + pack_str("textures") + pack_str(val) + b"\x00"
+            self.send_packet(0x38, pack_varint(0) + pack_varint(1) + uid + pack_str(f"Lobby{i}") + props +
                              pack_varint(0) + pack_varint(20) + b"\x00")
             self.send_packet(0x0C, pack_varint(eid) + uid + struct.pack(">iiibb", x, 63 * 32, z, i % 127, 0) +
                              struct.pack(">h", 276 if i % 2 else 0) + b"\x7f")
