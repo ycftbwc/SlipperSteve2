@@ -367,7 +367,7 @@ private:
     static constexpr uint32_t kMdiSlots = 3u;
 
     bool streaming_ = false;
-    uint32_t op_prog_ = 0;
+    uint32_t op_pbr_prog_[2]{};  // HDR, direct
     uint32_t op_fx_prog_ = 0;
     uint32_t op_bal_prog_ = 0;
     uint32_t op_bal_direct_prog_ = 0;
@@ -558,7 +558,7 @@ private:
         int32_t amb_down = -1, amb_rise = -1, amb_base = -1, block_light = -1, glow = -1, block_day = -1, sun_light = -1;
         int32_t fog_color = -1, fog_sun = -1, shadow_mat = -1, cloud_amt = -1, dyn_exp = -1;
     };
-    WorldUniforms op_u_{}, op_fx_u_{}, op_bal_u_{}, op_bal_dir_u_{}, op_bal_dyn_u_{}, op_bal_dyn_dir_u_{};
+    WorldUniforms op_pbr_u_[2]{}, op_fx_u_{}, op_bal_u_{}, op_bal_dir_u_{}, op_bal_dyn_u_{}, op_bal_dyn_dir_u_{};
     WorldUniforms op_pvp_u_{}, op_pvp_dir_u_{}, op_pvp_dyn_u_{}, op_pvp_dyn_dir_u_{};
     WorldUniforms cu_u_{}, cu_dir_u_{}, cu_pvp_u_{}, cu_pvp_dir_u_{}, tr_u_{}, tr_dir_u_{};
     int32_t tr_u_wave_cs_ = -1, tr_dir_u_wave_cs_ = -1;

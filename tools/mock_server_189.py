@@ -731,6 +731,7 @@ POSES = bool(__import__('os').environ.get('MOCK_POSES'))    # a row of players, 
 STATUS = bool(__import__('os').environ.get('MOCK_STATUS'))  # hunger and potion effects
 LOGIN = bool(__import__('os').environ.get('MOCK_LOGIN'))    # asks for /register, then for /login
 BURN = bool(__import__('os').environ.get('MOCK_BURN'))
+HEALTH = bool(__import__('os').environ.get('MOCK_HEALTH'))  # the row of players shows every kind of health
 BARE = bool(__import__('os').environ.get('MOCK_BARE'))  # lobby players without armor, close together
 SCREEN = __import__('os').environ.get('MOCK_SCREEN', '')  # gallery: shop, death or title after two seconds
 HIT_EVERY = int(__import__('os').environ.get('MOCK_HIT_EVERY', '40'))  # ticks between hits in the gallery
@@ -947,10 +948,25 @@ class ClientSession:
         row = lambda i: (9.0 - (i % 9) * 2.1, 64.0, -17.0 if i < 9 else -12.0)
 
         def spawn(i):
+            name = names[i]
             x, y, z = row(i)
             self.send_packet(0x0C, pack_varint(600 + i) + skin_uuid(300 + i) + struct.pack(">iiibb", F(x), F(y), F(z), -128, 0) + struct.pack(">h", held.get(names[i], 0)) + b"\x7f")
             self.send_packet(0x1C, pack_varint(600 + i) + bytes([(3 << 5) | 6]) + struct.pack(">f", 20.0) + b"\x7f")
+            if HEALTH:
+                # entity health, absorption, biggest health, scoreboard (None = no entry)
+                hp, gold, most, score = [(20, 0, 20, None), (13.5, 4, 20, None), (33, 0, 40, None), (1, 0, 20, 14), (12, 4, 20, 16), (0.5, 0, 20, None),
+                                         (20, 8, 20, None), (7, 0, 20, 7), (1, 0, 20, 24)][i % 9]
+                self.send_packet(0x20, pack_varint(600 + i) + struct.pack(">i", 1) + pack_str("generic.maxHealth") + struct.pack(">d", most) + pack_varint(0))
+                self.send_packet(0x1C, pack_varint(600 + i) + bytes([(3 << 5) | 6]) + struct.pack(">f", hp) + bytes([(3 << 5) | 17]) + struct.pack(">f", gold) + b"\x7f")
+                if score is not None:
+                    self.send_packet(0x3C, pack_str(name) + pack_varint(0) + pack_str("hp") + pack_varint(score))
 
+        if HEALTH:
+            self.send_packet(0x3B, pack_str("hp") + struct.pack(">b", 0) + pack_str("§c❤") + pack_str("integer"))
+            self.send_packet(0x3D, struct.pack(">b", 2) + pack_str("hp"))
+            # Golden apple: our own absorption
+            self.send_packet(0x1C, pack_varint(1) + bytes([(3 << 5) | 17]) + struct.pack(">f", 4.0) + b"\x7f")
+            self.send_packet(0x06, struct.pack(">f", 15.0) + pack_varint(18) + struct.pack(">f", 5.0))
         for i, name in enumerate(names):
             x, y, z = row(i)
             bx, bz = math.floor(x), math.floor(z)
