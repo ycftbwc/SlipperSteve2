@@ -291,6 +291,7 @@ void main() {
         vShadowPos = vec3(0.0);
     }
     gl_Position = uViewProj * vec4(wp, 1.0);
+    if ((aExtra & 16384u) != 0u) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);  // only there for its shadow
 }
 )GLSL";
     return s;
@@ -501,6 +502,7 @@ void main() {
     vFogRGBA = vec4(fogCol, ff);
     vRim = rf * rf * rf * hurt;
     gl_Position = uViewProj * vec4(wp, 1.0);
+    if ((aExtra & 16384u) != 0u) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);  // only there for its shadow
 }
 )GLSL";
     return s;
@@ -954,7 +956,7 @@ void EntityRenderer::prepare_entities(
     const ChunkWorld* world, const BlockPalette* pal,
     bool entity_culling, int render_distance,
     float anim_time_sec, bool capes_enabled,
-    bool fresh_moves, const Entity* self_override, bool self_lower_only) {
+    bool fresh_moves, const Entity* self_override, OwnBody own_body) {
     last_box_count_ = 0;
     last_opaque_box_count_ = 0;
     last_shadow_box_count_ = 0;
@@ -1037,7 +1039,8 @@ void EntityRenderer::prepare_entities(
 
     if (self_override) {
         EntityModelInput in = model_input(*self_override, self_override->interpolated_pos(alpha));
-        in.legs_only = self_lower_only;
+        in.own_body = own_body != OwnBody::None;
+        in.own_right_arm = own_body == OwnBody::BothArms;
         if (looks_.skin_layers_3d) {
             in.relief = relief_for(in.skin_layer, in.slim);
             in.detail = &detail_staging_;

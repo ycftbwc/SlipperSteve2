@@ -57,6 +57,9 @@ struct EntityLightParams {
     float saturation = 1.0f;  // only for the hand, the world gets it in the resolve
 };
 
+/// What of our own body is in view from inside.
+enum class OwnBody { None, WithoutRightArm, BothArms };
+
 struct FirstPersonHandState {
     int16_t item_id = -1;
     int16_t damage = 0;
@@ -134,7 +137,7 @@ public:
         const ChunkWorld* world = nullptr, const BlockPalette* pal = nullptr,
         bool entity_culling = true, int render_distance = 8,
         float anim_time_sec = 0.0f, bool capes_enabled = true,
-        bool fresh_moves = true, const Entity* self_override = nullptr, bool self_lower_only = false);
+        bool fresh_moves = true, const Entity* self_override = nullptr, OwnBody own_body = OwnBody::None);
 
     void draw_shadow(const Mat4& light_vp, uint32_t frame_slot);
 

@@ -734,6 +734,7 @@ BURN = bool(__import__('os').environ.get('MOCK_BURN'))
 BUILDS = bool(__import__('os').environ.get('MOCK_BUILDS'))  # glass, panes, trunks and steps of earth to look at
 PARTICLES = bool(__import__('os').environ.get('MOCK_PARTICLES'))  # every particle there is, in rows
 HEALTH = bool(__import__('os').environ.get('MOCK_HEALTH'))  # the row of players shows every kind of health
+PZ = float(__import__('os').environ.get('MOCK_PZ', '-3.5'))
 BARE = bool(__import__('os').environ.get('MOCK_BARE'))  # lobby players without armor, close together
 SCREEN = __import__('os').environ.get('MOCK_SCREEN', '')  # gallery: shop, death or title after two seconds
 HIT_EVERY = int(__import__('os').environ.get('MOCK_HIT_EVERY', '40'))  # ticks between hits in the gallery
@@ -969,10 +970,10 @@ class ClientSession:
             while self.alive:
                 time.sleep(0.25)
                 try:
-                    for pid in range(42):
-                        x, y = 5.0 - (pid % 11), 66.6 - (pid // 11) * 0.8
+                    for pid in range(3, 42):
+                        x, y = 5.5 - (pid % 11), 67.2 - (pid // 11) * 0.9
                         data = b"" if pid not in (36, 37, 38) else pack_varint(264) + pack_varint(0) if pid == 36 else pack_varint((31 << 4 | 1) if pid == 37 else 2 << 4)
-                        self.send_packet(0x2A, struct.pack(">i?fffffffi", pid, False, x, y, -46.5, 0.1, 0.1, 0.1, 0.0, 2) + data)
+                        self.send_packet(0x2A, struct.pack(">i?fffffffi", pid, False, x, y, PZ, 0.1, 0.1, 0.1, 0.0, 2) + data)
                 except OSError:
                     return
         threading.Thread(target=run, daemon=True).start()

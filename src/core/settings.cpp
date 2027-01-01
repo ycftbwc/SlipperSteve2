@@ -90,7 +90,7 @@ constexpr Option kOptions[] = {
 
     opt_i(P::Performance, "fps_limit", "FPS limit", &C::fps_limit, 0, 300, 5, " FPS", "0 = no limit."),
     opt_b(P::Performance, "low_latency", "Low latency", &C::low_latency, "The GPU never works ahead. Costs a little FPS. Applies after a restart."),
-    opt_b(P::Performance, "adaptive_fps", "Adaptive resolution", &C::adaptive_fps, "Lowers the resolution for a moment when the GPU cannot keep up."),
+    opt_b(P::Performance, "adaptive_fps", "Adaptive resolution", &C::adaptive_fps, "Draws the world with fewer pixels while the GPU cannot keep up with your monitor. Text and hand stay sharp."),
     opt_f(P::Performance, "render_scale", "Resolution", &C::render_scale, 0.25f, 1, 0.05f, "x"),
     opt_b(P::Performance, "rcas", "Sharpen", &C::rcas_sharpen, "Makes a lowered resolution look crisp again."),
     opt_f(P::Performance, "rcas_strength", "Sharpen strength", &C::rcas_strength, 0, 1, 0.05f),

@@ -1372,8 +1372,7 @@ int main(int argc, char** argv) {
     uint64_t last_quads_drawn = 0, last_quads_hidden = 0;
     float adaptive_scale = cfg.effective_render_scale(window.width(), window.height());
     double ewma_gpu_ms = 8.0;
-    int adapt_slow_frames = 0;
-    int adapt_fast_frames = 0;
+    int adapt_frames = 0;
     float smooth_eye_offset = 0.0f;
     bool prev_on_ground = true;
     double prev_motion_y = 0.0;
@@ -2592,31 +2591,12 @@ int main(int argc, char** argv) {
             const bool fire_on_screen = self_on_fire && !cfg.hide_fire && !cfg.clean_screen;
             fp.on_fire_vignette = fire_on_screen ? 0.50f : 0.0f;
             if (cfg.adaptive_fps && !cfg.render_scale_explicit) {
-                if (ewma_gpu_ms > 13.0) {
-                    ++adapt_slow_frames;
-                    adapt_fast_frames = 0;
-                    if (adapt_slow_frames >= 20) {
-                        if (adaptive_scale >= 0.99f) {
-                            adaptive_scale = 0.72f;
-                        } else {
-                            adaptive_scale = std::max(0.55f, adaptive_scale - 0.06f);
-                        }
-                        adapt_slow_frames = 0;
-                    }
-                } else if (ewma_gpu_ms < 8.5) {
-                    ++adapt_fast_frames;
-                    adapt_slow_frames = 0;
-                    if (adapt_fast_frames >= 60) {
-                        if (adaptive_scale >= 0.78f) {
-                            adaptive_scale = 1.0f;
-                        } else {
-                            adaptive_scale = std::min(1.0f, adaptive_scale + 0.06f);
-                        }
-                        adapt_fast_frames = 0;
-                    }
-                } else {
-                    adapt_slow_frames = 0;
-                    adapt_fast_frames = 0;
+                // Just enough pixels to keep up with the monitor. The time covers the world, the rest of a frame takes about 1.5 ms
+                const double hz = window.refresh_mhz() > 0 ? window.refresh_mhz() * 0.001 : 60.0;
+                const float share = ss::adapt_resolution(adaptive_scale, ewma_gpu_ms, 1000.0 / (hz * 1.06) - 1.5, tworld.is_direct_pvp_active());
+                if (++adapt_frames >= 8) {
+                    adapt_frames = 0;
+                    adaptive_scale = share;
                 }
                 fp.render_scale = adaptive_scale;
             } else {
@@ -2817,7 +2797,8 @@ int main(int argc, char** argv) {
                                                  session.entity_id, online_slot, &world, &palette,
                                                  cfg.entity_culling, cfg.render_distance, t_anim_sec,
                                                  cfg.capes, cfg.bendy_limbs, self_override,
-                                                 (view_mode == 0 && cfg.first_person_body));
+                                                 view_mode != 0 || !cfg.first_person_body ? ss::OwnBody::None
+                                                 : clean.hand() > 0.02f && !hide_hud ? ss::OwnBody::WithoutRightArm : ss::OwnBody::BothArms);
             }
             ss::Mat4 lvp{};
             const bool want_ent_shadow = online_mode && (entity_renderer.last_shadow_box_count() > 0u);

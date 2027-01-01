@@ -20,6 +20,7 @@ constexpr uint32_t kFlagCutout = 1u;
 constexpr uint32_t kFlagMirrorX = 2u;
 constexpr uint32_t kFlagSolidTint = 4u;  // ignore the texture
 constexpr uint32_t kExtraLowerHalf = 4096u, kExtraUpperHalf = 8192u;  // of a bent limb
+constexpr uint32_t kExtraShadowOnly = 16384u;
 
 struct Rgb {
     float r = 1.0f, g = 1.0f, b = 1.0f;
@@ -283,7 +284,7 @@ void push_equipment(Sink& s, const EntityModelInput& in, const HumanoidPose& p, 
     const Entity& e = *in.e;
     if (in.lod <= 1) {
         for (int slot = 1; slot <= 4; ++slot) {
-            if (!is_armor(e.equipment_id[slot]) || (in.legs_only && slot >= 3)) continue;
+            if (!is_armor(e.equipment_id[slot]) || (in.own_body && slot == 4)) continue;
             const ArmorLook a = armor_look(e, slot);
             const bool leggings = (slot == 2);
             const uint8_t v = leggings ? 32 : 0;  // *_layer_2 sits in the lower half of the texture
@@ -305,7 +306,7 @@ void push_equipment(Sink& s, const EntityModelInput& in, const HumanoidPose& p, 
                     s.limb(part, bend, b, layer, kFlagCutout, c);
                 };
                 if (slot == 3) {
-                    limb(p.right_arm, p.right_elbow, {-3, -2, -2, 4, 12, 4, 40, 16});
+                    if (!in.own_body || in.own_right_arm) limb(p.right_arm, p.right_elbow, {-3, -2, -2, 4, 12, 4, 40, 16});
                     limb(p.left_arm, p.left_elbow, {-1, -2, -2, 4, 12, 4, 40, 16, 0.0f, true});
                 }
                 if (slot <= 2) {
@@ -315,7 +316,7 @@ void push_equipment(Sink& s, const EntityModelInput& in, const HumanoidPose& p, 
             }
         }
     }
-    if (!items || in.legs_only || in.lod >= 2) return;
+    if (!items || in.own_body || in.lod >= 2) return;
 
     const int16_t held = e.equipment_id[0];
     if (held > 0) {
@@ -387,9 +388,15 @@ void push_player(const EntityModelInput& in, std::vector<EntityPartGPU>& out, It
     EntityModelInput up = in;
     const bool lively = in.mobends && in.fresh_moves;
     if (lively) up.death = 0.0f;  // the pose falls over on its own
-    Sink s(out, up, kPlayerScale);
     const HumanoidAnim anim = humanoid_anim(in);
     HumanoidPose p = player_pose(anim, in.fresh_moves, in.mobends);
+    if (in.own_body) {
+        // The eyes sit at the front of the head. Wherever the pose takes the neck, it stays behind and below them
+        const float back = 0.30f - p.body.tz * kPx * kPlayerScale, side = p.body.tx * kPx * kPlayerScale;
+        up.pos.x += std::sin(in.body_yaw) * back - std::cos(in.body_yaw) * side;
+        up.pos.z -= std::cos(in.body_yaw) * back + std::sin(in.body_yaw) * side;
+    }
+    Sink s(out, up, kPlayerScale);
     if (lively && !anim.joints) {
         // Stiff limbs point to where the bent ones end
         p.right_leg.rx += p.right_knee * 0.5f;
@@ -423,13 +430,19 @@ void push_player(const EntityModelInput& in, std::vector<EntityPartGPU>& out, It
             s.limb(p.left_leg, p.left_knee, over(left_leg, 0, 48), skin, kFlagCutout);
         }
         if (outer && chest_bare) s.box(p.body, {-4, 0, -2, 8, 12, 4, 16, 32, 0.25f}, skin, kFlagCutout);
-        if (!in.legs_only) {
+        const bool right_shown = !in.own_body || in.own_right_arm;
+        {
+            // Our own shadow still has a head and both arms
+            const size_t head_at = out.size();
             s.box(p.head, {-4, -8, -4, 8, 8, 8, 0, 0}, skin);
+            if (in.own_body) out[head_at].extra |= kExtraShadowOnly;
+            const size_t arm_at = out.size();
             s.limb(p.right_arm, p.right_elbow, right_arm, skin);
+            for (size_t i = arm_at; !right_shown && i < out.size(); ++i) out[i].extra |= kExtraShadowOnly;
             s.limb(p.left_arm, p.left_elbow, left_arm, skin);
-            if (in.lod <= 1 && head_bare && !raised) s.box(p.head, {-4, -8, -4, 8, 8, 8, 32, 0, 0.5f}, skin, kFlagCutout);
+            if (in.lod <= 1 && head_bare && !raised && !in.own_body) s.box(p.head, {-4, -8, -4, 8, 8, 8, 32, 0, 0.5f}, skin, kFlagCutout);
             if (outer && chest_bare) {
-                s.limb(p.right_arm, p.right_elbow, over(right_arm, 40, 32), skin, kFlagCutout);
+                if (right_shown) s.limb(p.right_arm, p.right_elbow, over(right_arm, 40, 32), skin, kFlagCutout);
                 s.limb(p.left_arm, p.left_elbow, over(left_arm, 48, 48), skin, kFlagCutout);
             }
         }
@@ -440,12 +453,11 @@ void push_player(const EntityModelInput& in, std::vector<EntityPartGPU>& out, It
                 Box b;
                 bool shown;
             };
-            const bool upper = !in.legs_only;
             const Part parts[6] = {
-                {&p.head, 0.0f, {-4, -8, -4, 8, 8, 8, 32, 0}, upper && head_bare},
+                {&p.head, 0.0f, {-4, -8, -4, 8, 8, 8, 32, 0}, !in.own_body && head_bare},
                 {&p.body, 0.0f, {-4, 0, -2, 8, 12, 4, 16, 32}, chest_bare},
-                {&p.right_arm, p.right_elbow, over(right_arm, 40, 32), upper && chest_bare},
-                {&p.left_arm, p.left_elbow, over(left_arm, 48, 48), upper && chest_bare},
+                {&p.right_arm, p.right_elbow, over(right_arm, 40, 32), right_shown && chest_bare},
+                {&p.left_arm, p.left_elbow, over(left_arm, 48, 48), chest_bare},
                 {&p.right_leg, p.right_knee, over(right_leg, 0, 32), legs_bare},
                 {&p.left_leg, p.left_knee, over(left_leg, 0, 48), legs_bare},
             };
@@ -480,7 +492,7 @@ void push_player(const EntityModelInput& in, std::vector<EntityPartGPU>& out, It
             }
         }
     }
-    if (in.cape_layer != 0u && in.lod <= 1 && !in.legs_only && !e.invisible) {
+    if (in.cape_layer != 0u && in.lod <= 1 && !in.own_body && !e.invisible) {
         // Strips hanging from the top of the back, each turned a little further than the one above
         ModelPart strip = p.body;
         const float z = back_offset(e) + 0.1f;
