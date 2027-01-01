@@ -13,7 +13,8 @@ A Minecraft 1.8.9 client made for PvP on a weak laptop (Intel N5000).
 
 ## 2. FPS
 - ✅ Measured in a real window at 1366x768: 119 FPS with 60 players around you (old build 120, last build 77-102), 113 FPS on the big map (old build 106), 131 FPS there with Graphics: Fastest
-- ✅ Your own settings (shadows, bloom, smooth edges, PBR, motion blur, vibrant): 62 FPS on the big map once the laptop is warm (was 40), 112 while it is cool (was 71)
+- ✅ Your own settings (ultra, shadows, bloom, PBR, smooth edges, sharpening): 82-87 FPS on the big map for 38 seconds in a row (was 43), 82 with 60 players around you (was 46)
+- ✅ Adaptive resolution: 70-100 % of the pixels, just enough for your 77 Hz monitor. At full resolution it is 69 FPS
 - ⚠️ The laptop shares one small power budget: a single busy program next to the game costs about 14 of those 63 FPS
 - ✅ Chunks, players and blocks you cannot see are skipped
 - ✅ The 3D skins had cost about 20 FPS in crowds (my earlier "costs nothing" was wrong, I had only measured without a window). They are cheap now.
@@ -23,13 +24,15 @@ A Minecraft 1.8.9 client made for PvP on a weak laptop (Intel N5000).
 - ✅ Shadows, water, clouds, sky, connected grass, 3D logs
 - ✅ Item models in the hand and on the ground, block damage, fire, skins and capes
 - ✅ Ice and glass fixed
-- ✅ Real Minecraft particles, bubbles that face you
+- ✅ Real Minecraft particles, bubbles that face you, no black squares around them
 - ✅ Text on signs, maps, player heads, paintings, XP orbs
 - ✅ Motion blur, blur behind menus, saturation, brightness, block outlines
 - ✅ Lightning
 - ✅ View bobbing is smooth and no longer shakes the sky
 - ✅ Ice next to water no longer shows a waterfall inside
-- ✅ Rounder tree trunks with sharp bark, thick trunks too
+- ✅ Rounder tree trunks with sharp bark, thick trunks too, no more holes at the corners
+- ✅ Connected glass and panes: one frame around the whole window
+- ✅ Smooth terrain: real slopes in grass, earth and sand (you still walk on the normal blocks)
 - ✅ Big pictures made of map frames
 - ✅ Broken blocks fall apart into pieces that bounce and roll
 - ✅ Stronger pale colors (vibrance) at no cost
@@ -45,6 +48,8 @@ A Minecraft 1.8.9 client made for PvP on a weak laptop (Intel N5000).
 - ✅ Names turn red on a hit
 - 🧪 Mo' Bends style moves for every situation: walking, running, backward, sneaking, jumping, falling, swimming, climbing, riding, sleeping, dying, sword combos, fists, bow, eating
 - ✅ Your own model no longer shakes in F5
+- ✅ "See own body": chest, arms, legs and armor when you look down, and a shadow with a head
+- ✅ Hands no longer show the color of the sleeve
 - ✅ Hold the middle mouse button to look around
 
 ## 5. Screens and HUD
