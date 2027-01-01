@@ -241,6 +241,9 @@ struct TexturedFrameParams {
     bool rcas_sharpen = false;
     float rcas_strength = 0.25f;
     bool bloom_enabled = false;
+    float saturation = 1.0f;
+    uint32_t trail_tex = 0;    // motion blur: the last picture and how much of it stays
+    float trail_keep = 0.0f;
     float wind_x = 1.0f;
     float wind_z = 0.45f;
     Vec3 player_pos{0.0f, -1000.0f, 0.0f};
@@ -278,6 +281,8 @@ public:
     void mark_shadow_dirty() { shadow_world_dirty_ = true; }
     void wait_slot(uint32_t slot);
     void mark_frame_complete(uint32_t slot);
+    /// The last resolve mixed in the trail already.
+    bool trail_applied() const { return trail_applied_; }
     bool is_direct_pvp_active() const { return direct_pvp_active_; }
     float direct_exposure() const { return direct_pvp_active_ ? direct_exposure_ : 0.0f; }
     float last_exposure() const { return direct_exposure_; }
@@ -366,7 +371,7 @@ private:
     static constexpr uint32_t kMdiSlots = 3u;
 
     bool streaming_ = false;
-    uint32_t op_prog_ = 0;
+    uint32_t op_pbr_prog_[4]{};  // HDR, direct, and both with dynamic lights
     uint32_t op_fx_prog_ = 0;
     uint32_t op_bal_prog_ = 0;
     uint32_t op_bal_direct_prog_ = 0;
@@ -393,6 +398,7 @@ private:
     uint32_t shadow_cu_prog_ = 0;
     uint32_t resolve_fxaa_prog_ = 0;
     uint32_t resolve_fxaa_mood_prog_ = 0;
+    uint32_t resolve_lite_prog_[2]{};  // without and with smooth edges
     uint32_t resolve_fast_prog_ = 0;
     uint32_t resolve_blit_prog_ = 0;
     uint32_t crack_prog_ = 0;
@@ -436,6 +442,7 @@ private:
     std::vector<uint32_t> op_fade_secs_;
     std::vector<uint32_t> vis_sort_tmp_;
     bool direct_pvp_active_ = false;
+    bool trail_applied_ = false;
     float direct_exposure_ = 0.72f;
     uint32_t last_target_fbo_ = 0;
     int32_t anim_remap_[32]{};
@@ -556,7 +563,7 @@ private:
         int32_t amb_down = -1, amb_rise = -1, amb_base = -1, block_light = -1, glow = -1, block_day = -1, sun_light = -1;
         int32_t fog_color = -1, fog_sun = -1, shadow_mat = -1, cloud_amt = -1, dyn_exp = -1;
     };
-    WorldUniforms op_u_{}, op_fx_u_{}, op_bal_u_{}, op_bal_dir_u_{}, op_bal_dyn_u_{}, op_bal_dyn_dir_u_{};
+    WorldUniforms op_pbr_u_[4]{}, op_fx_u_{}, op_bal_u_{}, op_bal_dir_u_{}, op_bal_dyn_u_{}, op_bal_dyn_dir_u_{};
     WorldUniforms op_pvp_u_{}, op_pvp_dir_u_{}, op_pvp_dyn_u_{}, op_pvp_dyn_dir_u_{};
     WorldUniforms cu_u_{}, cu_dir_u_{}, cu_pvp_u_{}, cu_pvp_dir_u_{}, tr_u_{}, tr_dir_u_{};
     int32_t tr_u_wave_cs_ = -1, tr_dir_u_wave_cs_ = -1;

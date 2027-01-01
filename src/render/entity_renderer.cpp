@@ -72,6 +72,7 @@ uniform vec3 uSunColor;
 uniform vec3 uAmbient;
 uniform float uDirectExp;
 uniform float uHurt;
+layout(location = 21) uniform float uSaturation;
 layout(location = 20) uniform vec4 uHit;
 layout(location = 0) in vec2 vUV;
 layout(location = 1) flat in vec3 vNormal;
@@ -86,6 +87,7 @@ void main() {
     if (uDirectExp > 0.0) {
         vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.039);
         lit = clamp(0.974046 + r * (0.167320 + r * (-0.317983 + r * (0.084250 - r * 0.006989))), 0.0, 1.0);
+        lit = clamp(mix(vec3(dot(lit, vec3(0.2126, 0.7152, 0.0722))), lit, uSaturation), 0.0, 1.0);
     }
     fragColor = vec4(lit, 1.0);
 }
@@ -1458,6 +1460,7 @@ void EntityRenderer::render_first_person_hand(uint32_t win_w, uint32_t win_h, co
         gl::glUniform3f(arm_u_amb_, ((lp.sky_zen.x + lp.sky_hor.x) * 0.40f + 0.15f) * st.light, ((lp.sky_zen.y + lp.sky_hor.y) * 0.40f + 0.15f) * st.light,
                         ((lp.sky_zen.z + lp.sky_hor.z) * 0.40f + 0.15f) * st.light);
         gl::glUniform1f(arm_u_exp_, lp.direct_exp);
+        gl::glUniform1f(21, lp.saturation);
         gl::glUniform1f(arm_u_hurt_, st.hurt);
         gl::glBindTextureUnit(2, skin_tex_);
         gl::glBindVertexArray(arm_vao_);

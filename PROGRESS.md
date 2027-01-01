@@ -424,3 +424,22 @@ Cost of the whole phase, old `main` build against `de158e0`, `1024x768` balanced
 - **Tests without a window**: `--test-input "0.5 key 17 1; 1.0 move 300 200; 1.2 look 90 0"`, `--camera` also works online, `MOCK_POSES=1`, `MOCK_STATUS=1`, `MOCK_LOGIN=1`, `MOCK_BARE=1`.
 
 **How to measure FPS**: in a real window inside a hidden compositor, `WLR_BACKENDS=headless dwlnext`, with `--lobby 60 --skins ...`. The first run of a series is always too fast (power budget), so throw it away and alternate the builds.
+
+## Phase 12 - Steady sky, honest hearts, the expensive settings made cheaper
+
+- **Sky**: its rays were unprojected from a point 0.1 blocks in front of the eye, minus an eye position that did not know about view bobbing. They now come from the rotation alone. The eye given to all renderers includes the bobbing, and the step phase is interpolated between ticks (it had moved 20 times a second, in the hand, too).
+- **Hearts**: absorption (metadata 17) for us and others, `generic.maxHealth` of others, health scoreboards under the name or in the player list (`EntityManager::shown_health`, `HudState::health_score`). Health that does not go down after hits counts as made up and is hidden. Test server: `MOCK_POSES=1 MOCK_HEALTH=1`.
+- **Last pass** (`build_resolve_lite_fs`): edges, tone curve, bloom, mood, saturation and motion blur in one pass with two tone curves per pixel instead of five, and one screen copy instead of two. Sharpening and reduced resolution still use the old passes.
+- **Materials and dynamic lights**: `build_world_opaque_pbr_fs` runs on the lean vertex shader. Only sections closer than 9 blocks use it, and it fades out there. Near blocks are drawn first.
+- **Brightness** reaches all blocks again, the lean shaders had ignored it.
+
+Big map, 1366x768, real window, the player's own settings:
+
+| | Before | Now |
+|---|---|---|
+| warm, sustained | 40 FPS | 62 FPS |
+| cool, first seconds | 67-71 FPS | 112 FPS |
+
+Default settings did not change (114 FPS). Sustained, the GPU runs at 200-250 of 750 MHz although it is asked for 750 and stays at 52 degrees: CPU and GPU share the power budget. One busy CPU core next to the game: 63 to 49 FPS.
+
+**Trying shaders without a build**: `MESA_SHADER_DUMP_PATH` writes them out, `MESA_SHADER_READ_PATH` loads edited copies. Delete the matching `sh_*` files of an own `XDG_CACHE_HOME` first. `INTEL_MEASURE=draw,file=x.csv` times each pass.

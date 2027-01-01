@@ -13,6 +13,8 @@ A Minecraft 1.8.9 client made for PvP on a weak laptop (Intel N5000).
 
 ## 2. FPS
 - ✅ Measured in a real window at 1366x768: 119 FPS with 60 players around you (old build 120, last build 77-102), 113 FPS on the big map (old build 106), 131 FPS there with Graphics: Fastest
+- ✅ Your own settings (shadows, bloom, smooth edges, PBR, motion blur, vibrant): 62 FPS on the big map once the laptop is warm (was 40), 112 while it is cool (was 71)
+- ⚠️ The laptop shares one small power budget: a single busy program next to the game costs about 14 of those 63 FPS
 - ✅ Chunks, players and blocks you cannot see are skipped
 - ✅ The 3D skins had cost about 20 FPS in crowds (my earlier "costs nothing" was wrong, I had only measured without a window). They are cheap now.
 - ⬜ More speed: cheaper shadows, far players animated less often
@@ -25,6 +27,7 @@ A Minecraft 1.8.9 client made for PvP on a weak laptop (Intel N5000).
 - ✅ Text on signs, maps, player heads, paintings, XP orbs
 - ✅ Motion blur, blur behind menus, saturation, brightness, block outlines
 - ✅ Lightning
+- ✅ View bobbing is smooth and no longer shakes the sky
 - ✅ Ice next to water no longer shows a waterfall inside
 - ✅ Rounder tree trunks with sharp bark, thick trunks too
 - ✅ Big pictures made of map frames
@@ -38,7 +41,7 @@ A Minecraft 1.8.9 client made for PvP on a weak laptop (Intel N5000).
 - ✅ Jumping, landing, leaning, bending knees and elbows
 - ✅ Cloth capes, 3D skin layers
 - ✅ Hurt cam to the side you were hit on, own hit color
-- ✅ Health of other players as small hearts (or a number)
+- ✅ Health of other players as small hearts (or a number), with golden hearts and bigger health bars. A health scoreboard of the server is used when there is one, and made up values are hidden
 - ✅ Names turn red on a hit
 - 🧪 Mo' Bends style moves for every situation: walking, running, backward, sneaking, jumping, falling, swimming, climbing, riding, sleeping, dying, sword combos, fists, bow, eating
 - ✅ Your own model no longer shakes in F5

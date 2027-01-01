@@ -119,6 +119,10 @@ public:
     void build_tab_rows(std::vector<TabRow>& out) const;
     /// Score under a player's name tag; false without such an objective.
     bool below_name(std::string_view entry, int32_t& score, std::string& label) const;
+    /// Health of a player according to a scoreboard under the names or in the player list, -1 without one.
+    float health_score(std::string_view entry) const;
+    /// True when the line under the names is a health display.
+    bool below_is_health() const;
     /// Opacity of the title right now, 0 when none is shown.
     float title_alpha(uint64_t now_ns_val) const;
     void build_sidebar(std::string& out_title, std::vector<SidebarLine>& out_lines) const;

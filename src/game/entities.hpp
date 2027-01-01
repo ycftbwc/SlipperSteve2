@@ -56,7 +56,11 @@ struct Entity {
     int32_t pickup_by = 0;         // flies to this entity and vanishes
     int pickup_ticks = 0;
     int32_t vehicle = -1;
-    float health = 0.0f;           // mobs and bosses, from metadata
+    float health = 0.0f;           // from metadata
+    float absorption = 0.0f;       // players: the golden hearts, which the health does not contain
+    float max_health = 20.0f;      // from the attributes
+    float score_health = -1.0f;    // players: what a health scoreboard says, -1 without one
+    bool hit_open = false;         // was hit, and no new health has come since
     int32_t xp_value = 0;
 
     float prev_yaw = 0.0f;
@@ -244,6 +248,13 @@ struct Entity {
     }
 };
 
+/// Hearts of a player as far as the server tells.
+struct ShownHealth {
+    bool known = false;
+    float red = 0.0f, gold = 0.0f, max = 20.0f;
+    float total() const { return red + gold; }
+};
+
 /// Decodes Protocol 47 entity packets and advances 20 TPS interpolation/animation state.
 class EntityManager {
 public:
@@ -257,10 +268,17 @@ public:
     void tick(const ChunkWorld* world = nullptr);
     bool handle_packet(int32_t id, const uint8_t* data, size_t size);
     const Entity* find(int32_t id) const;
+    /// A health scoreboard beats the entity's own value: many servers send a false one there against health mods.
+    ShownHealth shown_health(const Entity& e) const;
+    /// False once hits have shown that the health in the metadata is made up.
+    bool health_is_real() const { return false_health_ < 4 || false_health_ <= honest_health_ * 3; }
     Entity* find_mut(int32_t id) {
         auto it = entities.find(id);
         return (it == entities.end()) ? nullptr : &it->second;
     }
+
+private:
+    int honest_health_ = 0, false_health_ = 0;  // hits after which the health did or did not go down
 };
 
 }  // namespace ss

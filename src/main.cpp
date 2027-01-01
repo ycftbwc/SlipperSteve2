@@ -1319,7 +1319,9 @@ int main(int argc, char** argv) {
     bool cinematic = cfg.cinematic_camera;
     float zoom_blend = 0.0f;
     float cin_yaw_vel = 0.0f, cin_pitch_vel = 0.0f;
-    float walk_bob_phase = 0.0f;
+    float walk_bob_phase = 0.0f;               // at this frame
+    float walk_bob_from = 0.0f, walk_bob_to = 0.0f;  // at the last two ticks
+    uint64_t walk_bob_tick = 0;
     float step_dist_accum = 0.0f;
     double prev_step_x = 0.0, prev_step_z = 0.0;
     bool has_prev_step = false;
@@ -2012,6 +2014,10 @@ int main(int argc, char** argv) {
                 }
             }
 
+            if (session.ticks_sent != walk_bob_tick) {
+                walk_bob_tick = session.ticks_sent;
+                walk_bob_from = walk_bob_to;
+            }
             if (session.has_spawned) {
                 const int ix = static_cast<int>(std::floor(session.physics.pos_x));
                 const int iy = static_cast<int>(std::floor(session.physics.pos_y));
@@ -2020,7 +2026,7 @@ int main(int argc, char** argv) {
                     const double dstep = std::hypot(session.physics.pos_x - prev_step_x,
                                                     session.physics.pos_z - prev_step_z);
                     if (session.physics.on_ground && dstep < 2.0) {
-                        walk_bob_phase += static_cast<float>(dstep * 2.6);
+                        walk_bob_to += static_cast<float>(dstep * 2.6);
                         step_dist_accum += static_cast<float>(dstep);
                         if (step_dist_accum >= 1.85f) {
                             step_dist_accum = 0.0f;
@@ -2052,6 +2058,8 @@ int main(int argc, char** argv) {
                 prev_step_z = session.physics.pos_z;
                 has_prev_step = true;
             }
+            // Steps are counted per tick and shown per frame, or the view and the hand would jump 20 times a second
+            walk_bob_phase = walk_bob_from + (walk_bob_to - walk_bob_from) * static_cast<float>(std::clamp(session.tick_alpha(), 0.0, 1.0));
             if (swing_anim > 0.0f) {
                 // EntityLivingBase.getArmSwingAnimationEnd: six ticks, less with haste, more with mining fatigue
                 const float ticks = session.haste_amp >= 0 ? static_cast<float>(6 - std::min(1 + session.haste_amp, 5)) : session.mining_fatigue_amp >= 0 ? static_cast<float>(6 + (1 + session.mining_fatigue_amp) * 2) : 6.0f;
@@ -2204,17 +2212,23 @@ int main(int argc, char** argv) {
                 if (sharp) particles.spawn_hit_stars(feet, w, t->height, true, 24 * cfg.particle_multiplier);
                 if (!crit && !sharp) particles.spawn_hit_stars(feet, w, t->height, false, 6 * cfg.particle_multiplier);
             };
-            // How much our last target lost, where the server tells
+            // How much our last target lost, where the server tells. -1 where it does not
+            auto target_health = [&](const ss::Entity& t) {
+                if (t.kind != ss::Entity::Kind::PLAYER) return t.health < 1000.0f ? t.health : -1.0f;
+                const ss::ShownHealth h = session.entities.shown_health(t);
+                return h.known && h.total() < 1000.0f ? h.total() : -1.0f;
+            };
             if (const ss::Entity* t = session.entities.find(session.last_hit_entity); t && session.last_hit_ns != 0 && t_frame_start - session.last_hit_ns < 1500000000ULL) {
                 if (watched_entity != t->id) {
                     watched_entity = t->id;
-                    watched_health = t->health;
+                    watched_health = target_health(*t);
                 }
-                if (t->health < watched_health - 0.01f || (t->dead && kill_ns < session.last_hit_ns)) {
-                    if (watched_health < 1000.0f && watched_health > t->health) damage_numbers.push_back({watched_health - std::max(0.0f, t->health), 0.0f, t->dead});
+                const float left = t->dead ? 0.0f : target_health(*t);
+                if ((left >= 0.0f && left < watched_health - 0.01f) || (t->dead && kill_ns < session.last_hit_ns)) {
+                    if (watched_health > left && left >= 0.0f) damage_numbers.push_back({watched_health - left, 0.0f, t->dead});
                     if (t->dead) hit_ns = kill_ns = t_frame_start;
                 }
-                watched_health = t->health;
+                watched_health = left;
             }
             for (ss::DamageNumber& d : damage_numbers) d.age += static_cast<float>(dt_s);
             std::erase_if(damage_numbers, [](const ss::DamageNumber& d) { return d.age > 1.0f; });
@@ -2464,6 +2478,9 @@ int main(int argc, char** argv) {
             view = ss::mat4_mul(ss::mat4_rotate_axis_deg(std::fabs(std::cos(d - 0.2f) * bob_amount) * 5.0f, 1.0f, 0.0f, 0.0f), view);
             view = ss::mat4_mul(ss::mat4_rotate_axis_deg(std::sin(d) * bob_amount * 3.0f, 0.0f, 0.0f, 1.0f), view);
             view = ss::mat4_mul(ss::mat4_translate(std::sin(d) * bob_amount * 0.5f, -std::fabs(std::cos(d) * bob_amount), 0.0f), view);
+            // The step also moves the eye itself. Everything that is not drawn with the matrix has to know where it is now
+            const float tx = std::sin(d) * bob_amount * 0.5f, ty = -std::fabs(std::cos(d) * bob_amount);
+            cam_eye = cam_eye - ss::Vec3{view.m[0] * tx + view.m[1] * ty, view.m[4] * tx + view.m[5] * ty, view.m[8] * tx + view.m[9] * ty};
         }
         if (online_mode && cfg.hurt_shake > 0 && hurt_shake_ns != 0 && t_frame_start - hurt_shake_ns < 500000000ULL) {
             // EntityRenderer.hurtCameraEffect: ten ticks, a quick tilt and back
@@ -2559,6 +2576,7 @@ int main(int argc, char** argv) {
             fp.shadow_res = cfg.effective_shadow_res();
             fp.dimension = online_mode ? session.dimension : 0;
             fp.mood_id = cfg.effective_mood_id();
+            fp.saturation = static_cast<float>(cfg.saturation) * 0.01f;
         fp.bloom_enabled = cfg.effective_bloom();
         fp.skybox_mode = cfg.effective_skybox_mode();
             std::string active_weather = cfg.weather;
@@ -2974,6 +2992,11 @@ int main(int argc, char** argv) {
                                         fp.wind_x, fp.wind_z, fp.underwater, tworld.direct_exposure());
             tworld.draw_translucent_pass(fp, trs);
             // Resolve HDR FIRST so hdr_depth_tex_ stays intact for lens-flare occlusion AND hand draws at native res!
+            const float motion_blur = (menus.open() || session.inv.any_window_open()) ? 0.0f : static_cast<float>(cfg.motion_blur) * 0.01f;
+            if (motion_blur > 0.005f) {
+                fp.trail_tex = post_effects.trail(window.width(), window.height());
+                fp.trail_keep = ss::PostEffects::trail_keep(motion_blur, static_cast<float>(dt_s));
+            }
             tworld.resolve_hdr(fp, trs, window.target_fbo());
             if (online_mode && view_mode == 0 && !(menus.open() && menus.screen() != ss::Screen::HudEditor) && !session.inv.any_window_open() && !hide_hud && !session.is_dead() && clean.hand() > 0.02f) {
                 const ss::ItemStack& held = session.is_using_item() ? session.inv.held_item() : hand_item;
@@ -3012,6 +3035,7 @@ int main(int argc, char** argv) {
                 }
                 ss::EntityLightParams hand_elp = elp;
                 hand_elp.direct_exp = tworld.last_exposure();
+                hand_elp.saturation = static_cast<float>(cfg.saturation) * 0.01f;
                 if (const ss::PlayerTextures* t = session.hud_state.player_textures(std::string_view(cfg.username))) hst.textures = *t;
                 hst.item_name = held.display_name;
                 {
@@ -3042,8 +3066,8 @@ int main(int argc, char** argv) {
                 menu_blur += ((dim ? 1.0f : 0.0f) - menu_blur) * (1.0f - std::exp(-static_cast<float>(std::clamp(dt_s, 0.0, 0.1)) * 14.0f));
                 if (menu_blur < 0.02f && !dim) menu_blur = 0.0f;
                 ss::PostEffects::Params pe;
-                pe.motion_blur = (menus.open() || session.inv.any_window_open()) ? 0.0f : static_cast<float>(cfg.motion_blur) * 0.01f;
-                pe.saturation = static_cast<float>(cfg.saturation) * 0.01f;
+                pe.motion_blur = motion_blur;
+                pe.trail_done = tworld.trail_applied();
                 pe.menu_blur = menu_blur;
                 pe.dt = static_cast<float>(dt_s);
                 post_effects.run(window.target_fbo(), window.width(), window.height(), pe);
@@ -3294,16 +3318,20 @@ int main(int argc, char** argv) {
                     const float cy = (vp.m[1] * nx + vp.m[5] * ny + vp.m[9] * nz + vp.m[13]) / cw;
                     if (std::abs(cx) < 0.98f && std::abs(cy) < 0.98f) {
                         const float bar_pad = (tag_argb != 0) ? 3.0f : 0.0f;
-                        // What the server reports as the player's health; servers that hide it send nothing useful
                         char hp_text[16]{};
                         uint32_t hp_col = 0;
-                        const bool has_health = cfg.nametag_health && ent.kind == ss::Entity::Kind::PLAYER && ent.health > 0.0f && ent.health < 1000.0f;
+                        ss::ShownHealth hp;
+                        if (cfg.nametag_health && ent.kind == ss::Entity::Kind::PLAYER) {
+                            if (ent.id == session.entity_id) hp = {true, session.health, session.absorption(), std::max(1.0f, session.max_health())};
+                            else hp = session.entities.shown_health(ent);
+                        }
+                        const bool has_health = hp.known && hp.total() > 0.0f && hp.total() < 1000.0f;
                         // A row of hearts on everybody in a big lobby hides the lobby, so the far ones get the number
                         const ss::Vec3 tag_d{nx - cam_eye.x, ny - cam_eye.y, nz - cam_eye.z};
-                        const bool hearts = has_health && cfg.nametag_health_style != "number" && hud.gui().has_sprites && ss::dot(tag_d, tag_d) < 14.0f * 14.0f;
+                        const bool hearts = has_health && cfg.nametag_health_style != "number" && hud.gui().has_sprites && hp.max + hp.gold <= 80.0f && ss::dot(tag_d, tag_d) < 14.0f * 14.0f;
                         if (has_health && (!hearts || cfg.nametag_health_style == "both")) {
-                            std::snprintf(hp_text, sizeof(hp_text), "%d", static_cast<int>(std::ceil(ent.health)));
-                            const float f = std::clamp(ent.health / 20.0f, 0.0f, 1.0f);
+                            std::snprintf(hp_text, sizeof(hp_text), "%d", static_cast<int>(std::ceil(hp.total())));
+                            const float f = std::clamp(hp.red / std::max(hp.max, 1.0f), 0.0f, 1.0f);
                             hp_col = ss::hud_rgb((static_cast<uint32_t>(255.0f * std::min(1.0f, 2.0f - 2.0f * f)) << 16) | (static_cast<uint32_t>(255.0f * std::min(1.0f, 2.0f * f)) << 8) | 0x40u);
                         }
                         const float hp_w = hp_text[0] ? hud.text_width(hp_text, tag_s) + 5.0f + 10.0f * tag_s : 0.0f;
@@ -3334,20 +3362,23 @@ int main(int argc, char** argv) {
                         }
                         float below = sy + th + 1.0f;
                         if (hearts) {
-                            // Ten to a row, half hearts included; more than ten means absorption
-                            const int half = static_cast<int>(std::ceil(ent.health)), n = std::clamp((half + 1) / 2, 10, 20);
+                            // Ten to a row: as many as the player can have, then the golden ones of absorption
+                            const int red = static_cast<int>(std::ceil(hp.red)), gold = static_cast<int>(std::ceil(hp.gold));
+                            const int slots = std::max((static_cast<int>(std::ceil(hp.max)) + 1) / 2, (red + 1) / 2), n = slots + (gold + 1) / 2;
                             const float hx = std::floor(center_x - 40.5f);
                             for (int i = 0; i < n; ++i) {
                                 const float px = hx + static_cast<float>(i % 10) * 8.0f, py = below + static_cast<float>(i / 10) * 8.0f;
                                 hud.push_sprite(ss::GuiAssets::HEART_BG, px, py, 1u);
-                                if (half > i * 2) {
-                                    const bool whole = half > i * 2 + 1;
-                                    hud.push_sprite(i >= 10 ? (whole ? ss::GuiAssets::HEART_GOLD_FULL : ss::GuiAssets::HEART_GOLD_HALF) : (whole ? ss::GuiAssets::HEART_FULL : ss::GuiAssets::HEART_HALF), px, py, 1u);
+                                const int fill = i < slots ? red - i * 2 : gold - (i - slots) * 2;
+                                if (fill > 0) {
+                                    const bool whole = fill > 1;
+                                    hud.push_sprite(i >= slots ? (whole ? ss::GuiAssets::HEART_GOLD_FULL : ss::GuiAssets::HEART_GOLD_HALF) : (whole ? ss::GuiAssets::HEART_FULL : ss::GuiAssets::HEART_HALF), px, py, 1u);
                                 }
                             }
-                            below += n > 10 ? 18.0f : 10.0f;
+                            below += static_cast<float>((n + 9) / 10) * 8.0f + 2.0f;
                         }
-                        if (!ent.below_name.empty() && !ent.sneaking) {
+                        // The server's own line would say the same again
+                        if (!ent.below_name.empty() && !ent.sneaking && !(has_health && session.hud_state.below_is_health())) {
                             const float bw = hud.text_width(ent.below_name, tag_s);
                             const float bx = std::floor(center_x - bw * 0.5f);
                             if (cfg.nametag_background) hud.push_rect(bx - 3.0f, below, bw + 6.0f, th - 2.0f, bg_col);
@@ -3465,13 +3496,13 @@ int main(int argc, char** argv) {
                 if (!vanilla_hud && game_hud && session.gamemode != 1 && session.gamemode != 3) {
                     const float bar_y = hb_y - 18.0f;
                     const float bar_w = 148.0f;
-                    const float hp_frac = std::clamp(session.health / 20.0f, 0.0f, 1.0f);
+                    const float hp_frac = std::clamp(session.health / std::max(session.max_health(), 1.0f), 0.0f, 1.0f);
                     const float fd_frac = std::clamp(static_cast<float>(session.food) / 20.0f, 0.0f, 1.0f);
                     hud.set_fade(hf.health);
                     hud.push_rect(hb_x, bar_y, bar_w, 10.0f, hud_th.hotbar_bg);
                     hud.push_rect(hb_x + 1.0f, bar_y + 1.0f, (bar_w - 2.0f) * hp_frac, 8.0f, 0xFF3333E5u);
-                    if (session.health > 20.0f) {
-                        const float abs_frac = std::clamp((session.health - 20.0f) / 16.0f, 0.0f, 1.0f);
+                    if (session.absorption() > 0.0f) {
+                        const float abs_frac = std::clamp(session.absorption() / 16.0f, 0.0f, 1.0f);
                         hud.push_rect(hb_x + 1.0f, bar_y + 1.0f, (bar_w - 2.0f) * abs_frac, 3.0f, 0xFF33D6FFu);
                     }
                     // OF-27: sleek XP progress bar + level label between health & food

@@ -307,6 +307,7 @@ void GameSession::sync_entity_hud_meta() {
         ent.cached_nametag = ent.name.empty() ? "P#" + std::to_string(eid) : hud_state.formatted_name(ent.name);
         ent.hide_nametag = !hud_state.nametag_visible(ent.name, own_name_);
         ent.below_name.clear();
+        ent.score_health = hud_state.health_score(ent.name);
         int32_t score = 0;
         std::string label;
         if (!ent.name.empty() && hud_state.below_name(ent.name, score, label)) ent.below_name = std::to_string(score) + " " + label;
@@ -1272,6 +1273,7 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
         }
         case p47::kS_EntityProperties: {
             physics.apply_attributes_packet(payload, payload_len, entity_id);
+            entities.handle_packet(pkt_id, payload, payload_len);
             break;
         }
         case p47::kS_EntityEffect: {
@@ -1586,7 +1588,8 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
                 look_for_login(strip_mc_formatting(hud_state.subtitle_fmt));
             }
             hud_meta_dirty_ |= pkt_id == p47::kS_PlayerListItem || pkt_id == p47::kS_Teams ||
-                               (!hud_state.below_objective.empty() && (pkt_id == p47::kS_UpdateScore || pkt_id == p47::kS_DisplayScoreboard));
+                               ((!hud_state.below_objective.empty() || !hud_state.list_objective.empty()) &&
+                                (pkt_id == p47::kS_UpdateScore || pkt_id == p47::kS_DisplayScoreboard || pkt_id == p47::kS_ScoreboardObjective));
             break;
         }
         default:

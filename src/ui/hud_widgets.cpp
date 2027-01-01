@@ -574,14 +574,15 @@ void HudWidgets::draw_hotbar(Ui& ui, const Config& cfg, GameSession& session, co
     }
     auto half_units = [](float v) { return static_cast<int>(std::ceil(std::max(v, 0.0f))); };
     const float max_hp = std::max(session.max_health(), 1.0f);
-    const int hp = half_units(std::min(session.health, max_hp)), gold = half_units(session.health - max_hp);
+    const int hp = half_units(std::min(session.health, max_hp)), gold = half_units(std::max(session.absorption(), session.health - max_hp));
     const int hearts = static_cast<int>(std::ceil(max_hp * 0.5f));
     const float row = bottom - 39.0f * k;
     const int heart_rows = (hearts + 9) / 10;
     const float row_gap = static_cast<float>(std::max(3, 10 - (heart_rows - 2))) * k;
     const bool blink = f.now_ns < hurt_blink_until_ns_ && ((hurt_blink_until_ns_ - f.now_ns) / 150000000ULL) % 2u == 1u;
-    if (session.health < last_health_) hurt_blink_until_ns_ = f.now_ns + 1000000000ULL;
-    last_health_ = session.health;
+    const float all_health = session.health + session.absorption();
+    if (all_health < last_health_) hurt_blink_until_ns_ = f.now_ns + 1000000000ULL;
+    last_health_ = all_health;
     const int wave = regen ? static_cast<int>(tick % 25u) : -1;
     const G::Sprite full = poison ? G::HEART_POISON_FULL : wither ? G::HEART_WITHER_FULL : G::HEART_FULL;
     const G::Sprite half = poison ? G::HEART_POISON_HALF : wither ? G::HEART_WITHER_HALF : G::HEART_HALF;
@@ -670,8 +671,9 @@ void CleanScreen::update(GameSession& session, HudFrame& f, bool on, bool reveal
     const bool slot = changed(slot_, session.inv.selected_hotbar), item = changed(item_, held.id), count = changed(count_, held.count);
     if (slot || item || count) show(hotbar_until_, 1.5);
     if (slot || item || f.swing > 0.0f || session.is_using_item() || session.is_digging) show(hand_until_, 1.2);
-    if (hp_ >= 0.0f && hp_ != session.health) show(health_until_, 3.0);
-    hp_ = session.health;
+    const float all_health = session.health + session.absorption();
+    if (hp_ >= 0.0f && hp_ != all_health) show(health_until_, 3.0);
+    hp_ = all_health;
     bool hurting = session.health <= 8.0f;
     for (const auto& e : session.effects) hurting |= e.id == 19 || e.id == 20;
     if (changed(fed_, session.food)) show(food_until_, 2.0);

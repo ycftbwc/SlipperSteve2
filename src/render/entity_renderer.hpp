@@ -54,6 +54,7 @@ struct EntityLightParams {
     bool capes_enabled = true;
     float day_factor = 1.0f;
     float direct_exp = 0.0f;
+    float saturation = 1.0f;  // only for the hand, the world gets it in the resolve
 };
 
 struct FirstPersonHandState {
