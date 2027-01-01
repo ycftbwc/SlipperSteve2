@@ -1420,7 +1420,7 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
                 !r.skip(static_cast<size_t>(icons) * 3u) || !r.read_u8(cols)) {
                 break;
             }
-            if (maps.size() >= 128u && !maps.contains(id)) maps.erase(maps.begin());
+            if (maps.size() >= 1024u && !maps.contains(id)) maps.erase(maps.begin());  // 16 MB
             MapImage& m = maps[id];
             if (m.colors.empty()) m.colors.assign(128u * 128u, 0u);
             if (cols > 0) {

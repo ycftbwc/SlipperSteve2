@@ -51,6 +51,9 @@
 
 namespace {
 
+/// Hypixel bans looking around with a locked body and previews of arrow paths, so both stay off there.
+bool freelook_banned(const std::string& host) { return host.ends_with("hypixel.net") || host.ends_with("hypixel.io"); }
+
 volatile sig_atomic_t g_stop_requested = 0;
 
 void handle_stop_signal(int) {
@@ -1293,6 +1296,11 @@ int main(int argc, char** argv) {
     int16_t prev_held_id = -1;
     float sway_yaw = 0.0f, sway_pitch = 0.0f;
     int camera_mode = (cfg.debug_hand_pose == "f5") ? 1 : 0;  // 0=1st, 1=3rd-back, 2=3rd-front
+    float cam_dist = 0.0f;  // of the third person camera, eased
+    // Looking around: the camera turns, the player does not
+    bool freelook = false, freelook_held = false, pick_pending = false;
+    uint64_t freelook_since_ns = 0;
+    float free_yaw = 0.0f, free_pitch = 0.0f;
     uint64_t last_particle_scan_ns = 0;
     ss::Vec3 last_particle_scan_pos{0.0f, -1000.0f, 0.0f};
     uint64_t last_particle_scan_edit = UINT64_MAX;
@@ -1482,7 +1490,15 @@ int main(int argc, char** argv) {
                             cfg.show_scoreboard = !cfg.show_scoreboard;
                             settings_dirty = true;
                             break;
-                        case A::PickBlock: session.pick_block(cached_hover_hit, world); break;
+                        case A::PickBlock:
+                            // On the same button as looking around it waits for the release
+                            if (cfg.keys.is(A::Freelook, code)) pick_pending = true;
+                            else session.pick_block(cached_hover_hit, world);
+                            break;
+                        case A::Freelook:
+                            freelook_held = true;
+                            freelook_since_ns = t_frame_start;
+                            break;
                         case A::Attack:
                             if (window.is_pointer_locked()) {
                                 session.queue_left_click(t_input_now);
@@ -1505,6 +1521,10 @@ int main(int argc, char** argv) {
                 if (!online_mode) return;
                 if (cfg.keys.is(A::Attack, code)) session.queue_left_release();
                 if (cfg.keys.is(A::Use, code)) session.queue_right_release();
+                if (cfg.keys.is(A::Freelook, code)) {
+                    if (pick_pending && !freelook) session.pick_block(cached_hover_hit, world);
+                    freelook_held = freelook = pick_pending = false;
+                }
             };
 
             for (const ss::KeyEvent& ev : key_events) {
@@ -1675,6 +1695,13 @@ int main(int argc, char** argv) {
                 mouse_rem_y = 0.0;
             }
             prev_suppress_world_input = suppress_world_input;
+            if (suppress_world_input || session.is_dead()) {
+                freelook_held = freelook = pick_pending = false;
+            } else if (freelook_held && !freelook && t_frame_start - freelook_since_ns > 130000000ULL && !freelook_banned(cfg.connect_host)) {
+                freelook = true;
+                free_yaw = session.physics.yaw;
+                free_pitch = session.physics.pitch;
+            }
 
             if (!suppress_world_input) {
                 // Consume mouse delta BEFORE click events & physics ticks so aim is zero-latency
@@ -1682,13 +1709,16 @@ int main(int argc, char** argv) {
                 window.consume_mouse_delta(raw_dx, raw_dy);
                 mouse_rem_x += raw_dx;
                 mouse_rem_y += raw_dy;
-                const double step_dx = std::trunc(mouse_rem_x);
-                const double step_dy = std::trunc(mouse_rem_y);
+                double step_dx = std::trunc(mouse_rem_x);
+                double step_dy = std::trunc(mouse_rem_y);
                 mouse_rem_x -= step_dx;
                 mouse_rem_y -= step_dy;
                 if (step_dx != 0.0 || step_dy != 0.0) {
                     const double z_scale = window.is_input_down(cfg.keys[ss::Action::Zoom]) ? (1.0 / static_cast<double>(cfg.zoom_factor)) : 1.0;
-                    if (cinematic) {
+                    if (freelook) {
+                        ss::apply_vanilla_mouse_delta(step_dx, step_dy, cfg.mouse_sensitivity, free_yaw, free_pitch);
+                        step_dx = step_dy = 0.0;
+                    } else if (cinematic) {
                         cin_yaw_vel = cin_yaw_vel * 0.88f + static_cast<float>(step_dx * z_scale * 0.14) * 0.12f;
                         cin_pitch_vel = cin_pitch_vel * 0.88f + static_cast<float>(step_dy * z_scale * 0.14) * 0.12f;
                         if (online_mode) {
@@ -2247,7 +2277,9 @@ int main(int argc, char** argv) {
                 mouse_rem_x -= step_dx;
                 mouse_rem_y -= step_dy;
                 if (step_dx != 0.0 || step_dy != 0.0) {
-                    if (online_mode) {
+                    if (freelook) {
+                        ss::apply_vanilla_mouse_delta(step_dx, step_dy, cfg.mouse_sensitivity, free_yaw, free_pitch);
+                    } else if (online_mode) {
                         ss::apply_vanilla_mouse_delta(
                             step_dx, step_dy, cfg.mouse_sensitivity,
                             session.physics.yaw, session.physics.pitch);
@@ -2268,24 +2300,32 @@ int main(int argc, char** argv) {
                              static_cast<float>(std::max(1u, window.height()));
         ss::Vec3 cam_eye = eye;
         float cam_yaw = yaw_deg, cam_pitch = pitch_deg;
-        if (online_mode && camera_mode != 0) {
-            const ss::Vec3 look = ss::normalize(ss::mc_look_vector(yaw_deg, pitch_deg));
-            const ss::Vec3 back = (camera_mode == 1) ? ss::Vec3{-look.x, -look.y, -look.z} : look;
-            float dist = 4.0f;
-            for (float s = 0.25f; s <= 4.0f; s += 0.20f) {
-                const int bx = static_cast<int>(std::floor(eye.x + back.x * s));
-                const int by = static_cast<int>(std::floor(eye.y + back.y * s));
-                const int bz = static_cast<int>(std::floor(eye.z + back.z * s));
-                if (palette.occludes_for_state(world.get_block_state(bx, by, bz))) {
-                    dist = std::max(0.35f, s - 0.25f);
+        const int view_mode = freelook ? 1 : camera_mode;
+        if (online_mode && view_mode != 0) {
+            if (freelook) {
+                cam_yaw = free_yaw;
+                cam_pitch = free_pitch;
+            }
+            const ss::Vec3 look = ss::normalize(ss::mc_look_vector(cam_yaw, cam_pitch));
+            const ss::Vec3 back = view_mode == 1 ? look * -1.0f : look;
+            float room = 4.0f;
+            for (float s = 0.2f; s <= 4.2f; s += 0.05f) {
+                const ss::Vec3 at = eye + back * s;
+                if (palette.occludes_for_state(world.get_block_state(static_cast<int>(std::floor(at.x)), static_cast<int>(std::floor(at.y)), static_cast<int>(std::floor(at.z))))) {
+                    room = std::max(0.3f, s - 0.25f);
                     break;
                 }
             }
-            cam_eye = eye + back * dist;
-            if (camera_mode == 2) {
-                cam_yaw = yaw_deg + 180.0f;
-                cam_pitch = -pitch_deg;
+            // Glides out, but never through a wall
+            cam_dist = cfg.smooth_ui ? cam_dist + (room - cam_dist) * (1.0f - std::exp(-static_cast<float>(std::clamp(dt_s, 0.0, 0.1)) * 13.0f)) : room;
+            cam_dist = std::min(cam_dist, room);
+            cam_eye = eye + back * cam_dist;
+            if (view_mode == 2) {
+                cam_yaw += 180.0f;
+                cam_pitch = -cam_pitch;
             }
+        } else {
+            cam_dist = 0.0f;
         }
         ss::Mat4 view = ss::mat4_look_mc(cam_eye, cam_yaw, cam_pitch);
         if (online_mode && cfg.view_bobbing && session.has_spawned) {
@@ -2485,18 +2525,19 @@ int main(int argc, char** argv) {
                 own_model = nullptr;
                 item_atlas.compass_frame = session.compass_frame;
                 item_atlas.clock_frame = session.clock_frame;
-                const bool show_self = (camera_mode != 0 || cfg.first_person_body);
+                const bool show_self = (view_mode != 0 || cfg.first_person_body);
                 if (!session.has_spawned || session.entity_id != last_self_eid) {
                     self_ent = ss::Entity{};
                     last_self_eid = session.has_spawned ? session.entity_id : -1;
                 }
                 if (show_self && session.has_spawned) {
-                    const float self_eye_h = live_input.sneak ? 1.54f : 1.62f;
                     const float sdt = std::clamp(static_cast<float>(dt_s), 0.001f, 0.1f);
                     const float k_sn = 1.0f - std::exp(-sdt * 14.0f);
                     const float k_sp = 1.0f - std::exp(-sdt * 10.0f);
                     const float k_by = 1.0f - std::exp(-sdt * 11.0f);
-                    const float mv = static_cast<float>(std::hypot(session.physics.motion_x, session.physics.motion_z));
+                    // What the last tick really moved, like other players are measured
+                    const double step_x = session.physics.pos_x - session.physics.prev_pos_x, step_y = session.physics.pos_y - session.physics.prev_pos_y, step_z = session.physics.pos_z - session.physics.prev_pos_z;
+                    const float mv = static_cast<float>(std::min(1.0, std::hypot(step_x, step_z)));
                     const bool sprinting_now = session.physics.is_sprinting && !live_input.sneak;
                     auto wrap_d = [](float d) {
                         while (d < -180.0f) d += 360.0f;
@@ -2506,10 +2547,10 @@ int main(int argc, char** argv) {
 
                     self_ent.id = session.entity_id;
                     self_ent.kind = ss::Entity::Kind::PLAYER;
-                    self_ent.prev_x = self_ent.pos_x = eye.x;
-                    self_ent.pos_y = eye.y - self_eye_h;
-                    self_ent.prev_y = self_ent.pos_y - static_cast<double>(session.physics.motion_y);
-                    self_ent.prev_z = self_ent.pos_z = eye.z;
+                    // Already interpolated for this frame, so nothing may be left for the renderer to interpolate
+                    self_ent.prev_x = self_ent.pos_x = session.physics.prev_pos_x + step_x * frame_alpha;
+                    self_ent.prev_y = self_ent.pos_y = session.physics.prev_pos_y + step_y * frame_alpha;
+                    self_ent.prev_z = self_ent.pos_z = session.physics.prev_pos_z + step_z * frame_alpha;
                     self_ent.prev_yaw = self_ent.yaw = yaw_deg;
                     self_ent.prev_head_yaw = self_ent.head_yaw = yaw_deg;
                     self_ent.pitch = pitch_deg;
@@ -2519,9 +2560,11 @@ int main(int argc, char** argv) {
                         self_ent.prev_on_ground = session.physics.on_ground;
                     }
                     float tby = yaw_deg;
+                    bool backward = false;
                     if (mv > 0.03f) {
-                        const float move_yaw = static_cast<float>(std::atan2(-session.physics.motion_x, session.physics.motion_z) * (180.0 / 3.14159265358979323846));
-                        const float diff = wrap_d(move_yaw - yaw_deg);
+                        float diff = wrap_d(static_cast<float>(std::atan2(-step_x, step_z) * (180.0 / 3.14159265358979323846)) - yaw_deg);
+                        backward = std::fabs(diff) > 112.0f;
+                        if (backward) diff = wrap_d(diff + 180.0f);
                         tby = yaw_deg + std::clamp(diff, -55.0f, 55.0f);
                     }
                     self_ent.prev_body_yaw = self_ent.body_yaw = self_ent.body_yaw + wrap_d(tby - self_ent.body_yaw) * k_by;
@@ -2537,12 +2580,12 @@ int main(int argc, char** argv) {
                     self_ent.prev_on_ground = session.physics.on_ground;
                     {
                         const float yr = self_ent.body_yaw * (3.14159265f / 180.0f), sy = std::sin(yr), cy = std::cos(yr);
-                        const float fx = static_cast<float>(session.physics.motion_x), fz = static_cast<float>(session.physics.motion_z);
+                        const float fx = static_cast<float>(step_x), fz = static_cast<float>(step_z);
                         static float last_body_yaw = self_ent.body_yaw;
                         const float turn = wrap_d(self_ent.body_yaw - last_body_yaw) / std::max(sdt * 20.0f, 0.01f);
                         last_body_yaw = self_ent.body_yaw;
                         self_ent.motion.step(sdt * 20.0f, fz * cy - fx * sy, fx * cy + fz * sy,
-                                             session.physics.on_ground ? 0.0f : static_cast<float>(session.physics.motion_y), turn, session.physics.on_ground);
+                                             session.physics.on_ground ? 0.0f : static_cast<float>(step_y), turn, session.physics.on_ground);
                         self_ent.prev_motion = self_ent.motion;
                     }
                     if (session.vehicle_entity >= 0) self_ent.vehicle = session.vehicle_entity;
@@ -2552,13 +2595,19 @@ int main(int argc, char** argv) {
                     const float step = std::min(mv * 4.0f, 1.0f);
                     self_ent.limb_swing_amount += (step - self_ent.limb_swing_amount) * (1.0f - std::exp(-sdt * 10.0f));
                     self_ent.prev_limb_swing_amount = self_ent.limb_swing_amount;
-                    self_ent.limb_swing += self_ent.limb_swing_amount * sdt * 20.0f;
+                    self_ent.limb_swing += (backward ? -20.0f : 20.0f) * self_ent.limb_swing_amount * sdt;
+                    self_ent.prev_limb_swing = self_ent.limb_swing;
+                    {
+                        // Red after a hit, like everybody else
+                        const float since = static_cast<float>(t_frame_start - hurt_shake_ns) * 2e-8f;
+                        self_ent.hurt_ticks = hurt_shake_ns != 0 && since < 10.0f ? std::max(0, static_cast<int>(std::lround(10.0f - since + static_cast<float>(frame_alpha)))) : 0;
+                    }
                     self_ent.age_ticks = static_cast<int>(session.ticks_sent);
                     dress_self(self_ent);
                     self_ent.cached_nametag = session.hud_state.formatted_name(cfg.username);
                     self_override = &self_ent;
                     own_model = &self_ent;
-                    if (camera_mode != 0 && cfg.own_nametag) own_tag = &self_ent;
+                    if (view_mode != 0 && cfg.own_nametag) own_tag = &self_ent;
                 }
                 {
                     auto rgb = [](uint32_t c) { return ss::Vec3{static_cast<float>((c >> 16) & 0xFFu) / 255.0f, static_cast<float>((c >> 8) & 0xFFu) / 255.0f, static_cast<float>(c & 0xFFu) / 255.0f}; };
@@ -2615,7 +2664,7 @@ int main(int argc, char** argv) {
                                                  session.entity_id, online_slot, &world, &palette,
                                                  cfg.entity_culling, cfg.render_distance, t_anim_sec,
                                                  cfg.capes, cfg.bendy_limbs, self_override,
-                                                 (camera_mode == 0 && cfg.first_person_body));
+                                                 (view_mode == 0 && cfg.first_person_body));
             }
             ss::Mat4 lvp{};
             const bool want_ent_shadow = online_mode && (entity_renderer.last_shadow_box_count() > 0u);
@@ -2687,7 +2736,7 @@ int main(int argc, char** argv) {
                 for (const auto& [fid, fe] : session.entities.entities) {
                     if (fe.on_fire && fid != session.entity_id && !fe.dead && fe.kind != ss::Entity::Kind::ITEM) burn(fe);
                 }
-                if (camera_mode != 0 && self_on_fire && own_model) burn(*own_model);
+                if (view_mode != 0 && self_on_fire && own_model) burn(*own_model);
                 const ss::Vec3 moved = eye - signs_built_at;
                 if (session.signs_version != signs_built_version || ss::dot(moved, moved) > 64.0f || t_frame_start - signs_built_ns > 2000000000ULL) {
                     signs_built_version = session.signs_version;
@@ -2745,7 +2794,7 @@ int main(int argc, char** argv) {
             tworld.draw_translucent_pass(fp, trs);
             // Resolve HDR FIRST so hdr_depth_tex_ stays intact for lens-flare occlusion AND hand draws at native res!
             tworld.resolve_hdr(fp, trs, window.target_fbo());
-            if (online_mode && camera_mode == 0 && !(menus.open() && menus.screen() != ss::Screen::HudEditor) && !session.inv.any_window_open() && !hide_hud && !session.is_dead() && clean.hand() > 0.02f) {
+            if (online_mode && view_mode == 0 && !(menus.open() && menus.screen() != ss::Screen::HudEditor) && !session.inv.any_window_open() && !hide_hud && !session.is_dead() && clean.hand() > 0.02f) {
                 const ss::ItemStack& held = session.inv.held_item();
                 ss::FirstPersonHandState hst{};
                 hst.item_id = held.id;
@@ -2895,7 +2944,7 @@ int main(int argc, char** argv) {
             faces.pump(hud);
             ss::Ui ui = make_ui(hud, window, cfg, ui_in);
             if (const ss::Entity* me_f = online_mode && !cfg.hide_fire && !cfg.clean_screen ? session.entities.find(session.entity_id) : nullptr;
-                me_f && me_f->on_fire && camera_mode == 0) {
+                me_f && me_f->on_fire && view_mode == 0) {
                 // ItemRenderer.renderFireInFirstPerson: two flames that lean toward the middle. Low fire only shows their tips.
                 const float fw = static_cast<float>(window.width()), fh = static_cast<float>(window.height());
                 const float size = fh * 1.05f, top = cfg.low_fire ? fh * 0.80f : fh * 0.42f;
@@ -2931,7 +2980,7 @@ int main(int argc, char** argv) {
             if (online_mode) clean.update(session, hf, cfg.clean_screen, hud_revealed);
             const bool game_hud = !hide_hud && (!menus.open() || editing_hud || menus.screen() == ss::Screen::Death);
             if (game_hud && !(online_mode && session.inv.any_window_open())) {
-                if (camera_mode == 0) widgets.draw_crosshair(ui, cfg, hf);
+                if (view_mode == 0) widgets.draw_crosshair(ui, cfg, hf);
 
                 if (online_mode && session.is_digging) {
                     const float p = std::clamp(session.dig_progress, 0.0f, 1.0f);
@@ -3053,7 +3102,9 @@ int main(int argc, char** argv) {
                         // What the server reports as the player's health; servers that hide it send nothing useful
                         char hp_text[16]{};
                         uint32_t hp_col = 0;
-                        if (cfg.nametag_health && ent.kind == ss::Entity::Kind::PLAYER && ent.health > 0.0f && ent.health < 1000.0f) {
+                        const bool has_health = cfg.nametag_health && ent.kind == ss::Entity::Kind::PLAYER && ent.health > 0.0f && ent.health < 1000.0f;
+                        const bool hearts = has_health && cfg.nametag_health_style != "number" && hud.gui().has_sprites;
+                        if (has_health && (!hearts || cfg.nametag_health_style == "both")) {
                             std::snprintf(hp_text, sizeof(hp_text), "%d", static_cast<int>(std::ceil(ent.health)));
                             const float f = std::clamp(ent.health / 20.0f, 0.0f, 1.0f);
                             hp_col = ss::hud_rgb((static_cast<uint32_t>(255.0f * std::min(1.0f, 2.0f - 2.0f * f)) << 16) | (static_cast<uint32_t>(255.0f * std::min(1.0f, 2.0f * f)) << 8) | 0x40u);
@@ -3063,9 +3114,17 @@ int main(int argc, char** argv) {
                         const float center_x = (cx * 0.5f + 0.5f) * static_cast<float>(window.width());
                         const float sx = std::floor(center_x - tw * 0.5f);
                         const float sy = std::floor((0.5f - cy * 0.5f) * static_cast<float>(window.height()) + 1.0f - th);
+                        // Red for the half second a hit lasts. The codes inside a name would win over the color, so they go.
+                        std::string plain;
+                        const float hurt = cfg.nametag_hurt && ent.hurt_ticks > 0 ? std::clamp((static_cast<float>(ent.hurt_ticks) - static_cast<float>(frame_alpha)) * 0.1f, 0.0f, 1.0f) : 0.0f;
+                        if (hurt > 0.0f) {
+                            plain = ss::strip_mc_formatting(std::string(tag));
+                            tag = plain;
+                            bg_col = (bg_col & 0xFF000000u) | static_cast<uint32_t>(hurt * 200.0f);
+                        }
                         if (cfg.nametag_background) hud.push_rect(sx, sy, tw, th, bg_col);
                         if (tag_argb != 0) hud.push_rect(sx, sy, 3.0f, th, argb_to_hud_abgr(tag_argb));
-                        const uint32_t text_abgr = (tag_argb != 0) ? readable_tag_abgr(tag_argb) : 0xFFFFFFFFu;
+                        const uint32_t text_abgr = hurt > 0.0f ? 0xFF5050FFu : (tag_argb != 0) ? readable_tag_abgr(tag_argb) : 0xFFFFFFFFu;
                         // RenderPlayer.renderName: sneaking players have a dim name
                         hud.push_text(sx + 4.0f + bar_pad, sy + 3.0f, tag_s, ent.sneaking ? ss::with_alpha(text_abgr, 0.55f) : text_abgr, tag, cfg.nametag_shadow);
                         if (hp_text[0]) {
@@ -3077,6 +3136,20 @@ int main(int argc, char** argv) {
                             hud.push_sprite(ss::GuiAssets::HEART_FULL, heart, sy + 2.0f, hs);
                         }
                         float below = sy + th + 1.0f;
+                        if (hearts) {
+                            // Ten to a row, half hearts included; more than ten means absorption
+                            const int half = static_cast<int>(std::ceil(ent.health)), n = std::clamp((half + 1) / 2, 10, 20);
+                            const float hx = std::floor(center_x - 40.5f);
+                            for (int i = 0; i < n; ++i) {
+                                const float px = hx + static_cast<float>(i % 10) * 8.0f, py = below + static_cast<float>(i / 10) * 8.0f;
+                                hud.push_sprite(ss::GuiAssets::HEART_BG, px, py, 1u);
+                                if (half > i * 2) {
+                                    const bool whole = half > i * 2 + 1;
+                                    hud.push_sprite(i >= 10 ? (whole ? ss::GuiAssets::HEART_GOLD_FULL : ss::GuiAssets::HEART_GOLD_HALF) : (whole ? ss::GuiAssets::HEART_FULL : ss::GuiAssets::HEART_HALF), px, py, 1u);
+                                }
+                            }
+                            below += n > 10 ? 18.0f : 10.0f;
+                        }
                         if (!ent.below_name.empty() && !ent.sneaking) {
                             const float bw = hud.text_width(ent.below_name, tag_s);
                             const float bx = std::floor(center_x - bw * 0.5f);

@@ -25,6 +25,8 @@ constexpr const char* kThemes[] = {"vanilla", "dark", "classic", "minimal", null
 constexpr const char* kCrosshairs[] = {"cross", "vanilla", "dot", "circle", "t", "off", nullptr};
 constexpr const char* kTimes[] = {"server", "real", "day", "noon", "sunset", "night", nullptr};
 
+constexpr const char* kHealthStyles[] = {"hearts", "number", "both", nullptr};
+
 constexpr Option opt_b(OptPage p, const char* k, const char* l, bool Config::* m, const char* tip = "") {
     Option o{Option::BOOL, p, k, l, tip};
     o.b = m;
@@ -127,6 +129,8 @@ constexpr Option kOptions[] = {
     opt_b(P::Look, "nametag_background", "Name tag background", &C::nametag_background),
     opt_b(P::Look, "nametag_shadow", "Name tag text shadow", &C::nametag_shadow),
     opt_b(P::Look, "nametag_health", "Health next to names", &C::nametag_health, "Only works where the server sends real health. Some servers do not allow it."),
+    opt_s(P::Look, "nametag_health_style", "Health is shown as", &C::nametag_health_style, kHealthStyles, "Small hearts under the name, a number next to it, or both."),
+    opt_b(P::Look, "nametag_hurt", "Names turn red when hit", &C::nametag_hurt),
     opt_b(P::Look, "nametag_armor", "Armor under name tags", &C::nametag_armor),
     opt_b(P::Look, "own_nametag", "Own name tag in third person", &C::own_nametag),
     opt_i(P::Look, "saturation", "Saturation", &C::saturation, 0, 200, 5, "%"),
@@ -172,6 +176,7 @@ constexpr Option kOptions[] = {
     opt_b(P::Hud, "boss_bar", "Boss bar", &C::show_boss_bar),
     opt_b(P::Hud, "item_name_popup", "Held item name", &C::item_name_popup),
     opt_b(P::Hud, "damage_bars", "Durability bars on items", &C::show_damage_bars),
+    opt_b(P::Hud, "smooth_ui", "Smooth menus and HUD", &C::smooth_ui, "Menus, lists, items and the F5 camera glide instead of jumping."),
     opt_b(P::Hud, "smooth_hotbar", "Smooth hotbar", &C::smooth_hotbar),
     opt_b(P::Hud, "scoreboard", "Scoreboard", &C::show_scoreboard),
     opt_b(P::Hud, "scoreboard_numbers", "Scoreboard: red numbers", &C::scoreboard_numbers),

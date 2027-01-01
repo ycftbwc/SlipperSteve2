@@ -116,19 +116,53 @@ public:
         gp.size[2] = size.z * s;
     }
 
-    /// One raised rectangle of the outer skin layer on a part of `w` x `h` x `d` pixels around `center`.
-    void relief(const PartXform& x, const Vec3& center, const SkinRelief& q, float fw, float fh, float half, float lift, uint8_t u, uint8_t v, uint32_t layer) {
+    /// The six sides of a skin part, ready to take raised pixels.
+    struct ReliefSide {
+        Quat rot;          // world rotation, w never negative
+        Vec3 pivot;        // world
+        Vec3 center;       // of the part, seen from this side
+        bool seen = false;
+    };
+    /// `half` is the distance from the middle of the part to the side.
+    ReliefSide relief_side(const PartXform& x, const Vec3& center, int face, float half, const Vec3& eye) const {
         constexpr float k = 0.70710678f;
         constexpr Quat kFace[6] = {{0, 0, 0, 1}, {0, 1, 0, 0}, {0, k, 0, k}, {0, -k, 0, k}, {-k, 0, 0, k}, {k, 0, 0, k}};
-        const Quat& f = kFace[q.face];
-        const float sx = (fw + 2.0f * lift) / fw, sy = (fh + 2.0f * lift) / fh;
-        const Vec3 on_face{(q.x + q.w * 0.5f - fw * 0.5f) * sx, (fh * 0.5f - q.y - q.h * 0.5f) * sy, half + lift * 0.5f - 0.1f};
-        PartXform turned = x;
-        turned.rot = x.rot * f;
-        const Vec3 c = rotate_vec({-f.x, -f.y, -f.z, f.w}, center) + on_face;
-        Box b{0, 0, 0, q.w, q.h, 0, static_cast<uint8_t>(u + q.x), static_cast<uint8_t>(v + q.y)};
-        raw(turned, c, {q.w * sx, q.h * sy, lift + 0.2f}, b, b.v, b.h, layer, 0, {});
-        out_.back().extra |= 2048u;
+        const Quat& f = kFace[face];
+        ReliefSide o;
+        o.rot = turn_ * x.rot * f;
+        if (o.rot.w < 0.0f) o.rot = {-o.rot.x, -o.rot.y, -o.rot.z, -o.rot.w};
+        o.pivot = {pos_.x + (x.pivot.x * cs_ - x.pivot.z * sn_) * scale_, pos_.y + x.pivot.y * scale_, pos_.z + (x.pivot.x * sn_ + x.pivot.z * cs_) * scale_};
+        o.center = rotate_vec({-f.x, -f.y, -f.z, f.w}, center);
+        // Sides that are only just turned away still show their rim past the edge of the body
+        const Vec3 n = rotate_vec(o.rot, {0.0f, 0.0f, 1.0f});
+        const Vec3 to = eye - (o.pivot + rotate_vec(o.rot, Vec3{o.center.x, o.center.y, o.center.z + half} * (kPx * scale_)));
+        const float d = dot(n, to);
+        o.seen = d > 0.0f || d * d < 0.05f * dot(to, to);
+        return o;
+    }
+    /// One raised rectangle of the outer skin layer on a side of `fw` x `fh` pixels.
+    void relief(const ReliefSide& side, const SkinRelief& q, float fw, float fh, float half, float lift, uint32_t u, uint32_t v, uint32_t layer) {
+        const float sx = (fw + 2.0f * lift) / fw, sy = (fh + 2.0f * lift) / fh, s = kPx * scale_;
+        EntityPartGPU gp{};
+        gp.pivot[0] = side.pivot.x;
+        gp.pivot[1] = side.pivot.y;
+        gp.pivot[2] = side.pivot.z;
+        gp.offset[0] = (side.center.x + (q.x + q.w * 0.5f - fw * 0.5f) * sx) * s;
+        gp.offset[1] = (side.center.y + (fh * 0.5f - q.y - q.h * 0.5f) * sy) * s;
+        gp.offset[2] = (side.center.z + half + lift * 0.5f - 0.1f) * s;
+        gp.size[0] = q.w * sx * s;
+        gp.size[1] = q.h * sy * s;
+        gp.size[2] = (lift + 0.2f) * s;
+        gp.rot[0] = side.rot.x;
+        gp.rot[1] = side.rot.y;
+        gp.rot[2] = side.rot.z;
+        u += q.x;
+        v += q.y;
+        gp.uv_whd = (u & 0x3Fu) | ((v & 0x3Fu) << 6u) | (static_cast<uint32_t>(q.w) << 12u) | (static_cast<uint32_t>(q.h) << 17u) | ((layer & 0x1Fu) << 27u);
+        gp.extra = (layer & 0xE0u) | ((u & 0x40u) << 2u) | ((v & 0x40u) << 3u) | 2048u;
+        const uint32_t c = static_cast<uint32_t>(std::clamp(light_, 0.0f, 1.0f) * 255.0f + 0.5f);
+        gp.color_flags = c | (c << 8u) | (c << 16u) | (static_cast<uint32_t>(std::clamp(hurt_, 0.0f, 1.0f) * 15.0f + 0.5f) << 24u);
+        out_.push_back(gp);
     }
 
     /// Matrix from vanilla model space (in blocks) attached to `part` to the world, below the joint at `joint_y` if it bends.
@@ -395,19 +429,32 @@ void push_player(const EntityModelInput& in, std::vector<EntityPartGPU>& out, It
             };
             Sink fine(*in.detail, in, kPlayerScale);
             fine.tilt(p.tilt);
-            for (const SkinRelief& q : *in.relief) {
-                const Part& part = parts[q.part];
+            // Sides are worked out once, for the whole part and for the half below a bent joint
+            Sink::ReliefSide sides[6][2][6];
+            for (int i = 0; i < 6; ++i) {
+                const Part& part = parts[i];
                 if (!part.shown) continue;
                 const Box& b = part.b;
                 const float w = b.w, h = b.h, d = b.d;
+                for (int below = 0; below < (i >= 2 && part.bend != 0.0f ? 2 : 1); ++below) {
+                    const PartXform x = below ? fine.lower(*part.at, b.y, part.bend) : fine.xform(*part.at);
+                    const Vec3 c{b.x + w * 0.5f, -(b.y + h * 0.5f) + (below ? b.y + 6.0f : 0.0f), -(b.z + d * 0.5f)};
+                    for (int f = 0; f < 6; ++f) sides[i][below][f] = fine.relief_side(x, c, f, f < 2 ? d * 0.5f : f < 4 ? w * 0.5f : h * 0.5f, in.eye);
+                }
+            }
+            for (const SkinRelief& q : *in.relief) {
+                const Part& part = parts[q.part];
+                if (!part.shown) continue;
                 const bool side = q.face < 4;
                 const bool below = q.part >= 2 && part.bend != 0.0f && ((side && q.y >= 6) || q.face == 5);
-                const PartXform x = below ? fine.lower(*part.at, b.y, part.bend) : fine.xform(*part.at);
-                const Vec3 c{b.x + w * 0.5f, -(b.y + h * 0.5f) + (below ? b.y + 6.0f : 0.0f), -(b.z + d * 0.5f)};
-                const uint8_t W = b.w, D = b.d;
-                const uint8_t fu = static_cast<uint8_t>(b.u + (q.face == 0 || q.face == 4 ? D : q.face == 1 ? 2 * D + W : q.face == 3 ? 0 : D + W));
-                const uint8_t fv = static_cast<uint8_t>(b.v + (side ? D : 0));
-                fine.relief(x, c, q, q.face < 2 || !side ? w : d, side ? h : d, side ? (q.face < 2 ? d : w) * 0.5f : h * 0.5f, q.part == 0 ? 0.75f : 0.45f, fu, fv, in.skin_layer);
+                const Sink::ReliefSide& at = sides[q.part][below ? 1 : 0][q.face];
+                if (!at.seen) continue;
+                const Box& b = part.b;
+                const float w = b.w, h = b.h, d = b.d;
+                const uint32_t W = b.w, D = b.d;
+                const uint32_t fu = b.u + (q.face == 0 || q.face == 4 ? D : q.face == 1 ? 2u * D + W : q.face == 3 ? 0u : D + W);
+                fine.relief(at, q, q.face < 2 || !side ? w : d, side ? h : d, side ? (q.face < 2 ? d : w) * 0.5f : h * 0.5f, q.part == 0 ? 0.75f : 0.45f,
+                            fu, b.v + (side ? D : 0u), in.skin_layer);
             }
         }
     }
@@ -834,6 +881,11 @@ void push_object(const EntityModelInput& in, std::vector<EntityPartGPU>& out, It
             wall.pos.y += e.height * 0.5f;
             Sink s(out, wall, 1.0f);
             const PartXform x{};
+            if (e.equipment_id[0] == 358) {
+                // item_frame_map: the picture covers the whole block, so frames side by side make one big picture
+                s.box(x, {-8, -8, -0.4f, 16, 16, 1, 0, 0}, LAYER_WHITE, kFlagSolidTint, {0.58f, 0.44f, 0.30f});
+                return;
+            }
             s.box(x, {-6, -6, -0.5f, 12, 12, 1, 0, 0}, LAYER_WHITE, kFlagSolidTint, {0.58f, 0.44f, 0.30f});
             s.box(x, {-5, -5, -0.7f, 10, 10, 1, 0, 0}, LAYER_WHITE, kFlagSolidTint, {0.72f, 0.56f, 0.40f});
             if (items && e.equipment_id[0] > 0) {

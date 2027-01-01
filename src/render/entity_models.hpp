@@ -49,6 +49,7 @@ std::vector<uint8_t> load_entity_textures(const std::string& pack_dir, const std
 struct EntityModelInput {
     const Entity* e = nullptr;
     Vec3 pos{};
+    Vec3 eye{};                               // camera, to leave out what it cannot see
     float body_yaw = 0.0f, head_yaw = 0.0f;   // radians
     float limb_swing = 0.0f, limb_speed = 0.0f;
     float swing = 0.0f, sneak = 0.0f, sprint = 0.0f;

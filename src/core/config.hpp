@@ -207,6 +207,9 @@ struct Config {
     bool clean_screen = false;          // hides everything that is not needed at the moment
     bool hide_fire = false;             // no flames in front of the camera at all
     bool nametag_health = true;         // health of other players next to their name
+    std::string nametag_health_style = "hearts";  // hearts | number | both
+    bool nametag_hurt = true;           // names turn red for a moment after a hit
+    bool smooth_ui = true;              // menus, lists and the F5 camera glide instead of jumping
     bool limb_joints = true;            // knees and elbows, part of the player animations
     bool smooth_terrain = false;
     bool opaque_ice = false;

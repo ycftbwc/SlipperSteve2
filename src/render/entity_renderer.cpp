@@ -117,6 +117,14 @@ const char* kEntityShadowFS = R"GLSL(#version 460 core
 void main() {}
 )GLSL";
 
+// Sides of a box in the order of SkinCubeVert::face_id. An axis owns two of them, vertices 0..11 cover one side per axis.
+const char* kBoxFacesGLSL = R"GLSL(
+const vec3 kFaceN[6] = vec3[6](vec3(0,0,1), vec3(0,0,-1), vec3(1,0,0), vec3(-1,0,0), vec3(0,1,0), vec3(0,-1,0));
+const vec3 kFaceU[6] = vec3[6](vec3(1,0,0), vec3(-1,0,0), vec3(0,0,-1), vec3(0,0,1), vec3(1,0,0), vec3(1,0,0));
+const vec3 kFaceV[6] = vec3[6](vec3(0,1,0), vec3(0,1,0), vec3(0,1,0), vec3(0,1,0), vec3(0,0,-1), vec3(0,0,1));
+const vec2 kFaceCorner[4] = vec2[4](vec2(0,1), vec2(1,1), vec2(1,0), vec2(0,0));
+)GLSL";
+
 std::string build_entity_vs(bool direct_tonemap) {
     std::string s = "#version 460 core\n";
     if (direct_tonemap) s += "#define DIRECT_TONEMAP 1\n";
@@ -127,12 +135,10 @@ layout(location = 2) in vec3 aOffset;
 layout(location = 3) in uint aColorFlags;
 layout(location = 4) in vec3 aSize;
 layout(location = 5) in vec3 aRot;
-layout(location = 6) in vec3 aVertPos;
-layout(location = 7) in vec3 aVertNorm;
-layout(location = 8) in vec2 aCorner;
-layout(location = 9) in uint aFaceId;
 layout(location = 10) in uint aExtra;
-
+)GLSL";
+    s += kBoxFacesGLSL;
+    s += R"GLSL(
 uniform mat4 uViewProj;
 uniform mat4 uLightVP;
 uniform vec3 uEyePos;
@@ -161,8 +167,8 @@ layout(location = 7) out float vRim;
 layout(location = 8) out float vShFade;
 layout(location = 9) out vec3 vShadowPos;
 
-vec3 rotatePart(vec3 p, vec3 q) {
-    float w = sqrt(max(0.0, 1.0 - dot(q, q)));
+vec3 rotatePart(vec3 p, vec3 q, float dir) {
+    float w = sqrt(max(0.0, 1.0 - dot(q, q))) * dir;
     return p + 2.0 * cross(q, cross(q, p) + w * p);
 }
 
@@ -174,9 +180,14 @@ vec3 evalEntityDyn(vec4 posR, vec4 col, vec3 wp) {
 
 void main() {
     uint flags = (aColorFlags >> 28u) & 0xFu;
-    vec3 local = aVertPos * aSize + aOffset;
-    vec3 wp = aPivot + rotatePart(local, aRot);
-    vec3 wn = rotatePart(aVertNorm, aRot);
+    // Only three sides of a box can face the camera, so only those are drawn
+    vec3 toCam = rotatePart(uEyePos - aPivot, aRot, -1.0) - aOffset;
+    uint aFaceId = uint(gl_VertexID >> 2) * 2u;
+    if (dot(toCam, kFaceN[aFaceId]) < 0.0) aFaceId += 1u;
+    vec2 aCorner = kFaceCorner[gl_VertexID & 3];
+    vec3 vert = kFaceN[aFaceId] * 0.5 + kFaceU[aFaceId] * (aCorner.x - 0.5) + kFaceV[aFaceId] * (0.5 - aCorner.y);
+    vec3 wp = aPivot + rotatePart(vert * aSize + aOffset, aRot, 1.0);
+    vec3 wn = rotatePart(kFaceN[aFaceId], aRot, 1.0);
 
     uint u = (aUvWhd & 0x3Fu) | ((aExtra >> 2u) & 64u);
     uint v = ((aUvWhd >> 6u) & 0x3Fu) | ((aExtra >> 3u) & 64u);
@@ -347,12 +358,10 @@ layout(location = 2) in vec3 aOffset;
 layout(location = 3) in uint aColorFlags;
 layout(location = 4) in vec3 aSize;
 layout(location = 5) in vec3 aRot;
-layout(location = 6) in vec3 aVertPos;
-layout(location = 7) in vec3 aVertNorm;
-layout(location = 8) in vec2 aCorner;
-layout(location = 9) in uint aFaceId;
 layout(location = 10) in uint aExtra;
-
+)GLSL";
+    s += kBoxFacesGLSL;
+    s += R"GLSL(
 uniform mat4 uViewProj;
 uniform vec3 uEyePos;
 uniform vec3 uSunDir;
@@ -377,8 +386,8 @@ layout(location = 4) out vec3 vLitMul;
 layout(location = 5) out vec4 vFogRGBA;
 layout(location = 6) out float vRim;
 
-vec3 rotatePart(vec3 p, vec3 q) {
-    float w = sqrt(max(0.0, 1.0 - dot(q, q)));
+vec3 rotatePart(vec3 p, vec3 q, float dir) {
+    float w = sqrt(max(0.0, 1.0 - dot(q, q))) * dir;
     return p + 2.0 * cross(q, cross(q, p) + w * p);
 }
 
@@ -390,9 +399,14 @@ vec3 evalEntityDyn(vec4 posR, vec4 col, vec3 wp) {
 
 void main() {
     uint flags = (aColorFlags >> 28u) & 0xFu;
-    vec3 local = aVertPos * aSize + aOffset;
-    vec3 wp = aPivot + rotatePart(local, aRot);
-    vec3 wn = rotatePart(aVertNorm, aRot);
+    // Only three sides of a box can face the camera, so only those are drawn
+    vec3 toCam = rotatePart(uEyePos - aPivot, aRot, -1.0) - aOffset;
+    uint aFaceId = uint(gl_VertexID >> 2) * 2u;
+    if (dot(toCam, kFaceN[aFaceId]) < 0.0) aFaceId += 1u;
+    vec2 aCorner = kFaceCorner[gl_VertexID & 3];
+    vec3 vert = kFaceN[aFaceId] * 0.5 + kFaceU[aFaceId] * (aCorner.x - 0.5) + kFaceV[aFaceId] * (0.5 - aCorner.y);
+    vec3 wp = aPivot + rotatePart(vert * aSize + aOffset, aRot, 1.0);
+    vec3 wn = rotatePart(kFaceN[aFaceId], aRot, 1.0);
 
     uint u = (aUvWhd & 0x3Fu) | ((aExtra >> 2u) & 64u);
     uint v = ((aUvWhd >> 6u) & 0x3Fu) | ((aExtra >> 3u) & 64u);
@@ -551,6 +565,7 @@ constexpr SkinCubeVert kSkinCubeVerts[24] = {
     { 0.5f,-0.5f, 0.5f,  0,-1, 0,  1, 0, 5}, {-0.5f,-0.5f, 0.5f,  0,-1, 0,  0, 0, 5},
 };
 
+/// All six sides for the shadow map. The first 18 are also the three camera-facing sides of the color passes.
 constexpr uint8_t kCubeIndices[36] = {
      0, 1, 2,   0, 2, 3,
      4, 5, 6,   4, 6, 7,
@@ -559,6 +574,7 @@ constexpr uint8_t kCubeIndices[36] = {
     16,17,18,  16,18,19,
     20,21,22,  20,22,23
 };
+constexpr GLsizei kFacingIndices = 18;
 
 void normal_mat3_from_mat4(const Mat4& M, float out[9]) {
     const float a00 = M.m[0], a01 = M.m[4], a02 = M.m[8];
@@ -741,15 +757,15 @@ bool EntityRenderer::init(const std::string& pack_dir, const std::string& jar_pa
     const std::string pvp_cu_fs = build_entity_pvp_fs(true, false);
     const std::string pvp_op_fs_dir = build_entity_pvp_fs(false, true);
     const std::string pvp_cu_fs_dir = build_entity_pvp_fs(true, true);
-    program_ = gl::build_or_load_cached_program("entity_bal_op_v5", ent_vs_hdr.c_str(), ent_op_fs.c_str());
-    program_cutout_ = gl::build_or_load_cached_program("entity_bal_cu_v5", ent_vs_hdr.c_str(), ent_cu_fs.c_str());
-    program_direct_ = gl::build_or_load_cached_program("entity_bal_op_dir_v3", ent_vs_dir.c_str(), ent_op_fs_dir.c_str());
-    program_cutout_direct_ = gl::build_or_load_cached_program("entity_bal_cu_dir_v3", ent_vs_dir.c_str(), ent_cu_fs_dir.c_str());
+    program_ = gl::build_or_load_cached_program("entity_bal_op_v6", ent_vs_hdr.c_str(), ent_op_fs.c_str());
+    program_cutout_ = gl::build_or_load_cached_program("entity_bal_cu_v6", ent_vs_hdr.c_str(), ent_cu_fs.c_str());
+    program_direct_ = gl::build_or_load_cached_program("entity_bal_op_dir_v4", ent_vs_dir.c_str(), ent_op_fs_dir.c_str());
+    program_cutout_direct_ = gl::build_or_load_cached_program("entity_bal_cu_dir_v4", ent_vs_dir.c_str(), ent_cu_fs_dir.c_str());
     if (!program_ || !program_cutout_ || !program_direct_ || !program_cutout_direct_) return false;
-    pvp_program_ = gl::build_or_load_cached_program("entity_pvp_op_v5", pvp_vs_hdr.c_str(), pvp_op_fs.c_str());
-    pvp_program_cutout_ = gl::build_or_load_cached_program("entity_pvp_cu_v5", pvp_vs_hdr.c_str(), pvp_cu_fs.c_str());
-    pvp_program_direct_ = gl::build_or_load_cached_program("entity_pvp_op_dir_v3", pvp_vs_dir.c_str(), pvp_op_fs_dir.c_str());
-    pvp_program_cutout_direct_ = gl::build_or_load_cached_program("entity_pvp_cu_dir_v3", pvp_vs_dir.c_str(), pvp_cu_fs_dir.c_str());
+    pvp_program_ = gl::build_or_load_cached_program("entity_pvp_op_v6", pvp_vs_hdr.c_str(), pvp_op_fs.c_str());
+    pvp_program_cutout_ = gl::build_or_load_cached_program("entity_pvp_cu_v6", pvp_vs_hdr.c_str(), pvp_cu_fs.c_str());
+    pvp_program_direct_ = gl::build_or_load_cached_program("entity_pvp_op_dir_v4", pvp_vs_dir.c_str(), pvp_op_fs_dir.c_str());
+    pvp_program_cutout_direct_ = gl::build_or_load_cached_program("entity_pvp_cu_dir_v4", pvp_vs_dir.c_str(), pvp_cu_fs_dir.c_str());
     if (!pvp_program_ || !pvp_program_cutout_ || !pvp_program_direct_ || !pvp_program_cutout_direct_) return false;
 
     auto load_ent_locs = [](uint32_t prog, EntLocs& u) {
@@ -958,7 +974,7 @@ void EntityRenderer::prepare_entities(
         in.body_yaw = e.interpolated_body_yaw(alpha) * kDegToRad;
         in.head_yaw = e.interpolated_head_yaw(alpha) * kDegToRad;
         in.limb_speed = std::clamp(Entity::lerp_field(e.prev_limb_swing_amount, e.limb_swing_amount, alpha), 0.0f, 1.0f);
-        in.limb_swing = e.limb_swing - e.limb_swing_amount * (1.0f - partial);
+        in.limb_swing = Entity::lerp_field(e.prev_limb_swing, e.limb_swing, alpha);
         in.swing = e.interpolated_swing_progress(alpha);
         in.sneak = Entity::lerp_field(e.prev_anim_sneak, e.anim_sneak, alpha);
         in.sprint = Entity::lerp_field(e.prev_anim_sprint, e.anim_sprint, alpha);
@@ -966,6 +982,7 @@ void EntityRenderer::prepare_entities(
         in.hurt = e.dead ? 1.0f : std::clamp((static_cast<float>(e.hurt_ticks) - partial) / 10.0f, 0.0f, 1.0f);
         // RendererLivingEntity.rotateCorpse
         if (e.dead) in.death = std::min(1.0f, std::sqrt(std::max(0.0f, (static_cast<float>(e.death_ticks) + partial - 1.0f) / 20.0f * 1.6f)));
+        in.eye = eye;
         in.fresh_moves = fresh_moves && !e.dead;
         in.joints = looks_.joints;
         in.motion = BodyMotion::mix(e.prev_motion, e.motion, partial);
@@ -1011,6 +1028,22 @@ void EntityRenderer::prepare_entities(
         ++shadow_ents;
     }
 
+    // A skin can be a hundred little boxes, so only the nearest few players get them
+    float relief_d2 = crowded ? 49.0f : 144.0f;
+    if (looks_.skin_layers_3d) {
+        constexpr size_t kRaised = 8;
+        near_.clear();
+        for (const auto& [eid, e] : entities.entities) {
+            if (e.kind != Entity::Kind::PLAYER || eid == self_eid) continue;
+            const float dx = static_cast<float>(e.pos_x) - eye.x, dy = static_cast<float>(e.pos_y) - eye.y, dz = static_cast<float>(e.pos_z) - eye.z;
+            if (const float d2 = dx * dx + dy * dy + dz * dz; d2 < relief_d2) near_.push_back(d2);
+        }
+        if (near_.size() > kRaised) {
+            std::nth_element(near_.begin(), near_.begin() + kRaised, near_.end());
+            relief_d2 = near_[kRaised];
+        }
+    }
+
     for (auto& [eid, e] : entities.entities) {
         if (eid == self_eid || e.spectator) continue;
         if (e.dead && e.death_ticks >= 20) continue;
@@ -1054,8 +1087,7 @@ void EntityRenderer::prepare_entities(
         EntityModelInput in = model_input(e, p);
         in.lod = (d2 > lod2_d2) ? 2 : ((d2 > lod1_d2) ? 1 : 0);
         if (e.kind == Entity::Kind::PROJECTILE || e.kind == Entity::Kind::OTHER) in.head_yaw = std::atan2(dx, -dz);
-        // A skin can be hundreds of little boxes, so only the nearest players get them
-        if (is_player && looks_.skin_layers_3d && d2 < (crowded ? 64.0f : 144.0f) && detail_staging_.size() < kMaxDetail) {
+        if (is_player && looks_.skin_layers_3d && d2 < relief_d2 && detail_staging_.size() < kMaxDetail) {
             in.relief = relief_for(in.skin_layer, in.slim);
             in.detail = &detail_staging_;
         }
@@ -1292,7 +1324,7 @@ void EntityRenderer::draw_prepared(
             bind_ent_u(use_dir ? ent_cu_dir_u_ : ent_cu_u_);
         }
         gl::glDrawElementsInstancedBaseInstance(
-            GL_TRIANGLES, 36, GL_UNSIGNED_BYTE, nullptr,
+            GL_TRIANGLES, kFacingIndices, GL_UNSIGNED_BYTE, nullptr,
             static_cast<GLsizei>(cu_count), base_inst + last_opaque_box_count_);
     }
     if (last_opaque_box_count_ > 0u) {
@@ -1304,7 +1336,7 @@ void EntityRenderer::draw_prepared(
             bind_ent_u(use_dir ? ent_op_dir_u_ : ent_op_u_);
         }
         gl::glDrawElementsInstancedBaseInstance(
-            GL_TRIANGLES, 36, GL_UNSIGNED_BYTE, nullptr,
+            GL_TRIANGLES, kFacingIndices, GL_UNSIGNED_BYTE, nullptr,
             static_cast<GLsizei>(last_opaque_box_count_), base_inst);
     }
 }
@@ -1336,6 +1368,7 @@ void EntityRenderer::draw_portrait(const Mat4& view_proj, const Entity& e, float
     in.slim = in.skin_layer != 0u && e.textures.slim;
     if (in.skin_layer == 0u) in.skin_layer = LAYER_STEVE;
     in.cape_layer = texture_layer(e.textures.cape, true);
+    in.eye = {0.0f, 1.0f, 1000.0f};
     if (e.equipment_id[4] == 397 && e.equipment_damage[4] == 3 && !e.skull_skin.empty()) {
         if (const uint32_t l = texture_layer(e.skull_skin, false)) in.skull_layer = l;
     }
@@ -1355,7 +1388,7 @@ void EntityRenderer::draw_portrait(const Mat4& view_proj, const Entity& e, float
         const uint32_t keep_all = last_box_count_, keep_opaque = last_opaque_box_count_;
         last_box_count_ = count;
         last_opaque_box_count_ = opaque;
-        draw_prepared(view_proj, {0.0f, 1.0f, 8.0f}, frame_slot, &light);
+        draw_prepared(view_proj, {0.0f, 1.0f, 1000.0f}, frame_slot, &light);
         last_box_count_ = keep_all;
         last_opaque_box_count_ = keep_opaque;
         draw_offset_ = 0u;

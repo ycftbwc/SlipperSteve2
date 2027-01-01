@@ -364,7 +364,6 @@ void EntityManager::tick(const ChunkWorld* world) {
         e.prev_limb_swing_amount = e.limb_swing_amount;
         e.limb_swing_amount += (dist - e.limb_swing_amount) * 0.4f;
         if (e.limb_swing_amount < 0.01f && dist == 0.0f) e.limb_swing_amount = 0.0f;
-        e.limb_swing += e.limb_swing_amount;
 
         // EntityLivingBase.onUpdate: the torso turns toward the walking direction and follows the head
         if (!e.body_yaw_init) {
@@ -374,7 +373,17 @@ void EntityManager::tick(const ChunkWorld* world) {
         e.prev_body_yaw = e.body_yaw;
         auto wrap_deg = [](float d) { return std::remainder(d, 360.0f); };
         float target = e.body_yaw;
-        if (horiz_speed > 0.05f) target = static_cast<float>(std::atan2(mvz, mvx) * (180.0 / 3.14159265358979323846)) - 90.0f;
+        bool backward = false;
+        if (horiz_speed > 0.05f) {
+            target = static_cast<float>(std::atan2(mvz, mvx) * (180.0 / 3.14159265358979323846)) - 90.0f;
+            // Players walking backward keep facing forward, and their legs run in reverse
+            if (e.kind == Entity::Kind::PLAYER && std::fabs(wrap_deg(target - e.yaw)) > 112.0f) {
+                target += 180.0f;
+                backward = true;
+            }
+        }
+        e.prev_limb_swing = e.limb_swing;
+        e.limb_swing += backward ? -e.limb_swing_amount : e.limb_swing_amount;
         if (e.swing_ticks > 0) target = e.yaw;
         e.body_yaw += wrap_deg(target - e.body_yaw) * 0.3f;
         const float turn = std::clamp(wrap_deg(e.yaw - e.body_yaw), -75.0f, 75.0f);

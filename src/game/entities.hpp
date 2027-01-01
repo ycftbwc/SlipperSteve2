@@ -79,7 +79,8 @@ struct Entity {
     int swing_ticks = 0;
     float prev_limb_swing_amount = 0.0f;
     float limb_swing_amount = 0.0f;
-    float limb_swing = 0.0f;
+    float prev_limb_swing = 0.0f;
+    float limb_swing = 0.0f;     // runs backward while walking backward
     // Eased copies of the sneak and sprint flags
     float prev_anim_sneak = 0.0f;
     float anim_sneak = 0.0f;

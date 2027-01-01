@@ -721,6 +721,7 @@ REAL_SKINS: list[str] = []
 
 GALLERY = False
 BURN = bool(__import__('os').environ.get('MOCK_BURN'))
+BARE = bool(__import__('os').environ.get('MOCK_BARE'))  # lobby players without armor, close together
 SCREEN = __import__('os').environ.get('MOCK_SCREEN', '')  # gallery: shop, death or title after two seconds
 HIT_EVERY = int(__import__('os').environ.get('MOCK_HIT_EVERY', '40'))  # ticks between hits in the gallery
 CAPES: list = []
@@ -912,7 +913,7 @@ class ClientSession:
         n = self.lobby_players
         pos = {}
         for i in range(n):
-            r, a = 3.0 + (i * 7 % 40), i * 2.399
+            r, a = 3.0 + (i * 7 % (14 if BARE else 40)), i * 2.399
             x, z = int(r * math.cos(a) * 32), int(r * math.sin(a) * 32)
             eid = 1000 + i
             uid = b"\x00" * 12 + struct.pack(">I", eid)
@@ -928,7 +929,7 @@ class ClientSession:
             self.send_packet(0x0C, pack_varint(eid) + uid + struct.pack(">iiibb", x, 63 * 32, z, i % 127, 0) +
                              struct.pack(">h", 276 if i % 2 else 0) + b"\x7f")
             for slot, item in ((1, 309), (2, 308), (3, 307), (4, 306)):
-                if i % 3:
+                if i % 3 and not BARE:
                     self.send_packet(0x04, pack_varint(eid) + struct.pack(">h", slot) + pack_slot(item, 1, 0))
             pos[eid] = a
 
