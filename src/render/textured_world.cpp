@@ -5899,7 +5899,7 @@ TexturedRenderStats TexturedWorldRenderer::begin_hdr_pass(const TexturedFramePar
             query_pending_ = false;
         }
     }
-    if (!query_pending_ && (frame_idx_ & 63u) == 0u) {
+    if (!query_pending_ && (frame_idx_ & (p.time_gpu_often ? 7u : 63u)) == 0u) {
         gl::glBeginQuery(GL_TIME_ELAPSED, gpu_query_);
         query_active_ = true;
         query_start_frame_ = frame_idx_;

@@ -1372,7 +1372,6 @@ int main(int argc, char** argv) {
     uint64_t last_quads_drawn = 0, last_quads_hidden = 0;
     float adaptive_scale = cfg.effective_render_scale(window.width(), window.height());
     double ewma_gpu_ms = 8.0;
-    int adapt_frames = 0;
     float smooth_eye_offset = 0.0f;
     bool prev_on_ground = true;
     double prev_motion_y = 0.0;
@@ -2591,13 +2590,7 @@ int main(int argc, char** argv) {
             const bool fire_on_screen = self_on_fire && !cfg.hide_fire && !cfg.clean_screen;
             fp.on_fire_vignette = fire_on_screen ? 0.50f : 0.0f;
             if (cfg.adaptive_fps && !cfg.render_scale_explicit) {
-                // Just enough pixels to keep up with the monitor. The time covers the world, the rest of a frame takes about 1.5 ms
-                const double hz = window.refresh_mhz() > 30000 ? window.refresh_mhz() * 0.001 : 75.0;
-                const float share = ss::adapt_resolution(adaptive_scale, ewma_gpu_ms, 1000.0 / (hz * 1.06) - 1.5, tworld.is_direct_pvp_active());
-                if (++adapt_frames >= 8) {
-                    adapt_frames = 0;
-                    adaptive_scale = share;
-                }
+                fp.time_gpu_often = true;
                 fp.render_scale = adaptive_scale;
             } else {
                 fp.render_scale = cfg.effective_render_scale(window.width(), window.height());
@@ -3592,7 +3585,10 @@ int main(int argc, char** argv) {
         if (use_textured_world) {
             if (rm.gpu_elapsed_ns > 0) {
                 const double gms = static_cast<double>(rm.gpu_elapsed_ns) * 1e-6;
-                ewma_gpu_ms = ewma_gpu_ms * 0.85 + gms * 0.15;
+                ewma_gpu_ms = ewma_gpu_ms * 0.65 + gms * 0.35;
+                // Just enough pixels to keep up with the monitor. The time covers the world, the rest of a frame takes about 1.5 ms
+                const double hz = window.refresh_mhz() > 30000 ? window.refresh_mhz() * 0.001 : 75.0;
+                adaptive_scale = ss::adapt_resolution(adaptive_scale, ewma_gpu_ms, 1000.0 / (hz * 1.06) - 1.5, tworld.is_direct_pvp_active());
             }
             tworld.mark_frame_complete(online_slot);
             online_slot = (online_slot + 1u) % 3u;

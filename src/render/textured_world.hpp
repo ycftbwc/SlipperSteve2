@@ -242,6 +242,7 @@ struct TexturedFrameParams {
     float rcas_strength = 0.25f;
     bool bloom_enabled = false;
     float saturation = 1.0f;
+    bool time_gpu_often = false;  // for the adaptive resolution
     uint32_t trail_tex = 0;    // motion blur: the last picture and how much of it stays
     float trail_keep = 0.0f;
     float wind_x = 1.0f;
