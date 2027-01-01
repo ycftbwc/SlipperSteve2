@@ -475,6 +475,7 @@ bool GameSession::start_digging_block(const RaycastResult& hit, ChunkWorld& worl
     ++block_digs_sent;
 
     if (gamemode == 1) {
+        cue_state = world.get_block_state(hit.bx, hit.by, hit.bz);
         cue_is_break = true; cue_x = hit.bx; cue_y = hit.by; cue_z = hit.bz;
         pending_block_cue = true;
         pending_block_id_ = bid;
@@ -487,6 +488,7 @@ bool GameSession::start_digging_block(const RaycastResult& hit, ChunkWorld& worl
         bid, inv.held_item(), physics.on_ground, physics.in_water,
         haste_amp, mining_fatigue_amp);
     if (dmg >= 1.0f) {
+        cue_state = world.get_block_state(hit.bx, hit.by, hit.bz);
         cue_is_break = true; cue_x = hit.bx; cue_y = hit.by; cue_z = hit.bz;
         pending_block_cue = true;
         pending_block_id_ = bid;
@@ -1162,7 +1164,17 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
                 !r.read_f32(rad) || !r.read_i32(cnt) || cnt < 0 || cnt > 100000) {
                 return;
             }
-            if (!r.skip(static_cast<size_t>(cnt) * 3u)) return;
+            if (r.remaining() < static_cast<size_t>(cnt) * 3u) return;
+            // A few of the blocks it takes, spread over the crater, fly off in pieces
+            for (int32_t i = 0, every = std::max(1, cnt / 10); i < cnt; ++i) {
+                int8_t ox = 0, oy = 0, oz = 0;
+                r.read_i8(ox);
+                r.read_i8(oy);
+                r.read_i8(oz);
+                if (i % every != 0 || !world_seen_ || pending_effects.size() >= 64u) continue;
+                const int32_t bx = static_cast<int32_t>(std::floor(ex)) + ox, by = static_cast<int32_t>(std::floor(ey)) + oy, bz = static_cast<int32_t>(std::floor(ez)) + oz;
+                if (const uint16_t st = world_seen_->get_block_state(bx, by, bz)) pending_effects.push_back({-2, bx, by, bz, st, false});
+            }
             // Explosion.doExplosionB: the client makes the noise and the smoke itself
             WorldParticles boom;
             boom.id = rad >= 2.0f ? 2 : 1;
@@ -1604,6 +1616,7 @@ void GameSession::drain_rx_only(uint64_t now_ns_val, const Config& cfg) {
 
 void GameSession::update(uint64_t now_ns_val, const Config& cfg, const PlayerInput& input, ChunkWorld* world) {
     if (!active_) return;
+    world_seen_ = world;
     last_update_ns_ = now_ns_val;
 
     drain_rx_only(now_ns_val, cfg);
@@ -1806,6 +1819,7 @@ void GameSession::update(uint64_t now_ns_val, const Config& cfg, const PlayerInp
                                 if (dig_progress >= 1.0f) {
                                     net_.send_packet(p47::build_player_digging(2, dig_x, dig_y, dig_z, cur.face));
                                     ++block_digs_sent;
+                                    cue_state = world->get_block_state(dig_x, dig_y, dig_z);
                                     predict_block_change(*world, dig_x, dig_y, dig_z, 0u);
                                     is_digging = false;
                                     dig_progress = 0.0f;

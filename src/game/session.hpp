@@ -261,6 +261,7 @@ public:
     bool pending_block_cue = false;
     bool cue_is_break = false;   // last block cue was a break (not a place)
     int32_t cue_x = 0, cue_y = 0, cue_z = 0;
+    uint16_t cue_state = 0;      // the block with its variant, for pieces of the right color
     uint16_t pending_block_id_ = 0;
     bool pending_hit_cue = false;
     bool pending_crit_cue = false;
@@ -369,6 +370,7 @@ private:
     bool has_tab_matches_ = false;
     bool hud_meta_dirty_ = false;
 
+    const ChunkWorld* world_seen_ = nullptr;  // what explosions tear apart
     WorldResetFn on_world_reset_;
     ChunkPacketFn on_chunk_packet_;
 };

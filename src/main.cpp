@@ -2282,6 +2282,8 @@ int main(int argc, char** argv) {
                         const ss::Vec3 at{static_cast<float>(e.x) + 0.5f, static_cast<float>(e.y) + 0.5f, static_cast<float>(e.z) + 0.5f};
                         if (e.id == -1) {
                             particles.spawn_lightning(at);
+                        } else if (e.id == -2) {
+                            block_chips(static_cast<uint16_t>(e.data), at, 8);
                         } else if (e.id == 2001) {
                             const uint16_t state = static_cast<uint16_t>(((e.data & 0xFFF) << 4) | ((e.data >> 12) & 15));
                             if (state >> 4) {
@@ -2326,7 +2328,7 @@ int main(int argc, char** argv) {
                     play_now(ss::dig_cue_for_block(cue_bid), ss::dig_cue_for_block(cue_bid));
                     if (!session.cue_is_break) start_swing();  // placing a block moves the arm too
                     if (use_textured_world && session.cue_is_break && cue_bid != 0) {
-                        block_chips(static_cast<uint16_t>(cue_bid << 4), {static_cast<float>(session.cue_x) + 0.5f, static_cast<float>(session.cue_y) + 0.5f, static_cast<float>(session.cue_z) + 0.5f}, 48);
+                        block_chips((session.cue_state >> 4) == cue_bid ? session.cue_state : static_cast<uint16_t>(cue_bid << 4), {static_cast<float>(session.cue_x) + 0.5f, static_cast<float>(session.cue_y) + 0.5f, static_cast<float>(session.cue_z) + 0.5f}, 48);
                     }
                 }
             }
@@ -2947,7 +2949,9 @@ int main(int argc, char** argv) {
                         if (tr.lands) {
                             const ss::Vec3 n = tr.normal, at = tr.points.back() + n * 0.02f;
                             auto side = [](float c, float big) { return std::fabs(c) > 0.5f ? 0.015f : big; };
-                            for (const float s : {0.22f, 0.08f}) debris.dot(at + n * (s < 0.1f ? 0.02f : 0.0f), {side(n.x, s), side(n.y, s), side(n.z, s)}, s < 0.1f ? ss::Vec3{0.05f, 0.05f, 0.05f} : col);
+                            const ss::Vec3 far = tr.points.back() - cam_eye;
+                            const float big = std::clamp(0.022f * std::sqrt(ss::dot(far, far)), 0.05f, 0.24f);
+                            for (const float s : {big, big * 0.36f}) debris.dot(at + n * (s < big ? 0.02f : 0.0f), {side(n.x, s), side(n.y, s), side(n.z, s)}, s < big ? ss::Vec3{0.05f, 0.05f, 0.05f} : col);
                         }
                     }
                 }

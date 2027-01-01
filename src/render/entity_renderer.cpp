@@ -979,7 +979,7 @@ void EntityRenderer::prepare_entities(
         in.sneak = Entity::lerp_field(e.prev_anim_sneak, e.anim_sneak, alpha);
         in.sprint = Entity::lerp_field(e.prev_anim_sprint, e.anim_sprint, alpha);
         in.age = static_cast<float>(e.age_ticks) + partial;
-        in.hurt = e.dead ? 1.0f : std::clamp((static_cast<float>(e.hurt_ticks) - partial) / 10.0f, 0.0f, 1.0f);
+        in.hurt = e.dead ? 0.6f : std::clamp((static_cast<float>(e.hurt_ticks) - partial) / 10.0f, 0.0f, 1.0f);
         // RendererLivingEntity.rotateCorpse
         if (e.dead) in.death = std::min(1.0f, std::sqrt(std::max(0.0f, (static_cast<float>(e.death_ticks) + partial - 1.0f) / 20.0f * 1.6f)));
         in.eye = eye;
