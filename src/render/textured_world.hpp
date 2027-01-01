@@ -241,6 +241,7 @@ struct TexturedFrameParams {
     bool rcas_sharpen = false;
     float rcas_strength = 0.25f;
     bool bloom_enabled = false;
+    float saturation = 1.0f;
     float wind_x = 1.0f;
     float wind_z = 0.45f;
     Vec3 player_pos{0.0f, -1000.0f, 0.0f};
@@ -393,6 +394,7 @@ private:
     uint32_t shadow_cu_prog_ = 0;
     uint32_t resolve_fxaa_prog_ = 0;
     uint32_t resolve_fxaa_mood_prog_ = 0;
+    uint32_t resolve_lite_prog_[2]{};  // without and with smooth edges
     uint32_t resolve_fast_prog_ = 0;
     uint32_t resolve_blit_prog_ = 0;
     uint32_t crack_prog_ = 0;

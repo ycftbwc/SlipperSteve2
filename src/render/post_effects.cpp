@@ -47,6 +47,14 @@ void main() {
 }
 )GLSL";
 
+const char* kTrailFS = R"GLSL(#version 460 core
+layout(binding = 1) uniform sampler2D uHistory;
+layout(location = 0) uniform float uKeep;
+layout(location = 0) in vec2 vUV;
+layout(location = 0) out vec4 outColor;
+void main() { outColor = vec4(textureLod(uHistory, vUV, 0.0).rgb, uKeep); }
+)GLSL";
+
 }  // namespace
 
 bool PostEffects::resize(uint32_t w, uint32_t h) {
@@ -67,8 +75,7 @@ bool PostEffects::resize(uint32_t w, uint32_t h) {
         gl::glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT0, tex, 0);
     };
     make(scene_, scene_fbo_, levels, GL_RGBA8);
-    // Ten bits, or faint trails would never fade out completely
-    make(history_, history_fbo_, 1, GL_RGB10_A2);
+    make(history_, history_fbo_, 1, GL_RGBA8);
     w_ = w;
     h_ = h;
     history_valid_ = false;
@@ -87,11 +94,38 @@ void PostEffects::run(uint32_t fbo, uint32_t w, uint32_t h, const Params& p) {
         }
         u_params_ = gl::glGetUniformLocation(prog_, "uParams");
         u_texel_ = gl::glGetUniformLocation(prog_, "uTexel");
+        trail_prog_ = gl::build_or_load_cached_program("post_trail_v1", kVS, kTrailFS);
+        if (!trail_prog_) {
+            failed_ = true;
+            return;
+        }
         gl::glCreateVertexArrays(1, &vao_);
     }
     if (!resize(w, h)) return;
 
     const GLint iw = static_cast<GLint>(w), ih = static_cast<GLint>(h);
+    if (!menu && !sat) {
+        // Motion blur alone: the last picture is blended over this one, which needs one copy less than mixing them in a shader
+        gl::glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        if (history_valid_) {
+            gl::glViewport(0, 0, iw, ih);
+            gl::glDisable(GL_DEPTH_TEST);
+            gl::glDisable(GL_CULL_FACE);
+            gl::glEnable(GL_BLEND);
+            gl::glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+            gl::glUseProgram(trail_prog_);
+            gl::glUniform1f(0, std::pow(std::min(p.motion_blur, 0.95f), std::clamp(p.dt, 0.001f, 0.1f) * 60.0f));
+            gl::glBindTextureUnit(1, history_);
+            gl::glBindVertexArray(vao_);
+            gl::glDrawArrays(GL_TRIANGLES, 0, 3);
+            gl::glDisable(GL_BLEND);
+            gl::glEnable(GL_DEPTH_TEST);
+            gl::glEnable(GL_CULL_FACE);
+        }
+        gl::glBlitNamedFramebuffer(fbo, history_fbo_, 0, 0, iw, ih, 0, 0, iw, ih, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        history_valid_ = true;
+        return;
+    }
     gl::glBlitNamedFramebuffer(fbo, scene_fbo_, 0, 0, iw, ih, 0, 0, iw, ih, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     if (menu) gl::glGenerateTextureMipmap(scene_);
 
@@ -124,7 +158,8 @@ void PostEffects::destroy() {
     if (history_fbo_) gl::glDeleteFramebuffers(1, &history_fbo_);
     if (vao_) gl::glDeleteVertexArrays(1, &vao_);
     if (prog_) gl::glDeleteProgram(prog_);
-    scene_ = history_ = scene_fbo_ = history_fbo_ = vao_ = prog_ = 0;
+    if (trail_prog_) gl::glDeleteProgram(trail_prog_);
+    scene_ = history_ = scene_fbo_ = history_fbo_ = vao_ = prog_ = trail_prog_ = 0;
     w_ = h_ = 0;
 }
 

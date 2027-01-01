@@ -6,6 +6,7 @@
 #include "net/protocol47.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 
 namespace ss {
@@ -601,6 +602,34 @@ bool HudState::below_name(std::string_view entry, int32_t& score, std::string& l
     score = sc == it->second.scores.end() ? 0 : sc->second;
     label = it->second.display_fmt;
     return true;
+}
+
+/// "20 ❤", "20 HP", "Health", "100%"
+static bool names_health(const ScoreboardObjective& o) {
+    std::string s = strip_mc_formatting(o.display_text);
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const char* word : {"\xE2\x9D\xA4", "\xE2\x99\xA5", "\xE2\x99\xA1", "\xE2\x9D\xA5", "health", "heart", "hp", "%"}) {
+        if (s.find(word) != std::string::npos) return true;
+    }
+    return false;
+}
+
+bool HudState::below_is_health() const {
+    const auto it = objectives.find(below_objective);
+    return !below_objective.empty() && it != objectives.end() && names_health(it->second);
+}
+
+float HudState::health_score(std::string_view entry) const {
+    auto look = [&](const std::string& objective, bool by_type) {
+        const auto it = objectives.find(objective);
+        if (objective.empty() || it == objectives.end() || !(by_type ? it->second.hearts : names_health(it->second))) return -1.0f;
+        const auto score = it->second.scores.find(std::string(entry));
+        if (score == it->second.scores.end()) return -1.0f;
+        const float v = static_cast<float>(score->second);
+        return !by_type && it->second.display_text.find('%') != std::string::npos ? v * 0.2f : v;
+    };
+    const float below = look(below_objective, false);
+    return below >= 0.0f ? below : look(list_objective, true);
 }
 
 float HudState::title_alpha(uint64_t now) const {

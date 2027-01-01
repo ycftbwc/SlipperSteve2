@@ -69,6 +69,7 @@ uniform vec2 uFogParams;
 uniform vec3 uSkyHorizon;
 uniform vec4 uHit;
 uniform vec3 uGlint;
+layout(location = 21) uniform float uSaturation;
 
 layout(location = 0) in vec3 vUV;
 layout(location = 1) in vec3 vWorld;
@@ -101,6 +102,7 @@ void main() {
     if (uDirectExp > 0.0) {
         vec3 r = inversesqrt(max(lit * uDirectExp, vec3(0.0)) + 0.039);
         lit = clamp(0.974046 + r * (0.167320 + r * (-0.317983 + r * (0.084250 - r * 0.006989))), 0.0, 1.0);
+        lit = clamp(mix(vec3(dot(lit, vec3(0.2126, 0.7152, 0.0722))), lit, uSaturation), 0.0, 1.0);
     }
     fragColor = vec4(lit, 1.0);
 }
@@ -376,6 +378,7 @@ void ItemMeshRenderer::flush(const Mat4& view_proj, const Vec3& eye, const Entit
     gl::glUniform4f(u_hit_, hit_color_.x * 1.15f, hit_color_.y * 1.15f, hit_color_.z * 1.15f, hit_strength_);
     gl::glUniform3f(u_glint_, glint_.x, glint_.y, glint_.z);
     gl::glUniform1f(u_exp_, lp.direct_exp);
+    gl::glUniform1f(21, lp.saturation);
     if (first_person) gl::glUniform2f(u_fog_, 0.0f, 0.0f);
     else gl::glUniform2f(u_fog_, lp.fog_inv, lp.fog_bias);
     gl::glUniform3f(u_sky_, lp.sky_hor.x, lp.sky_hor.y, lp.sky_hor.z);

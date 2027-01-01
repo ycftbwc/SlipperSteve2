@@ -3559,10 +3559,96 @@ void test_trajectory_and_food() {
     std::printf("[PASS] test_trajectory_and_food\n");
 }
 
+/// Hearts next to names: golden ones, bigger health bars, scoreboards, and servers that send made up values.
+void test_shown_health() {
+    ss::EntityManager mgr;
+    mgr.self_id = 1;
+    auto spawn = [&](int32_t id) {
+        ss::Entity e{};
+        e.id = id;
+        e.kind = ss::Entity::Kind::PLAYER;
+        mgr.entities[id] = e;
+    };
+    auto meta = [&](int32_t id, float health, float gold) {
+        ss::ByteWriter w;
+        w.write_varint(id);
+        w.write_u8(static_cast<uint8_t>((3u << 5) | 6u));
+        w.write_f32(health);
+        w.write_u8(static_cast<uint8_t>((3u << 5) | 17u));
+        w.write_f32(gold);
+        w.write_u8(0x7F);
+        SS_CHECK(mgr.handle_packet(0x1C, w.buf.data(), w.buf.size()));
+    };
+    auto hit = [&](int32_t id) {
+        ss::ByteWriter w;
+        w.write_i32(id);
+        w.write_i8(2);
+        mgr.handle_packet(0x1A, w.buf.data(), w.buf.size());
+    };
+    spawn(5);
+    SS_CHECK(!mgr.shown_health(*mgr.find(5)).known);
+    meta(5, 13.5f, 4.0f);
+    ss::ShownHealth h = mgr.shown_health(*mgr.find(5));
+    SS_CHECK(h.known && h.red == 13.5f && h.gold == 4.0f && h.max == 20.0f);
+
+    ss::ByteWriter w;
+    w.write_varint(5);
+    w.write_i32(1);
+    w.write_string("generic.maxHealth");
+    w.write_f64(20.0);
+    w.write_varint(1);
+    w.write_u64(1); w.write_u64(2);
+    w.write_f64(20.0);
+    w.write_i8(0);
+    SS_CHECK(mgr.handle_packet(0x20, w.buf.data(), w.buf.size()));
+    meta(5, 33.0f, 0.0f);
+    h = mgr.shown_health(*mgr.find(5));
+    SS_CHECK(h.red == 33.0f && h.max == 40.0f && h.gold == 0.0f);
+
+    // A scoreboard that agrees keeps the fractions, one that does not wins
+    spawn(6);
+    meta(6, 13.5f, 4.0f);
+    mgr.find_mut(6)->score_health = 18.0f;
+    h = mgr.shown_health(*mgr.find(6));
+    SS_CHECK(h.red == 13.5f && h.gold == 4.0f);
+    mgr.find_mut(6)->score_health = 7.0f;
+    h = mgr.shown_health(*mgr.find(6));
+    SS_CHECK(h.red == 7.0f && h.gold == 0.0f);
+
+    // Honest server: every hit takes something
+    for (int i = 0; i < 6; ++i) {
+        hit(5);
+        meta(5, 30.0f - static_cast<float>(i), 0.0f);
+    }
+    SS_CHECK(mgr.health_is_real());
+    // The next one always says 20
+    mgr.clear();
+    spawn(7);
+    meta(7, 20.0f, 0.0f);
+    for (int i = 0; i < 6; ++i) hit(7);
+    SS_CHECK(!mgr.health_is_real() && !mgr.shown_health(*mgr.find(7)).known);
+    mgr.find_mut(7)->score_health = 11.0f;
+    SS_CHECK(mgr.shown_health(*mgr.find(7)).red == 11.0f);
+
+    ss::HudState hud;
+    hud.below_objective = "h";
+    hud.objectives["h"].display_text = "\xE2\x9D\xA4";
+    hud.objectives["h"].scores["Bob"] = 14;
+    SS_CHECK(hud.below_is_health() && hud.health_score("Bob") == 14.0f && hud.health_score("Eve") == -1.0f);
+    hud.objectives["h"].display_text = "Kills";
+    SS_CHECK(!hud.below_is_health() && hud.health_score("Bob") == -1.0f);
+    hud.list_objective = "l";
+    hud.objectives["l"].hearts = true;
+    hud.objectives["l"].scores["Bob"] = 9;
+    SS_CHECK(hud.health_score("Bob") == 9.0f);
+    std::printf("[PASS] test_shown_health\n");
+}
+
 int main() {
     test_logins();
     test_mobends();
     test_trajectory_and_food();
+    test_shown_health();
     test_packed_quad();
     test_greedy_mesher();
     test_frustum();

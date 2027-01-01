@@ -251,7 +251,9 @@ bool parse_entity_metadata(ByteReader& r, Entity& e) {
                 if (!r.read_f32(fv)) return false;
                 if (idx == 6 && (e.kind == Entity::Kind::PLAYER || e.kind == Entity::Kind::MOB)) {
                     e.dead = (fv <= 0.0f);
-                    e.health = fv;
+                    e.health = std::isfinite(fv) ? fv : 0.0f;
+                } else if (idx == 17 && e.kind == Entity::Kind::PLAYER) {
+                    e.absorption = std::isfinite(fv) ? std::clamp(fv, 0.0f, 1024.0f) : 0.0f;
                 }
                 break;
             }
@@ -304,6 +306,7 @@ bool parse_entity_metadata(ByteReader& r, Entity& e) {
 
 void EntityManager::clear() {
     entities.clear();
+    honest_health_ = false_health_ = 0;
 }
 
 void EntityManager::tick(const ChunkWorld* world) {
@@ -748,6 +751,10 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
             if (r.read_i32(eid) && r.read_i8(status)) {
                 if (status == 2) {
                     if (auto it = entities.find(eid); it != entities.end()) {
+                        if (it->second.kind == Entity::Kind::PLAYER) {
+                            if (it->second.hit_open) ++false_health_;
+                            it->second.hit_open = true;
+                        }
                         if (it->second.hurt_ticks < 6) {
                             it->second.hurt_ticks = 10;
                         }
@@ -803,7 +810,15 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
             int32_t eid = 0;
             if (r.read_varint(eid)) {
                 if (auto it = entities.find(eid); it != entities.end()) {
-                    parse_entity_metadata(r, it->second);
+                    Entity& e = it->second;
+                    const float before = e.health + e.absorption;
+                    parse_entity_metadata(r, e);
+                    const float now = e.health + e.absorption;
+                    if (e.hit_open && now != before) {
+                        // A hit takes health. Some servers answer with a random number instead
+                        ++(now < before ? honest_health_ : false_health_);
+                        e.hit_open = false;
+                    }
                 } else if (eid == self_id) {
                     self_entity.kind = Entity::Kind::PLAYER;
                     parse_entity_metadata(r, self_entity);
@@ -811,9 +826,55 @@ bool EntityManager::handle_packet(int32_t id, const uint8_t* data, size_t size) 
             }
             return true;
         }
+        case p47::kS_EntityProperties: {
+            int32_t eid = 0, count = 0;
+            if (!r.read_varint(eid) || !r.read_i32(count) || count < 0 || count > 64) return true;
+            const auto it = entities.find(eid);
+            if (it == entities.end()) return true;
+            for (int32_t i = 0; i < count; ++i) {
+                std::string key;
+                double base = 0.0, add = 0.0, mul = 1.0, total = 1.0;
+                int32_t mods = 0;
+                if (!r.read_string(key) || !r.read_f64(base) || !r.read_varint(mods) || mods < 0 || mods > 128) return true;
+                for (int32_t m = 0; m < mods; ++m) {
+                    uint64_t uuid = 0;
+                    double amount = 0.0;
+                    int8_t op = 0;
+                    if (!r.read_u64(uuid) || !r.read_u64(uuid) || !r.read_f64(amount) || !r.read_i8(op)) return true;
+                    if (op == 0) add += amount;
+                    else if (op == 1) mul += amount;
+                    else if (op == 2) total *= 1.0 + amount;
+                }
+                if (key == "generic.maxHealth") it->second.max_health = static_cast<float>(std::clamp((base + add) * mul * total, 1.0, 1024.0));
+            }
+            return true;
+        }
         default:
             return false;
     }
+}
+
+ShownHealth EntityManager::shown_health(const Entity& e) const {
+    ShownHealth out;
+    out.max = e.max_health;
+    const bool usable = e.health > 0.0f && e.health <= 1024.0f;
+    if (e.score_health > 0.0f) {
+        // When both agree the entity's own value is the better one: it has fractions and knows which hearts are golden
+        const bool agree = usable && (std::fabs(std::ceil(e.health) - e.score_health) <= 1.0f || std::fabs(std::ceil(e.health + e.absorption) - e.score_health) <= 1.0f);
+        out.known = true;
+        if (!agree) {
+            out.red = std::min(e.score_health, out.max);
+            out.gold = e.score_health - out.red;
+            return out;
+        }
+    } else if (!usable || !health_is_real()) {
+        return out;
+    }
+    out.known = true;
+    out.gold = e.absorption;
+    out.red = e.health;
+    out.max = std::max(out.max, out.red);
+    return out;
 }
 
 }  // namespace ss

@@ -216,6 +216,11 @@ public:
     float saturation = 5.0f;
     int air_ticks = 300;
     float max_health() const { return physics.max_health; }
+    /// Golden hearts. The health packet leaves them out.
+    float absorption() const {
+        const Entity* self = entities.find(entity_id);
+        return self ? self->absorption : 0.0f;
+    }
     float xp_progress = 0.0f;
     int32_t xp_level = 0;
     std::unordered_map<uint64_t, WorldSign> world_signs;
