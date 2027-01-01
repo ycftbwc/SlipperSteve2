@@ -15,7 +15,10 @@ python3 tools/ci_fetch.py
 ## Quick Start
 
 ```bash
-# Play (vanilla HUD, balanced quality)
+# Play: opens the main menu. Name, servers, graphics and keys are chosen there and saved.
+./bin/slippersteve2
+
+# Straight to a server
 ./bin/slippersteve2 --connect play.example.net --username NAME
 
 # Lowest input delay without tearing: one frame per refresh, sent just before it
@@ -39,6 +42,7 @@ python3 tools/ci_fetch.py
 |---|---|
 | Esc | Pause menu: settings, controls, server list, HUD editor |
 | O or F9 | Settings with search. Everything is saved in `~/.config/slippersteve2/settings.conf` |
+| Middle mouse button | Short press: pick block. Hold: look around while you keep running straight (off on Hypixel, which bans it) |
 | Right Shift | Move and resize HUD parts |
 | F6 | Server list with player count and ping |
 | F / C / F5 | Toggle sprint / zoom (scroll to change it) / camera view |
@@ -48,5 +52,7 @@ python3 tools/ci_fetch.py
 Every key can be changed under Controls. `--set KEY=VALUE` changes one setting for a single run, for example `--set motion_blur=40`.
 
 What costs FPS, most expensive first: shadows (`--quality pvp` turns them off), 3D skin layers in crowds, motion blur. "Best FPS" in the pause menu sets all of it at once.
+
+Servers with their own accounts: the client answers `/login` and `/register` by itself, with a random password per server. They are kept in `~/.config/slippersteve2/logins.txt`, readable only by you, and shown under Main menu > Account.
 
 See [checklist.md](checklist.md) for what works, what is being tested and what is missing.

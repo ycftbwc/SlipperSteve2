@@ -402,6 +402,8 @@ All 3 tests loaded `faithful_64_skins.bin` (`128x128x12`) cleanly in online mode
 - **Chest lids**: S24 BlockAction. An open chest gets meta bit 8, which takes it out of the mesh, and the entity renderer draws it. The other half of a double chest moves along.
 - **Showcase**: the first frame had no fence, so the shadow map was sometimes built from overwritten draw commands.
 
+**Correction (Phase 11): the table below is true without a window only.** In a real window a crowd with real skins ran at 77-102 FPS instead of 115-122. The raised skin pixels drew nine times as many triangles, and the headless lobby had no skins to show it.
+
 Cost of the whole phase, old `main` build against `de158e0`, `1024x768` balanced, three interleaved runs each, GPU work in megacycles per frame because the clock wanders:
 
 | Scene | Old | New |
@@ -409,3 +411,16 @@ Cost of the whole phase, old `main` build against `de158e0`, `1024x768` balanced
 | `--big-map` | 1.93 Mcycles, CPU 0.546 ms, p50 8.24 ms | 1.97 Mcycles, CPU 0.523 ms, p50 8.21 ms |
 | `--lobby 60` | 1.48 Mcycles, CPU 0.538 ms, p50 8.82 ms | 1.47 Mcycles, CPU 0.527 ms, p50 8.78 ms |
 
+## Phase 11 - FPS back, main menu, lively players, smooth HUD
+
+- **Menus**: `unlock_pointer()` ran every frame and put the cursor back in the middle. It now acts once. New main menu (`Menus::title`) with the turning landscape of the local game files (`render/panorama.*`), graphics presets, account page. Starting without options opens it, and the first start saves the given options.
+- **Entities**: a box has at most three sides toward the camera, so the vertex shader picks them and draws 18 indices instead of 36. Raised skin pixels are skipped on sides that face away, only the nearest five (crowd) or eight players get them. Players are drawn before the blocks (`set_first_draws`), which hides the ground behind them.
+- **Own model**: it was interpolated with the gravity of the last tick and its leg cycle jumped back 20 times a second. That was the shaking in F5.
+- **Poses** (`render/mobends_pose.hpp`): built up from the hips, legs reach for points on the ground with two-bone IK. Walking, running, backward, sneaking, jumping, long falls, landing, swimming, climbing, riding, sleeping, dying, sword combos, tools, fists, blocking, bow, eating, drinking, hits.
+- **World**: no water wall behind clear ice, only falling water rushes. Trunks are rounded on their free corners and merged upward. Map pictures: 1024 instead of 96, mipmaps, exact colors, frames without a gap.
+- **Blocks fall apart** (`render/debris.*`), **arrow path** (`game/trajectory.hpp`), **logins** (`game/logins.*`).
+- **HUD**: `HudRenderer::mark/animate` move, scale and fade everything pushed since a mark. Items glide (`ItemFlights` compares the window with the frame before). Saturation outlines, effect bars, hit marks, damage numbers, direction of hits.
+- **Colors**: vibrance is baked into the block textures when they are loaded. As a step in every shader it had cost 9% of the GPU time.
+- **Tests without a window**: `--test-input "0.5 key 17 1; 1.0 move 300 200; 1.2 look 90 0"`, `--camera` also works online, `MOCK_POSES=1`, `MOCK_STATUS=1`, `MOCK_LOGIN=1`, `MOCK_BARE=1`.
+
+**How to measure FPS**: in a real window inside a hidden compositor, `WLR_BACKENDS=headless dwlnext`, with `--lobby 60 --skins ...`. The first run of a series is always too fast (power budget), so throw it away and alternate the builds.

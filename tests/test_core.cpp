@@ -824,6 +824,33 @@ void test_physics_and_collisions() {
         p.has_blindness = false;
     }
 
+    {
+        // Auto jump: up one block, not against two, and never when it is off
+        auto walk = [&](bool autojump, bool sprint) {
+            ss::PlayerPhysics w;
+            w.reset_spawn(3.5, 64.0, 2.5, 0.0f, 0.0f);
+            w.on_ground = true;
+            ss::PlayerInput go;
+            go.forward = true;
+            go.sprint_hold = sprint;
+            go.auto_jump = autojump;
+            for (int t = 0; t < 40; ++t) w.tick(go, world);
+            return w;
+        };
+        for (int x = 2; x <= 5; ++x) {
+            for (int z = 6; z <= 12; ++z) SS_CHECK(world.set_block_state(x, 64, z, 1 << 4));
+        }
+        for (const bool sprint : {false, true}) {
+            SS_CHECK(walk(true, sprint).pos_y > 64.9 && walk(true, sprint).pos_z > 6.5);
+            SS_CHECK(walk(false, sprint).pos_y < 64.1 && walk(false, sprint).pos_z < 6.0);
+        }
+        for (int x = 2; x <= 5; ++x) SS_CHECK(world.set_block_state(x, 65, 6, 1 << 4));
+        SS_CHECK(walk(true, true).pos_y < 64.1);
+        for (int x = 2; x <= 5; ++x) {
+            SS_CHECK(world.set_block_state(x, 65, 6, 0u));
+            for (int z = 6; z <= 12; ++z) SS_CHECK(world.set_block_state(x, 64, z, 0u));
+        }
+    }
     std::printf("[PASS] test_physics_and_collisions\n");
 }
 

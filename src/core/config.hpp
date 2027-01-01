@@ -588,7 +588,7 @@ inline CliParseStatus parse_cli(int argc, char** argv, Config& cfg) {
                 "Usage: slippersteve [options] (both --flag VAL and --flag=VAL supported)\n"
                 "  --connect HOST[:PORT]   Connect to a 1.8.9 server (--server, -c, connect)\n"
                 "  --port PORT             Override server port 1..65535 (-p)\n"
-                "  --menu / --no-menu      Open servers.dat switcher overlay on startup\n"
+                "  --menu / --no-menu      Main menu (the default without --connect) / offline arena\n"
                 "  --user NAME             Set offline username (--username, -u; default random)\n"
                 "  --windowed/--fullscreen Window mode (default fullscreen)\n"
                 "  --width W --height H    Window/framebuffer dimensions (default 1024x768)\n"
