@@ -202,6 +202,7 @@ constexpr int32_t kS_EntityProperties = 0x20;
 constexpr int32_t kS_MapChunk = 0x21;
 constexpr int32_t kS_MultiBlockChange = 0x22;
 constexpr int32_t kS_BlockChange = 0x23;
+constexpr int32_t kS_BlockAction = 0x24;
 constexpr int32_t kS_BlockBreakAnim = 0x25;
 constexpr int32_t kS_MapChunkBulk = 0x26;
 constexpr int32_t kS_Explosion = 0x27;

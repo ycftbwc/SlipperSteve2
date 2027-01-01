@@ -35,7 +35,8 @@ enum EntityLayer : uint32_t {
     LAYER_WITHER_SKELETON,
     LAYER_HORSE,                              // one per look: seven coats, donkey, mule, zombie, skeleton
     LAYER_PAINTING = LAYER_HORSE + 11,        // four quarters of the 256x256 sheet
-    LAYER_DYNAMIC = LAYER_PAINTING + 4
+    LAYER_CHEST = LAYER_PAINTING + 4,         // normal, ender, trapped
+    LAYER_DYNAMIC = LAYER_CHEST + 3
 };
 constexpr uint32_t kDynamicSkins = 48;
 constexpr uint32_t kEntityLayers = LAYER_DYNAMIC + kDynamicSkins;
@@ -72,6 +73,8 @@ struct EntityModelInput {
 /// Appends all boxes of the entity and queues the items it holds or wears.
 void push_entity_model(const EntityModelInput& in, std::vector<EntityPartGPU>& out, ItemMeshRenderer* items, const BlockPalette* pal);
 
+/// The lid of a chest and the inside under it. `pos` is the middle of the block's underside, `open` goes from 0 to 1.
+void push_chest_lid(const Vec3& pos, float yaw, float light, float open, uint32_t layer, std::vector<EntityPartGPU>& out);
 /// A player or mob head standing on its own, as a block or a dropped item.
 void push_skull(const Vec3& pos, float yaw, float scale, float light, uint8_t type, uint32_t player_layer, std::vector<EntityPartGPU>& out);
 

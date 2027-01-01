@@ -3813,18 +3813,23 @@ void build_textured_section_mesh_padded(
                         emit_full_box(out, kind, st, fx, fy, fz, fx + 1.0f, fy + 0.9375f, fz + 1.0f, pal, lp, at, true, &world, wx, wy, wz);
                         break;
                     case SHAPE_CHEST: {
+                        // Meta 8 is not a real one: the lid is up, and the entity renderer draws it
+                        const int meta = (st & 15) & 7;
+                        const bool open = (st & 8) != 0;
                         const uint16_t top_l = pal.layer_for_face(st, FACE_POS_Y);
                         const uint16_t front_l = pal.layer_for_face(st, FACE_POS_Z);
                         const uint16_t side_l = pal.layer_for_face(st, FACE_POS_X);
                         const uint32_t front_face = (meta == 2) ? FACE_NEG_Z : (meta == 4) ? FACE_NEG_X : (meta == 5) ? FACE_POS_X : FACE_POS_Z;
-                        const float x0 = fx + 0.0625f, x1 = fx + 0.9375f, z0 = fz + 0.0625f, z1 = fz + 0.9375f, y1 = fy + 0.875f;
+                        const float x0 = fx + 0.0625f, x1 = fx + 0.9375f, z0 = fz + 0.0625f, z1 = fz + 0.9375f, y1 = fy + (open ? 0.625f : 0.875f);
                         for (uint32_t f = 0; f < 6u; ++f) {
                             if (f == FACE_NEG_Y && pal.occludes_for_state(world.get_block_state(wx, wy - 1, wz))) continue;
+                            if (open && f == FACE_POS_Y) continue;
                             const uint16_t lyr = (f == FACE_POS_Y || f == FACE_NEG_Y) ? top_l : (f == front_face ? front_l : side_l);
                             if (lyr == 0xFFFFu) continue;
-                            emit_box_face(out.op_face[f], x0, fy, z0, x1, y1, z1, f, lyr, pal.flags_for_face(st, f), lp, at, 0, 0, 1, 1);
+                            const float v0 = open && f != FACE_NEG_Y ? 4.0f / 14.0f : 0.0f;
+                            emit_box_face(out.op_face[f], x0, fy, z0, x1, y1, z1, f, lyr, pal.flags_for_face(st, f), lp, at, 0, v0, 1, 1.0f - v0);
                         }
-                        if (!opts.simple_block_entities) {
+                        if (!opts.simple_block_entities && !open) {
                             const uint32_t latch_at = uniform_ao_tint(3, 0xD8D8D8u);
                             const uint16_t iron_st = (42u << 4);
                             if (front_face == FACE_POS_Z)      emit_full_box(out, BLK_KIND_OPAQUE, iron_st, fx + 0.4375f, fy + 0.4375f, z1, fx + 0.5625f, fy + 0.6875f, z1 + 0.0625f, pal, lp, latch_at, false);

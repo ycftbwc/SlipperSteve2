@@ -896,6 +896,20 @@ void push_entity_model(const EntityModelInput& in, std::vector<EntityPartGPU>& o
     }
 }
 
+void push_chest_lid(const Vec3& pos, float yaw, float light, float open, uint32_t layer, std::vector<EntityPartGPU>& out) {
+    EntityModelInput in;
+    in.pos = pos;
+    in.body_yaw = yaw;
+    in.light = light;
+    Sink s(out, in, 1.0f);
+    // ModelChest, TileEntityChestRenderer
+    const float f = 1.0f - (1.0f - open) * (1.0f - open) * (1.0f - open);
+    const Quat up = pitch_quat(-f * kPi * 0.5f);
+    s.box(PartXform{{-7.0f * kPx, 10.0f * kPx, 7.0f * kPx}, {}}, {0, 0, 0, 14, 10, 14, 0, 19, -0.05f}, layer);
+    s.box(PartXform{{-7.0f * kPx, 9.0f * kPx, -7.0f * kPx}, up}, {0, -5, -14, 14, 5, 14, 0, 0}, layer);
+    s.box(PartXform{{0.0f, 9.0f * kPx, -7.0f * kPx}, up}, {-1, -2, -15, 2, 4, 1, 0, 0}, layer);
+}
+
 void push_skull(const Vec3& pos, float yaw, float scale, float light, uint8_t type, uint32_t player_layer, std::vector<EntityPartGPU>& out) {
     EntityModelInput in;
     in.pos = pos;
@@ -941,6 +955,7 @@ std::vector<uint8_t> load_entity_textures(const std::string& pack_dir, const std
         {LAYER_HORSE + 3, "entity/horse/horse_brown", 0}, {LAYER_HORSE + 4, "entity/horse/horse_black", 0}, {LAYER_HORSE + 5, "entity/horse/horse_gray", 0},
         {LAYER_HORSE + 6, "entity/horse/horse_darkbrown", 0}, {LAYER_HORSE + 7, "entity/horse/donkey", 0}, {LAYER_HORSE + 8, "entity/horse/mule", 0},
         {LAYER_HORSE + 9, "entity/horse/horse_zombie", 0}, {LAYER_HORSE + 10, "entity/horse/horse_skeleton", 0},
+        {LAYER_CHEST, "entity/chest/normal", 0}, {LAYER_CHEST + 1, "entity/chest/ender", 0}, {LAYER_CHEST + 2, "entity/chest/trapped", 0},
     };
     constexpr size_t kLayerBytes = static_cast<size_t>(kEntityTexSize) * kEntityTexSize * 4u;
     std::vector<uint8_t> px(kLayerBytes * LAYER_DYNAMIC, 0u);

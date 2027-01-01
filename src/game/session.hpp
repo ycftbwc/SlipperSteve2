@@ -166,6 +166,13 @@ public:
         int8_t stage = 0;
         uint64_t time_ns = 0;
     };
+    /// A chest somebody looks into. While its lid is up, the block's meta has kChestOpen set, which takes the lid out of the mesh.
+    struct ChestLid {
+        int32_t x = 0, y = 0, z = 0;
+        bool open = false;
+        float angle = 0.0f, prev = 0.0f;  // 0..1, like TileEntityChest.lidAngle
+    };
+    static constexpr uint16_t kChestOpen = 8;
     struct MapImage {
         std::vector<uint8_t> colors;  // 128x128 palette indices
         uint32_t version = 0;
@@ -212,6 +219,7 @@ public:
     std::vector<WorldParticles> pending_particles;
     std::vector<WorldEffect> pending_effects;
     std::vector<BlockCrack> block_cracks;
+    std::vector<ChestLid> chest_lids;
     std::unordered_map<int32_t, MapImage> maps;
     std::unordered_map<uint64_t, Skull> skulls;
     uint64_t skulls_version = 0;
@@ -238,6 +246,8 @@ public:
     /// Steps of the compass needle (32) and the clock (64), with vanilla's inertia.
     int compass_frame = 16, clock_frame = 0;
     void tick_dials();
+    void set_chest_open(const ChunkWorld* world, int32_t x, int32_t y, int32_t z, bool open);
+    void tick_chest_lids(ChunkWorld& world);
 
     // Last push from the server. 1.8 never says where a hit came from, but the knockback points away from it.
     float knock_x = 0.0f, knock_z = 0.0f;

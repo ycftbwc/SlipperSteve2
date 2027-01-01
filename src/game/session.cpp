@@ -115,6 +115,7 @@ void GameSession::reset_world_state() {
     ++signs_version;
     skulls.clear();
     ++skulls_version;
+    chest_lids.clear();
     effects.clear();
     pending_particles.clear();
     pending_effects.clear();
@@ -533,6 +534,39 @@ void GameSession::click_inventory_slot(int16_t slot, int8_t button, int8_t mode)
             w.clicked_slot_wire.data(), w.clicked_slot_wire.size()));
         ++window_click_sent;
     }
+}
+
+void GameSession::set_chest_open(const ChunkWorld* world, int32_t x, int32_t y, int32_t z, bool open) {
+    auto set = [&](int32_t cx, int32_t cz) {
+        for (ChestLid& l : chest_lids) {
+            if (l.x == cx && l.y == y && l.z == cz) {
+                l.open = open;
+                return;
+            }
+        }
+        if (open && chest_lids.size() < 64u) chest_lids.push_back({cx, y, cz, true});
+    };
+    set(x, z);
+    // The server only names one half of a double chest
+    const int id = world ? world->get_block_state(x, y, z) >> 4 : 0;
+    if (id != 54 && id != 146) return;
+    for (const auto& [dx, dz] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+        if ((world->get_block_state(x + dx, y, z + dz) >> 4) == id) set(x + dx, z + dz);
+    }
+}
+
+void GameSession::tick_chest_lids(ChunkWorld& world) {
+    std::erase_if(chest_lids, [&](ChestLid& l) {
+        const uint16_t st = world.get_block_state(l.x, l.y, l.z);
+        const int id = st >> 4;
+        if (id != 54 && id != 130 && id != 146) return true;
+        l.prev = l.angle;
+        l.angle = std::clamp(l.angle + (l.open ? 0.1f : -0.1f), 0.0f, 1.0f);
+        const bool shut = !l.open && l.angle <= 0.0f && l.prev <= 0.0f;
+        const uint16_t want = static_cast<uint16_t>(shut ? st & ~kChestOpen : st | kChestOpen);
+        if (want != st) world.set_block_state(l.x, l.y, l.z, want);
+        return shut;
+    });
 }
 
 void GameSession::tick_dials() {
@@ -1346,6 +1380,13 @@ void GameSession::handle_packet(int32_t pkt_id, const uint8_t* payload, size_t p
             }
             break;
         }
+        case p47::kS_BlockAction: {
+            int32_t x = 0, y = 0, z = 0, block = 0;
+            uint8_t kind = 0, value = 0;
+            if (!r.read_position(x, y, z) || !r.read_u8(kind) || !r.read_u8(value) || !r.read_varint(block)) break;
+            if ((block == 54 || block == 130 || block == 146) && kind == 1) set_chest_open(world, x, y, z, value > 0);
+            break;
+        }
         case p47::kS_BlockBreakAnim: {
             BlockCrack bc;
             if (!r.read_varint(bc.entity) || !r.read_position(bc.x, bc.y, bc.z) || !r.read_i8(bc.stage)) break;
@@ -1559,6 +1600,7 @@ void GameSession::update(uint64_t now_ns_val, const Config& cfg, const PlayerInp
             entities.self_z = physics.pos_z;
             entities.tick(world);
             tick_dials();
+            if (world && !chest_lids.empty()) tick_chest_lids(*world);
                     ++ticks_sent;
                     continue;
                 }
@@ -1798,6 +1840,7 @@ void GameSession::update(uint64_t now_ns_val, const Config& cfg, const PlayerInp
             entities.self_z = physics.pos_z;
             entities.tick(world);
             tick_dials();
+            if (world && !chest_lids.empty()) tick_chest_lids(*world);
             std::vector<InventoryClickWire> scroller_clicks;
             inv.flush_item_scroller_tick(cfg, scroller_clicks);
             for (const auto& w : scroller_clicks) {

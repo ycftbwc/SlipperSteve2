@@ -260,6 +260,7 @@ constexpr bool is_handled_play_packet(int32_t pid) {
         case p47::kS_SpawnPainting:
         case p47::kS_SpawnXpOrb:
         case p47::kS_AttachEntity:
+        case p47::kS_BlockAction:
         case p47::kS_BlockBreakAnim:
         case p47::kS_Effect:
         case p47::kS_Particles:
@@ -296,6 +297,7 @@ constexpr bool is_causal_play_packet(int32_t pid) {
         case p47::kS_UpdateSign:
         case p47::kS_SpawnPainting:
         case p47::kS_SpawnXpOrb:
+        case p47::kS_BlockAction:
         case p47::kS_BlockBreakAnim:
         case p47::kS_Effect:
         case p47::kS_Particles:

@@ -721,6 +721,7 @@ REAL_SKINS: list[str] = []
 
 GALLERY = False
 BURN = bool(__import__('os').environ.get('MOCK_BURN'))
+SCREEN = __import__('os').environ.get('MOCK_SCREEN', '')  # gallery: shop, death or title after two seconds
 HIT_EVERY = int(__import__('os').environ.get('MOCK_HIT_EVERY', '40'))  # ticks between hits in the gallery
 CAPES: list = []
 
@@ -873,6 +874,30 @@ class ClientSession:
                     if t % 60 == 10:
                         self.send_packet(0x2C, pack_varint(900 + t) + b"\x01" + struct.pack(">iii", F(-14), F(64), F(4)))
                         self.send_packet(0x25, pack_varint(500) + pack_pos(3, 63, -17) + bytes([6]))
+                    if t == 10:
+                        for cx, state in ((-2, 54 << 4 | 2), (-1, 54 << 4 | 2), (1, 130 << 4 | 2), (3, 146 << 4 | 4)):
+                            self.send_packet(0x23, pack_pos(cx, 64, -22) + pack_varint(state))
+                    if t % 60 in (20, 50):  # lids: 1.5 s open, 1.5 s shut
+                        for cx, block in ((-2, 54), (1, 130), (3, 146)):
+                            self.send_packet(0x24, pack_pos(cx, 64, -22) + bytes([1, 1 if t % 60 == 20 else 0]) + pack_varint(block))
+                    if t == 40 and SCREEN == "shop":
+                        items = [pack_slot(-1) for _ in range(54)]
+                        for at, (item, cnt, dmg, name) in {1: (35, 16, 14, "§aWool"), 2: (267, 1, 0, "§cIron Sword"), 3: (305, 1, 0, "§aChain Boots"), 4: (257, 1, 0, "§aPickaxe"),
+                                                         5: (261, 1, 0, "§aBow"), 6: (373, 1, 8194, "§aSpeed II"), 7: (46, 1, 0, "§aTNT"), 19: (35, 16, 14, "§aWool"), 20: (159, 16, 14, "§aClay"),
+                                                         21: (20, 4, 0, "§aGlass"), 22: (121, 12, 0, "§aEnd Stone"), 23: (65, 16, 0, "§aLadder"), 24: (5, 16, 0, "§aWood"), 25: (49, 4, 0, "§aObsidian"),
+                                                         28: (322, 1, 0, "§aGolden Apple"), 29: (385, 1, 0, "§aFireball"), 30: (368, 1, 0, "§aEnder Pearl"), 31: (326, 1, 0, "§aWater"), 32: (344, 1, 0, "§aBridge Egg"),
+                                                         33: (335, 1, 0, "§aMagic Milk"), 34: (19, 4, 0, "§aSponge"), 37: (345, 1, 0, "§aTracker")}.items():
+                            items[at] = pack_slot(item, cnt, dmg, name, ["§7Cost: §f4 Iron", "", "§eClick to purchase!"])
+                        self.send_packet(0x2D, b"\x02" + pack_str("minecraft:chest") + pack_str(json.dumps({"text": "Quick Buy"})) + b"\x36")
+                        self.send_packet(0x30, struct.pack(">Bh", 2, len(items)) + b"".join(items))
+                    if t == 40 and SCREEN == "death":
+                        self.send_packet(0x06, struct.pack(">f", 0.0) + pack_varint(20) + struct.pack(">f", 5.0))
+                    if t == 40 and SCREEN == "title":
+                        self.send_packet(0x45, pack_varint(2) + struct.pack(">iii", 5, 80, 10))
+                        self.send_packet(0x45, pack_varint(1) + pack_str(json.dumps({"text": "§eYou will respawn in §c3 §eseconds!"})))
+                        self.send_packet(0x45, pack_varint(0) + pack_str(json.dumps({"text": "§cBED DESTROYED!"})))
+                    if t == 60 and SCREEN == "title":
+                        self.send_packet(0x06, struct.pack(">f", 17.0) + pack_varint(20) + struct.pack(">f", 5.0))
                     if t % HIT_EVERY == HIT_EVERY - 1:  # hit from the left, then from the right
                         side = 1 if t % (2 * HIT_EVERY) < HIT_EVERY else -1
                         self.send_packet(0x1A, struct.pack(">ib", 1, 2))

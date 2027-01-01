@@ -101,6 +101,14 @@ struct WorldSkull {
 
 /// Draws every entity as instanced boxes in up to two calls (opaque, cutout), plus held, worn and dropped items.
 /// Skins announced by the server are downloaded in the background and share one texture array with the mob textures.
+/// An opening chest. `pos` is the middle of its underside.
+struct WorldLid {
+    Vec3 pos{};
+    float yaw = 0.0f;
+    float open = 0.0f;
+    uint32_t kind = 0;  // normal, ender, trapped
+};
+
 class EntityRenderer {
 public:
     EntityRenderer() = default;
@@ -114,6 +122,7 @@ public:
     void set_item_textures(const ItemTextureAtlas* atlas, uint32_t atlas_tex, uint32_t block_array) { items_.set_atlas(atlas, atlas_tex, block_array); }
     void destroy();
     void set_looks(const EntityLooks& l);
+    std::vector<WorldLid>& world_lids() { return world_lids_; }
     void set_world_skulls(std::vector<WorldSkull> skulls) { world_skulls_ = std::move(skulls); }
 
     // Optional two-step path to cast entity shadows AND render main pass without duplicating CPU pose math.
@@ -198,6 +207,7 @@ private:
     float sent_hit_[4]{};
     float sent_brightness_ = 0.0f;
     std::vector<WorldSkull> world_skulls_;
+    std::vector<WorldLid> world_lids_;
     struct EntLocs {
         int32_t vp = -1, light_vp = -1, shadow_en = -1, eye = -1;
         int32_t sun_dir = -1, sun_col = -1, sky_zen = -1, sky_hor = -1, ground_col = -1;

@@ -2599,6 +2599,15 @@ int main(int argc, char** argv) {
                     }
                     entity_renderer.set_world_skulls(std::move(list));
                 }
+                entity_renderer.world_lids().clear();
+                for (const auto& l : session.chest_lids) {
+                    const uint16_t st = world.get_block_state(l.x, l.y, l.z);
+                    const int id = st >> 4, facing = st & 7;
+                    if ((st & ss::GameSession::kChestOpen) == 0) continue;
+                    const float yaw = facing == 2 ? 3.14159265f : facing == 4 ? 1.5707963f : facing == 5 ? -1.5707963f : 0.0f;
+                    entity_renderer.world_lids().push_back({{static_cast<float>(l.x) + 0.5f, static_cast<float>(l.y), static_cast<float>(l.z) + 0.5f}, yaw,
+                                                            l.prev + (l.angle - l.prev) * static_cast<float>(frame_alpha), id == 130 ? 1u : id == 146 ? 2u : 0u});
+                }
                 const ss::Frustum cur_frustum = ss::Frustum::from_view_proj(vp);
                 entity_renderer.prepare_entities(&cur_frustum, cam_eye, session.entities, frame_alpha,
                                                  session.entity_id, online_slot, &world, &palette,

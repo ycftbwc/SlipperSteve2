@@ -1132,6 +1132,17 @@ void EntityRenderer::prepare_entities(
         }
     }
 
+    auto block_light = [&](const Vec3& p) {
+        if (!world) return 1.0f;
+        const int bx = static_cast<int>(std::floor(p.x)), by = static_cast<int>(std::floor(p.y + 0.1f)), bz = static_cast<int>(std::floor(p.z));
+        const float level = static_cast<float>(std::max(world->get_sky_light(bx, by, bz), world->get_block_light(bx, by, bz))) / 15.0f;
+        return 0.06f + 0.94f * level * level;
+    };
+    for (const WorldLid& l : world_lids_) {
+        if (staging_.size() + shadow_staging_.size() + 3u >= kMaxBoxes) break;
+        if (frustum && !frustum->aabb_visible(l.pos.x - 0.5f, l.pos.y, l.pos.z - 0.5f, l.pos.x + 0.5f, l.pos.y + 1.5f, l.pos.z + 0.5f)) continue;
+        push_chest_lid(l.pos, l.yaw, block_light(l.pos), l.open, LAYER_CHEST + std::min(l.kind, 2u), staging_);
+    }
     for (const WorldSkull& k : world_skulls_) {
         const float dx = k.pos.x - eye.x, dy = k.pos.y - eye.y, dz = k.pos.z - eye.z;
         if (dx * dx + dy * dy + dz * dz > 48.0f * 48.0f || staging_.size() + shadow_staging_.size() + 2u >= kMaxBoxes) continue;
@@ -1140,12 +1151,7 @@ void EntityRenderer::prepare_entities(
         if (k.type == 3 && !k.skin.empty()) {
             if (const uint32_t l = texture_layer(k.skin, false)) layer = l;
         }
-        float light = 1.0f;
-        if (world) {
-            const int bx = static_cast<int>(std::floor(k.pos.x)), by = static_cast<int>(std::floor(k.pos.y + 0.1f)), bz = static_cast<int>(std::floor(k.pos.z));
-            const float level = static_cast<float>(std::max(world->get_sky_light(bx, by, bz), world->get_block_light(bx, by, bz))) / 15.0f;
-            light = 0.06f + 0.94f * level * level;
-        }
+        const float light = block_light(k.pos);
         push_skull(k.pos, k.yaw, 1.0f, light, k.type, layer, staging_);
     }
     if (!detail_staging_.empty() && staging_.size() + shadow_staging_.size() + cutout_staging_.size() + detail_staging_.size() < kMaxBoxes) {
